@@ -193,7 +193,6 @@ describe('buildReason (ARCHITECTURE §12.3 wording)', () => {
       expect(b({ op, env: null })).toBe('change api')
     }
     expect(b({ op: 'settings_update', project: null, env: null })).toBe('change load-secrets settings')
-    expect(b({ op: 'migrate', project: null, env: null })).toBe('migrate the vault')
     expect(b({ op: 'token_request', count: 2 })).toBe('allow a token for 2 secrets from api [staging]')
     expect(b({ op: 'token_request', count: 1 })).toBe('allow a token for 1 secret from api [staging]')
     expect(b({ op: 'setup', project: null, env: null })).toBe('confirm Touch ID for load-secrets')

@@ -72,10 +72,9 @@ export function peerLine(s: Pick<StatusResponse, 'peerIdentity' | 'peerWhy'>): s
   return `peer identity: none (${s.peerWhy ?? 'the native helper is not available'}; no user grants, no tokens: every run asks)`
 }
 
-/** `vault: PATH (format 2)` / `(format 1: run secrets migrate)` / `(missing)`. */
-export function vaultLine(vaultPath: string, format: 1 | 2 | null): string {
+/** `vault: PATH (format 2)` / `(missing)`. */
+export function vaultLine(vaultPath: string, format: 2 | null): string {
   if (format === null) return `vault: ${displayPath(vaultPath)} (missing)`
-  if (format === 1) return `vault: ${displayPath(vaultPath)} (format 1, load-secrets 0.3: run secrets migrate)`
   return `vault: ${displayPath(vaultPath)} (format 2)`
 }
 
@@ -198,10 +197,10 @@ export function register(program: Command, deps: CliDeps): void {
   }
 
   /** Format and protectors from the vault file's plaintext header; null when it cannot be read. */
-  async function fileHeader(vaultPath: string): Promise<{ format: 1 | 2; protectors: ProtectorKind[] } | null> {
+  async function fileHeader(vaultPath: string): Promise<{ format: 2; protectors: ProtectorKind[] } | null> {
     try {
-      const r = await deps.readAnyVaultFile(vaultPath)
-      return { format: r.format, protectors: r.file.protectors.map(p => p.type) }
+      const r = await deps.readVaultFile(vaultPath)
+      return { format: r.format, protectors: r.protectors.map(p => p.type) }
     } catch {
       return null
     }
@@ -310,7 +309,6 @@ export function register(program: Command, deps: CliDeps): void {
         checks.push({ ok: vaultStat.isFile() && (vaultStat.mode & 0o777) === 0o600, text: `vault ${displayPath(p.vault)} mode ${octal(vaultStat)}${(vaultStat.mode & 0o777) === 0o600 ? '' : ' (want 0600)'}` })
         const header = await fileHeader(p.vault)
         if (header === null) checks.push({ ok: false, text: 'vault file unreadable or not a vault file' })
-        else if (header.format === 1) checks.push({ ok: false, text: 'vault format 1 (load-secrets 0.3): run secrets migrate' })
         else checks.push({ ok: true, text: 'vault format 2' })
       }
 

@@ -3,11 +3,11 @@
  * runs (no value, passphrase or token string in the agent log or the audit).
  *
  * World (one format-2 vault, built once per test file, copied into a fresh home for every row):
- *   api      repo:github.com/acme/api + path:/work/api-legacy   environments prod, staging, dev   default staging
+ *   api      repo:github.com/acme/api   environments prod, staging, dev   default staging
  *              staging  DB_URL  API_KEY  STRIPE_KEY            prod  DB_URL  API_KEY            dev  DB_URL
  *   other    repo:github.com/acme/other                       environments prod                    prod OTHER_TOKEN
  *   scratch  repo:dir:/work/scratch/.git                               environments prod, dev               dev  SCRATCH_KEY
- *   global   any                                              environments prod                    prod OPENAI_API_KEY
+ *   global   repo:github.com/acme/global                                              environments prod                    prod OPENAI_API_KEY
  *   a Secure Enclave protector made with a software key the fake helper accepts (key_blob "FAKE1:" + scalar), so the
  *   token panel and the approval panel work through test/fixtures/fake-helper.
  *
@@ -50,10 +50,9 @@ export const NEW_DIR = '/work/newrepo'
 export const SCRATCH_DIR = '/work/scratch'
 
 export const RULE_API: ScopeRule = { kind: 'repo', identity: REPO_API }
-export const RULE_API_LEGACY: ScopeRule = { kind: 'path', dir: '/work/api-legacy' }
 export const RULE_OTHER: ScopeRule = { kind: 'repo', identity: REPO_OTHER }
 export const RULE_SCRATCH: ScopeRule = { kind: 'repo', identity: `dir:${SCRATCH_DIR}/.git` }
-export const RULE_ANY: ScopeRule = { kind: 'any' }
+export const RULE_GLOBAL: ScopeRule = { kind: 'repo', identity: 'github.com/acme/global' }
 
 /** Every plaintext of the world (each ≥ 8 bytes and distinctive, so a leak check can search for it). */
 export const VALUES = {
@@ -96,14 +95,14 @@ export async function buildWorld(dir: string, opts: { se?: boolean } = {}): Prom
   const now = () => T0
   const { vault, key } = await Vault.create(Buffer.from(PW), { scrypt: SCRYPT_TEST, now })
   try {
-    const api = vault.addProject('api', [RULE_API, RULE_API_LEGACY])
+    const api = vault.addProject('api', [RULE_API])
     vault.addEnvironment(api.id, { name: 'staging' })
     vault.addEnvironment(api.id, { name: 'dev' })
     vault.setDefault(api.id, 'staging')
     const other = vault.addProject('other', [RULE_OTHER])
     const scratch = vault.addProject('scratch', [RULE_SCRATCH])
     vault.addEnvironment(scratch.id, { name: 'dev' })
-    const global = vault.addProject('global', [RULE_ANY])
+    const global = vault.addProject('global', [RULE_GLOBAL])
     const ids = { api: api.id, other: other.id, scratch: scratch.id, global: global.id }
     const entryIds: Record<string, string> = {}
     for (const [projectName, envs] of Object.entries(VALUES as Record<string, Record<string, Record<string, string>>>)) {
@@ -165,7 +164,7 @@ export function callerFor(kind: CallerKind, over: Partial<CallerContext> = {}): 
   }
 }
 
-/** A caller of `kind` standing in a repository that has no associated project (legacy catch-all rules do not match). */
+/** A caller of `kind` standing in a repository that has no associated project (unrelated repositories do not match). */
 export function inNewRepo(kind: CallerKind, over: Partial<CallerContext> = {}): CallerContext {
   return callerFor(kind, { cwd: NEW_DIR, repo: { identity: REPO_NEW, commonDir: `${NEW_DIR}/.git`, root: NEW_DIR }, ...over })
 }

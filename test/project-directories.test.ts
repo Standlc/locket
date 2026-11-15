@@ -69,7 +69,7 @@ describe('project directory hints', () => {
     expect(await cache.directory(scope('github.com/unknown/repo'), null)).toBeNull()
   })
 
-  it('ignores corrupt or symlink cache files and supports existing legacy path folders', async () => {
+  it('ignores corrupt or symlink cache files', async () => {
     const { home, file } = await setup()
     await fs.writeFile(file, 'invalid JSON')
     expect(await new ProjectDirectories(file).directory(scope(), null)).toBeNull()
@@ -79,7 +79,5 @@ describe('project directory hints', () => {
     await fs.writeFile(other, JSON.stringify({ version: 1, repositories: [repo] }))
     await fs.symlink(other, file)
     expect(await new ProjectDirectories(file).directory(scope(), null)).toBeNull()
-    expect(await new ProjectDirectories(file).directory([{ kind: 'path', dir: home }], null)).toBe(home)
-    expect(await new ProjectDirectories(file).directory([{ kind: 'any' }], null)).toBeNull()
   })
 })

@@ -186,7 +186,7 @@ The same in every environment, prod included:
 | CLI `add`, `edit`, `rm`, `mv`, `import` | a fresh approval, or your write grant for that project and environment |
 | CLI `cp`, environment and project changes | a fresh approval |
 | adding, editing, deleting, moving and organizing in the native app | the app's authenticated edit session |
-| security settings, protectors, migration | a fresh approval |
+| security settings, protectors | a fresh approval |
 | listing names, status, grants, revoke, lock | nothing (names are not secret) |
 
 A verified native app uses the system Touch ID prompt directly for its initial unlock and each Reveal/Copy.
@@ -206,7 +206,6 @@ on revoke, and when their project or environment is removed.
 |---|---|
 | `secrets` / `secrets window` | the window (bare `secrets` only on a terminal) |
 | `secrets setup` · `passphrase` · `enroll-touch-id [--remove]` | the vault and its protectors |
-| `secrets migrate [--dry-run \| --yes]` | convert a 0.3 vault |
 | `secrets add\|edit NAME [--env E] [--project P]` | store a value |
 | `secrets rm NAME [--env E] [--yes]` · `mv OLD NEW [--env E]` | one entry; through the default environment they ask first |
 | `secrets cp NAME --from E --to E2 [--to-project P2] [--replace]` | copy a value inside the vault |
@@ -222,42 +221,11 @@ on revoke, and when their project or environment is removed.
 
 A directory loads its repository's project, including from nested folders and any worktree. If more than one
 project matches an existing repository association, select one with `--project NAME`. There is no scope picker,
-scope editing command or scope flag. Legacy folder, glob and catch-all projects remain accessible by selecting
-their names explicitly, but do not load automatically. `env add E --inject-as APP_ENV` also gives the program `APP_ENV=E`.
+scope editing command or scope flag. Each project has exactly one repository association. `env add E --inject-as APP_ENV` also gives the program `APP_ENV=E`.
 
 Exit codes: 0 ok, 1 error, 2 usage, 3 no project or environment selected, 4 wrong passphrase or approval denied, 5 no
 way to approve (no terminal, no panel, SSH for a token), 6 `--strict` with a missing entry, 7 token unusable, 8 token
 does not cover the run, 130 cancelled. `run` otherwise mirrors the program's exit code.
-
-## Migrating from 0.3
-
-0.4 reads a 0.3 vault but uses it only once it is migrated; until then commands say `secrets migrate`.
-
-    $ secrets migrate
-      load-secrets 0.4 keeps secrets per project and environment. Your 0.3 vault becomes:
-
-      api       repo:github.com/acme/api   environments prod, staging   default staging
-        staging  DATABASE_URL     own value
-        staging  OPENAI_API_KEY   copied from the catch-all
-      global    any (catch-all)            environments prod, staging   no default
-      …
-      What changes for your runs:
-        - a directory loads one project now (0.3 merged every matching scope)
-        - only repository projects load automatically; use --project NAME for legacy folder, glob and catch-all projects
-        - …
-
-      0.3 loaded the catch-all's OPENAI_API_KEY in every directory. Copy it into api so its runs keep it? [Y/n]
-      Apply? [y/N]
-
-Every scope rule becomes a project (`any` becomes `global`), `all` values are copied into each environment, local
-defaults become project defaults, and protected flags go. Nothing is dropped: every 0.3 value ends in at least one
-entry, and the plan lists every renamed or moved one. Legacy folder, glob and catch-all associations are preserved
-for compatibility; those projects require explicit selection with `--project NAME`. Repository projects load
-automatically across their worktrees. `--dry-run`
-only prints; `--yes` applies the default plan without asking. Applying asks for approval, keeps the 0.3 file as
-`backups/format1-vault-<time>-<pid>.json` and ends every grant. To undo: `secrets agent stop`, copy that file over
-`vault.json` (changes made since are lost), then migrate again or reinstall 0.3.0. A passphrase change or removing
-Touch ID deletes that backup (it opens with the old passphrase).
 
 ## Over SSH
 
@@ -304,7 +272,7 @@ What this does not stop, plainly:
 ## Files
 
 Everything lives in `~/Library/Application Support/load-secrets/` (`LOAD_SECRETS_HOME` overrides it): `vault.json`
-(0600), `backups/` (the last five versions, plus the 0.3 file after a migration), `audit.jsonl` (every request: time,
+(0600), `backups/` (the last five versions), `audit.jsonl` (every request: time,
 operation, project, environment, command, names, outcome, process chain, agent; never values), `agent.log` (one line
 per request, never bodies), the daemon's `agent.sock`, and the window's `window.json`. `secrets log` reads the audit
 log without starting the daemon.
@@ -358,7 +326,7 @@ The native parts (Command Line Tools only; each build writes its pinned hashes i
 
 A checkout uses the dev builds (`native/helper/bin`, `native/window/bin`, bundle id `com.load-secrets.window.dev`)
 and, from source, the daemon as `node --import <tsx loader> src/agent/main.ts`. What only a person can check (the
-panels, Touch ID, the window, Claude Code, screen lock, SSH, a migration) is walked through by
+panels, Touch ID, the window, Claude Code, screen lock, SSH) is walked through by
 `bash scripts/manual-test.sh` in throwaway homes; it never builds `dist/` or touches your real vault.
 
 ## License

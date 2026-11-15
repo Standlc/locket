@@ -15,7 +15,7 @@
  * never pay for it.
  *
  * Response per request (any request may instead get `error`; those marked * may get `needs_unlock`):
- *   status→status   shutdown→ok   setup→setup   list→list   describe_dir→dir   migrate→migration (apply*)
+ *   status→status   shutdown→ok   setup→setup   list→list   describe_dir→dir
  *   run*→run   get*→value (purpose copy with deliver 'clipboard': copied)   export*→export
  *   set* update_entry* remove* rename* import* copy_value*→project
  *   project_add*→project   project_rename*→project   project_remove*→ok
@@ -29,7 +29,7 @@
  * the project's default environment, except where a request says otherwise.
  */
 import type {
-  CallerContext, EntryKind, Environment, ErrorCode, GrantChoice, MigrationPlan, MissingEntry, ProjectRef,
+  CallerContext, EntryKind, Environment, ErrorCode, GrantChoice, MissingEntry, ProjectRef,
   RepoIdentity, ScopeRule, Settings, TokenDuration, WindowSelection,
 } from './types.js'
 
@@ -37,7 +37,7 @@ export const PROTOCOL_VERSION = 2 as const
 
 /**
  * Request types for which the agent reads the requester's kernel identity: everything that can reach authorization
- * (fresh approval, a grant or a token) or that changes agent detection; `migrate` only when `dryRun` is false. Never
+ * (fresh approval, a grant or a token) or that changes agent detection. Never
  * status (unless `whoami`), shutdown, setup, list, describe_dir, grants_list, grant_revoke, lock, or the
  * passphrase/protector ops.
  */
@@ -45,8 +45,8 @@ export const IDENTIFIED_REQUESTS = [
   'window_session', 'window_session_status', 'window_session_end',
   'setup', 'protector_enroll',
   'run', 'get', 'export', 'set', 'update_entry', 'remove', 'rename', 'copy_value', 'import',
-  'project_add', 'project_rename', 'project_remove', 'scope_add', 'scope_remove',
-  'env_add', 'env_update', 'env_remove', 'env_rename', 'env_default', 'token_request', 'settings_update', 'migrate',
+  'project_add', 'project_rename', 'project_remove',
+  'env_add', 'env_update', 'env_remove', 'env_rename', 'env_default', 'token_request', 'settings_update',
 ] as const satisfies readonly RequestType[]
 
 /**
@@ -112,7 +112,6 @@ export type Request =
    * catch-all's names into every other project that lacks them. On a format-2 vault: `error invalid_request`
    * "already format 2".
    */
-  | ({ type: 'migrate'; dryRun: boolean; planDigest?: string; copyCatchAll?: boolean } & Base)
   /** Every project with its environments and entry metadata, plus how caller.cwd resolves. No authorization. */
   | ({ type: 'list' } & Base)
   /**
@@ -163,10 +162,6 @@ export type Request =
   | ({ type: 'project_rename'; project: ProjectRef; to: string } & Base)
   /** Refused while it has entries unless `deleteEntries`. Revokes its grants and tokens. */
   | ({ type: 'project_remove'; project: ProjectRef; deleteEntries?: boolean } & Base)
-  /** Obsolete clients receive invalid_request; repository associations cannot be edited. */
-  | ({ type: 'scope_add'; project?: ProjectRef; rule: ScopeRule } & Base)
-  /** Obsolete clients receive invalid_request; repository associations cannot be edited. */
-  | ({ type: 'scope_remove'; project?: ProjectRef; rule: ScopeRule } & Base)
   /** `create.project` as for set (so `secrets env add staging` works in a fresh repo). */
   | ({ type: 'env_add'; project?: ProjectRef; name: string; inject_as?: string; create?: Pick<CreateMissing, 'project'> } & Base)
   /** `inject_as: null` removes it. */
@@ -249,7 +244,7 @@ export interface ProjectSummary {
 /**
  * How caller.cwd resolves, computed with resolveProject. `create` is what `add`, `import`, `env add` and the window
  * would create here: the repo's project, when the caller is in a Git repo without an associated project; else null.
- * `run` and every read still use the resolved project. Legacy non-repository scopes do not resolve automatically.
+ * `run` and every read still use the resolved project. Only repository associations resolve automatically.
  */
 export type Resolved =
   | { kind: 'project'; projectId: string; rule: ScopeRule; create: CreateSuggestion | null }
@@ -293,7 +288,7 @@ export type NeedsUnlock = {
   methods: ['passphrase']
   reason: NeedsUnlockReason
   op: RequestType
-  /** The project acted on; `id` null when this request creates it; null for vault-wide ops (settings, migrate). */
+  /** The project acted on; `id` null when this request creates it; null for vault-wide ops (settings). */
   project: { id: string | null; name: string } | null
   env: string | null
   names: string[]
@@ -321,10 +316,9 @@ export type StatusResponse = {
   version: typeof PROTOCOL_VERSION
   vaultExists: boolean
   /**
-   * 1 → every op except status, shutdown, migrate, grants_list, grant_revoke and lock answers `error needs_migration`.
    * null without a vault.
    */
-  vaultFormat: 1 | 2 | null
+  vaultFormat: 2 | null
   unlocked: boolean
   grants: GrantView[]
   tokens: TokenView[]
@@ -376,8 +370,6 @@ export type Response =
   | NeedsUnlock
   | StatusResponse
   | { type: 'setup'; touch_id: TouchIdOutcome; detail?: string }
-  /** `backup`: when applied, the absolute path of the format-1 backup written before the swap (the undo source). */
-  | { type: 'migration'; plan: MigrationPlan; applied: boolean; backup?: string }
   | { type: 'list'; projects: ProjectSummary[]; resolved: Resolved }
   | { type: 'dir'; dir: string; repo: RepoIdentity | null; suggestion: CreateSuggestion | null; resolved: Resolved }
   | { type: 'project_directory'; directory: string | null }

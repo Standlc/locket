@@ -12,8 +12,6 @@
  * - The selection comes from `list`: `resolved.create` non-null → `{kind: 'create', name, scope}` (a repo with no
  *   project of its own: nothing is created until the user saves or clicks Create);
  *   `project` → `{kind: 'project', projectId}`; anything else → `{kind: 'last'}`. A missing vault (`no_vault`) or a
- *   format-1 vault (`needs_migration`) → `{kind: 'last'}` too: the window learns from `status` and shows its setup
- *   screen or the migration notice.
  */
 import type { Command } from 'commander'
 import type { CliDeps } from '../main.js'
@@ -45,7 +43,7 @@ export const COMMAND_SUMMARY: readonly string[] = [
   'secrets lock                                                end every grant and token',
   'secrets log [--project P] [--env E] [-n N]                  the audit log',
   'secrets settings | agent status | agent stop | doctor       the agent and its settings',
-  'secrets setup | passphrase | enroll-touch-id | migrate      the vault',
+  'secrets setup | passphrase | enroll-touch-id      the vault',
 ]
 
 function printSummary(deps: CliDeps, first: string): void {
@@ -62,7 +60,7 @@ export async function windowSelection(deps: CliDeps): Promise<{ selection: Windo
     if (r.kind === 'project') return { selection: { kind: 'project', projectId: r.projectId }, home: ctx.home }
     return { selection: { kind: 'last' }, home: ctx.home }
   } catch (e) {
-    if (e instanceof SecretsError && (e.code === 'no_vault' || e.code === 'needs_migration')) return { selection: { kind: 'last' }, home: ctx.home }
+    if (e instanceof SecretsError && (e.code === 'no_vault')) return { selection: { kind: 'last' }, home: ctx.home }
     throw e
   }
 }

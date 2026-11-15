@@ -24,7 +24,6 @@ src/
   paths.ts                     [core]    + windowState, windowSocket, windowLock
   crypto/index.ts              [core]    + entry/identity AAD v2, encryptWithAad/decryptWithAad, plaintextLength
   vault/index.ts               [core]    format 2 read/write/backups, Vault class
-  vault/migrate.ts             [core]    new: migrationDirs, planMigration, applyMigration
   scopes.ts  repo.ts  dotenv.ts [core]   (hereRule removed; use projects.ts projectRuleFor)
   projects.ts                  [core]    new: project names, resolution, summaries
   resolve.ts                   [core]    environment selection, run resolution, hints, shellJoin
@@ -125,7 +124,7 @@ invariants; any violation is `io` "not a vault file" (like a schema violation; t
 1. Exactly one `passphrase` protector, at most one `se`.
 2. Project ids unique; entry ids unique across the whole vault.
 3. Project names match PROJECT_NAME_RE and are unique compared case-insensitively.
-4. Every project has at least one scope rule; no rule (scopeRuleEquals) appears in two projects or twice in one.
+4. Every project has exactly one repository scope rule; no rule (scopeRuleEquals) appears in two projects or twice in one.
 5. Environment names match ENV_NAME_RE, are not in RESERVED_ENV_NAMES, are unique within the project; `inject_as`
    matches NAME_RE and is neither NESTED_MARKER nor TOKEN_ENV.
 6. `default_env`, when present, names an environment of the project.
@@ -138,7 +137,7 @@ invariants; any violation is `io` "not a vault file" (like a schema violation; t
 
 Cryptography (v1 unless stated):
 - `K` is 32 random bytes; `K_enc = HKDF-SHA256(K, salt = file.id, info "load-secrets/enc/v1")`, `K_mac` likewise with
-  `"load-secrets/mac/v1"`. The info labels are not format numbers and do not change; the migration keeps `file.id`.
+  `"load-secrets/mac/v1"`. The info labels are not format numbers and do not change.
 - **Entry AAD** (new): UTF-8 `load-secrets/entry/v2` `\0` `project.id` `\0` `env` `\0` `entry.id`. A ciphertext moved to
   another entry, environment or project fails to decrypt (`tampered`). Renaming an entry or a project keeps every
   ciphertext; renaming an environment re-encrypts its entries; a copy is re-encrypted under the target entry's AAD.
@@ -149,79 +148,13 @@ Cryptography (v1 unless stated):
   `revision` is inside it and increments on every save.
 - Protectors, passphrase change, Secure Enclave enrolment and removal: v1, unchanged.
 - Backups: before replacing the file, `writeVaultFile` copies it to `backups/vault-<ts>-<pid>.json` and keeps the
-  newest five matching `/^vault-.+\.json$/`. The migration's format-1 backup is `backups/format1-vault-<ts>-<pid>.json`,
-  outside that rotation, kept until `purgeBackups` (passphrase change, Touch ID removal or replacement), which deletes
-  both kinds because both wrap the same `K`.
+  newest five matching `/^vault-.+\.json$/`. `purgeBackups` deletes them on passphrase change or Touch ID removal
+  or replacement because they wrap the same `K`.
 
-## 4. Migration from format 1
+## 4. Supported vault format
 
-A format-1 file is never written by v2. Until it is migrated, every request except `status`, `shutdown`, `migrate`,
-`grants_list`, `grant_revoke` and `lock` answers `error needs_migration`: `this vault is format 1 (load-secrets 0.3);
-secrets migrate converts it to projects and shows the plan before changing anything`, hint `secrets migrate`. `setup`
-answers `vault_exists`.
-
-### 4.1 Plan (pure, metadata only: `planMigration(v1, {copyCatchAll, repoAt})`)
-
-M1. **Groups.** Every record with at least one value is placed in one group per distinct rule of its `scopes`
-    (scopeRuleEquals), keyed by `formatScopeRule(rule)`. A record with several distinct rules is in several groups:
-    note `multi_scope` (its name, the projects it goes to). A record without values: note `no_values`, in no group.
-M2. **Names.** For each group, the candidate list `nameCandidates(rule)` (§5.1). All groups start at their first
-    candidate; while two or more groups hold the same name (case-insensitive), each of them moves to its next
-    candidate; a group out of candidates takes its last candidate plus `-2`, `-3`, … (the lowest free one, groups in
-    key order). The result does not depend on record order. The `any` group is named `global` (its only candidate).
-M3. **Environments.** Project P (from rule R) gets, in v1 file order, every v1 environment E such that some record of
-    P has `values[E]` or `values.all`, or the v1 default rule whose scope equals R names E. `inject_as` is kept,
-    `protected` is dropped (one note `protected_dropped` listing the v1 protected environments).
-M4. **Entries.** For each record of P (v1 file order) and each environment E of P: `values[E]` → entry (E, name) via
-    `own`, source envKey E; else `values.all` → entry via `all`, envKey `all`. A record whose `all` value is used by no
-    environment of P (every environment had an own value, or P has none) → entry in environment `v1-all` via
-    `shadowed_all` (the environment is appended to P, first free of `v1-all`, `v1-all-2`, …), note `shadowed_all`.
-    Nothing selects `v1-all` unless asked (`--env v1-all`), so v1 run behaviour is unchanged and the value survives.
-M5. **Collisions.** Several candidates for one (P, E, name): order them own before all/shadowed_all, then fewer scope
-    rules on the record, then older `created_at`, then record id. The first keeps the name; each other one gets
-    `<name>_<k>` with k = 2, 3, … the lowest free in (P, E), `renamedFrom` set, note `renamed`.
-M6. **Defaults.** A v1 default whose scope equals a group's rule → that project's `default_env`. Any other v1 default
-    (its scope has no records, or its env no longer exists) → note `default_dropped`.
-M7. **Catch-all.** The `any` group, if any, is the project `global` with `catchAll: true`. For every other project Q,
-    the names that `global` has in an environment E where Q has no entry (E, name): with `copyCatchAll` (the default:
-    0.3 injected those values in Q's runs) → each such (E, name) is copied into Q via `catch_all_copy` (E appended to Q
-    when missing), and no note. Without it → note `catch_all_not_merged` (Q, `global`, those names: in v2 a directory
-    loads one project, so Q's runs no longer get them).
-M8. **Nested projects.** For each `path:` project and each `glob:` project, `repoAt` maps its directory (the path, or
-    the glob's leading wildcard-free directory) to the repo identity detected there (`detectRepo`, computed by the
-    daemon from `migrationDirs(v1)`); when a project with rule `repo:<that identity>` exists → note `nested_project`
-    {inner, outer}: `outer` is the repository project and loads automatically; `inner` is the legacy folder
-    project and needs explicit selection. When `repoAt` maps the directory to null
-    (not inside a repo) → historical note `path_shadows_repos` {project, dir}. The migration keeps the legacy rule
-    and values; the current CLI explains that the project needs explicit selection. Legacy non-repository rules
-    no longer match directories automatically (§5.4).
-M9. **Output.** Projects sorted by name; entries by environment (project order) then name; notes by kind then
-    fields; `counts` = v1 records, v1 values (every record × value key), projects, entries; `digest` = hex SHA-256 of
-    canonicalJson(plan without `digest`). Empty v1 vault (no records) → no projects, note `empty_vault`.
-
-No value is ever dropped: every v1 (record, value key) pair ends in at least one entry. This is a tested property.
-
-### 4.2 Apply (`applyMigration(v1, K, {copyCatchAll, repoAt, digest, now})`)
-
-1. Verify the v1 MAC with `deriveSubkeys(K, v1.id)` → else `tampered`. Recompute the plan; its digest must equal
-   `digest` → else `invalid_request` "the vault changed since the plan was shown; run secrets migrate again".
-2. For each planned project: `id` random uuid, `created_at` = now. For each planned entry: `id` random uuid; decrypt
-   the v1 value (v1 AAD `${recordId}\0${envKey}\0v1`), re-encrypt with the entry AAD (fresh nonce, `updated_at` kept
-   from the v1 value), `created_at` = the record's, `kind` and `notes` from the record.
-3. Identity private key: decrypt with the v1 identity AAD, re-encrypt with `load-secrets/identity/v2`.
-4. File: `format: 2`, same `id`, `created_at`, protectors; `revision` = v1 revision + 1; settings = v1 settings plus
-   the new fields from DEFAULT_SETTINGS; `mac` computed. Every plaintext zeroed. All or nothing: any failure → nothing.
-
-The `migrate` request with `dryRun: false`: fresh approval (reason `admin`, detail `converts N values into M projects
-(vault format 2)`), then `writeFormat1Backup` (must succeed), then `writeVaultFile` of the new file, then every grant
-and token is revoked, the agent adopts the new file and K, and answers `migration` with `applied: true`. Audit op
-`migrate`, outcome `prompt`, detail `format 1 → 2: N values, M projects`. With `dryRun: true`: no authorization, no
-audit, answer `migration` `applied: false`. `copyCatchAll` (absent = true) is passed to both.
-
-Undo: the format-1 backup is never deleted by the migration or by later saves (only `purgeBackups`, because it opens
-with the passphrase of that time). Restoring is a documented manual step, not a command: `secrets agent stop`, copy
-`backups/format1-vault-<ts>-<pid>.json` over `vault.json` (changes made since are lost), then run `secrets migrate`
-again (or reinstall 0.3.0). `secrets migrate` prints that paragraph after applying.
+This unreleased app supports format 2 with one repository association per project. Older vault formats and
+`path`, `glob`, and `any` scope rules are rejected. There is no migration command or compatibility layer.
 
 ## 5. Projects
 
@@ -234,9 +167,6 @@ collapsed, leading `.`/`-` of each segment removed, empty segments dropped, cut 
 |---|---|
 | `repo:host/a/b/c` | `c`, `b/c`, the whole identity `host/a/b/c` |
 | `repo:dir:<commonDir>` | base = the directory holding `.git` when commonDir ends in `/.git`, else commonDir minus a `.git` suffix; `base`, `<parent of base>/<base>` |
-| `path:<dir>` | `basename(dir)` (`root` for `/`), `<parent>/<basename>` |
-| `glob:<pattern>` | the basename of its leading wildcard-free directory (`glob` when none), `<parent>/<basename>`, `glob-<basename>` |
-| `any` | `global` |
 
 `deriveProjectName(rule, taken)`: the first candidate not in `taken` (case-insensitive); else the last candidate
 plus `-2`, `-3`, … For `github.com/acme/api`: `api`, then `acme/api`.
@@ -245,8 +175,7 @@ plus `-2`, `-3`, … For `github.com/acme/api`: `api`, then `acme/api`.
 
 `resolveProject(projects, ctx)` considers repository rules only. A rule matches the detected repository's identity
 or `dir:<repo.commonDir>`. The shared Git directory alias keeps local and pre-Git projects connected across
-worktrees and after an origin remote is added. No detected repository means no automatic match. Legacy `path`,
-`glob` and `any` rules remain readable but never participate in automatic selection. No match → `none`; one
+worktrees and after an origin remote is added. No detected repository means no automatic match. No match → `none`; one
 project → `project`; several projects → `ambiguous`.
 
 `selectProject(projects, ctx, ref?)`, used by every request that names or resolves a project:
@@ -261,7 +190,7 @@ project → `project`; several projects → `ambiguous`.
 
 DIR is `displayPath(cwd)`. A request that names its project (`--project`, the window's ids, a token's project) uses
 it from any directory, `run` included. Repository association chooses the default project; it is not an
-authorization boundary. Explicit selection also preserves access to legacy projects.
+authorization boundary.
 
 ### 5.3 Auto-creation and folders without Git
 
@@ -290,16 +219,11 @@ common directory, including when an origin remote is added later.
 repository with no matching project. `describe_dir` can additionally suggest the pending rule for a folder that
 is not a repository; explicit project creation uses this suggestion.
 
-### 5.4 Fixed associations and legacy data
+### 5.4 Fixed associations
 
-A new project has one repository association fixed at creation. The app and CLI expose no scope choices,
-`--scope` flag, scope commands or association editing. The native bridge and daemon validate the single repo rule;
-obsolete `scope_add` and `scope_remove` wire requests fail with `invalid_request` before authentication.
-
-The vault schema retains `ScopeRule` and legacy records for migration compatibility. Existing `path`, `glob` and
-`any` projects are preserved without silently widening or changing their associations, and remain accessible by
-explicit project selection. Historical broad-rule and shadowing helpers do not grant automatic selection or a
-supported way to create/edit those rules.
+Every project has exactly one repository association fixed at creation. The vault, native bridge and daemon
+validate this constraint. The app and CLI expose no scope choices, `--scope` flag, scope commands or association
+editing. `scope_add` and `scope_remove` are unknown request types and fail before authentication.
 
 ## 6. Environments
 
@@ -342,11 +266,9 @@ export function plaintextLength(value: EncryptedValue): number | null           
 export function sha256Hex(data: string | Buffer): string
 
 // vault/index.ts
-export async function readVaultFile(p: string): Promise<VaultFile>   // ENOENT → no_vault; format 1 → needs_migration; else io
-export async function readAnyVaultFile(p: string): Promise<{ format: 1; file: VaultFileV1 } | { format: 2; file: VaultFile }>
+export async function readVaultFile(p: string): Promise<VaultFile>   // ENOENT → no_vault; else io
 export async function writeVaultFile(p: string, file: VaultFile, backupsDir: string, now: number): Promise<void>
-export async function writeFormat1Backup(vaultPath: string, backupsDir: string, now: number): Promise<string>
-export async function purgeBackups(backupsDir: string): Promise<void>      // vault-*.json and format1-vault-*.json
+export async function purgeBackups(backupsDir: string): Promise<void>      // vault-*.json
 export interface VaultDeps { now?: () => number }
 export class Vault {
   static create(passphrase: Buffer, opts?: { scrypt?: ScryptParams; now?: () => number }): Promise<{ vault: Vault; key: Buffer }>
@@ -364,7 +286,6 @@ export class Vault {
   addProject(name: string, scopes: ScopeRule[]): Project                 // seeds SEEDED_ENVIRONMENTS
   renameProject(id: string, to: string): void
   removeProject(id: string, opts: { deleteEntries: boolean }): void
-  addScope(id: string, rule: ScopeRule): void; removeScope(id: string, rule: ScopeRule): void
   addEnvironment(id: string, env: Environment): void
   updateEnvironment(id: string, name: string, injectAs: string | null): void
   removeEnvironment(id: string, name: string, opts: { deleteEntries: boolean }): string[]   // names removed
@@ -382,12 +303,6 @@ export class Vault {
 // exists / not_found / invalid_name with plain messages. The pinned user-facing messages are the daemon's (§10),
 // which validates first; the Vault checks are defence in depth.
 
-// vault/migrate.ts
-export interface PlanOptions { copyCatchAll: boolean; repoAt: ReadonlyMap<string, string | null> }
-export function migrationDirs(v1: VaultFileV1): string[]
-export function planMigration(v1: VaultFileV1, opts: PlanOptions): MigrationPlan
-export function applyMigration(v1: VaultFileV1, vaultKey: Buffer, opts: PlanOptions & { digest: string; now: number }): VaultFile
-
 // projects.ts
 export interface ProjectLike { id: string; name: string; scopes: ScopeRule[] }
 export type ProjectResolution<P> = { kind: 'project'; project: P; rule: ScopeRule } | { kind: 'none' } | { kind: 'ambiguous'; projects: P[] }
@@ -403,8 +318,6 @@ export function resolveProject<P extends ProjectLike>(projects: readonly P[], ct
 export function selectProject<P extends ProjectLike>(projects: readonly P[], ctx: ScopeContext, ref?: ProjectRef): P
 export function createSuggestion(projects: readonly ProjectLike[], ctx: ScopeContext): CreateSuggestion | null   // §5.3
 export function resolvedView(projects: readonly ProjectLike[], ctx: ScopeContext): Resolved   // protocol Resolved
-export function broadRuleReason(rule: ScopeRule, home: string): string | null                // §5.4
-export function shadowWarnings(projects: readonly ProjectLike[], rule: ScopeRule, target: ProjectLike, ctx: ScopeContext): string[]
 export function entryMasking(entry: Pick<Entry, 'kind' | 'value'>): EntrySummary['masking']
 export function projectSummary(project: Project, ctx: ScopeContext): ProjectSummary
 
@@ -493,7 +406,7 @@ or detection.
 
 ### 8.1 Capture (`native/peer.ts`)
 
-For a request whose type is in IDENTIFIED_REQUESTS (protocol.ts; `migrate` only when `dryRun` is false), or a
+For a request whose type is in IDENTIFIED_REQUESTS (protocol.ts), or a
 `status` with `whoami`, the connection's `data` handler, as soon as the request line is parsed and schema-validated,
 calls `peerIdentity.identify(socket, {markers})` and attaches the promise to the request; `handle()` awaits it inside
 the mutex. Other types never call it (`list` stays free: the CLI's
@@ -605,13 +518,13 @@ user's grants.
 
 | Request | Covered without fresh approval by | A fresh approval may create | Panel durations |
 |---|---|---|---|
-| `status`, `shutdown`, `list`, `describe_dir`, `grants_list`, `grant_revoke`, `lock`, `migrate` dry run | always (`auth` ignored) | — | — |
+| `status`, `shutdown`, `list`, `describe_dir`, `grants_list`, `grant_revoke`, `lock` | always (`auth` ignored) | — | — |
 | `run` with `token` | that token only: §9.5 | — | — (never a panel) |
 | `run` | a live **run grant** for (project, env) covering every injected entry ('all', or its id in `entryIds`), when the requester is grant-eligible | run grant (project, env, `only` ? the injected entries : 'all') | approval set when grant-eligible, else `[]` |
 | `get`, `export` | never | — | `[]` |
 | `set`, `import` (creating nothing), `update_entry` (same environment), `remove`, `rename` | a live **write grant** for (project, env), when the requester is grant-eligible | write grant (project, env) | approval set when grant-eligible, else `[]` |
 | `set`, `import` with `create.project` or `create.env` taking effect | never | write grant (project, env) | approval set when grant-eligible, else `[]` |
-| `copy_value`, `update_entry` moving environments, `env_add`, `env_update`, `env_remove`, `env_rename`, `env_default`, `project_add`, `project_rename`, `project_remove`, `settings_update`, `migrate` apply | never | — | `[]` |
+| `copy_value`, `update_entry` moving environments, `env_add`, `env_update`, `env_remove`, `env_rename`, `env_default`, `project_add`, `project_rename`, `project_remove`, `settings_update` | never | — | `[]` |
 | `token_request` | never: always the token panel | an agent token | token panel |
 | `passphrase_change`, `protector_enroll`, `protector_remove` | never; `current` is the auth | — | — |
 | `setup` | the vault must not exist (`vault_exists`) | — | — |
@@ -781,14 +694,13 @@ user switch, sleep when `lock_on_sleep`, `secrets lock`), which all still apply.
 
 ## 10. Request handling
 
-Before each request (v1): stat the vault file; re-read when changed; a format-1 file → `needs_migration` per §4; when
+Before each request (v1): stat the vault file; re-read when changed; when
 K is held, rebuild the Vault and `unlock(K)`; a lower `revision` → `tampered`; any `tampered` → zero K, revoke all
 grants and tokens, `error tampered`, never write. An identified request whose identity resolved `null` (the peer
 left before the capture) is skipped as `client_gone` (§11).
 
 `P` = `selectProject(file.projects, sctx, req.project)` unless stated. Errors listed are raised before authorization.
-"fresh" = §9.2; a write responds `project` with `projectSummary(P', sctx)` of the saved state. `home` for
-`broadRuleReason` is the agent's own `os.homedir()`.
+"fresh" = §9.2; a write responds `project` with `projectSummary(P', sctx)` of the saved state.
 
 - **list**: `projects` (projectSummary of each, sorted by name) and `resolved` (`resolvedView`, with `create` from
   `createSuggestion`). Not audited.
@@ -860,9 +772,8 @@ left before the capture) is skipped as `client_gone` (§11).
   +myagent`, `agent markers: −CLAUDECODE=1`). Respond `status`.
 - **setup**, **passphrase_change**, **protector_enroll**, **protector_remove**, **status**, **shutdown**: v1, plus
   format 2 and the new status fields; `status` with `whoami` adds `requester` (chainText, agentLabel, the token root
-  or why `token_request` would be refused, or unverifiedText). **migrate**: §4.
-- **Audit**: one entry per request except `list`, `describe_dir`, `status`, `grants_list`, `shutdown` and a `migrate`
-  dry run; `project` = the project's name, `names` = affected names, `pid` = the verified peer pid (else caller.pid),
+  or why `token_request` would be refused, or unverifiedText).
+- **Audit**: one entry per request except `list`, `describe_dir`, `status`, `grants_list` and `shutdown`; `project` = the project's name, `names` = affected names, `pid` = the verified peer pid (else caller.pid),
   `chain`/`agent`/`verified` from the identity (`detail` gets `unverified: REASON` when not verified), `detail` as
   above or the error code for `error`, the denial reason for `denied`, `client_gone` for a client that went away.
 
@@ -988,7 +899,7 @@ reveals, copies or changes them.`; buttons Deny (Escape) and Allow (Return).
 
 `reason` (the system sheet, ≤ 120 characters, built by `buildReason`): `unlock N secret(s) from PROJECT [ENV] for
 CMD`; `reveal NAME from PROJECT [ENV]`; `copy NAME from PROJECT [ENV]`; `export N secrets from PROJECT [ENV]`; `change
-secrets in PROJECT [ENV]`; `change PROJECT` / `change load-secrets settings` / `migrate the vault`; `allow a token for
+secrets in PROJECT [ENV]`; `change PROJECT` / `change load-secrets settings`; `allow a token for
 N secret(s) from PROJECT [ENV]`; `confirm Touch ID for load-secrets`.
 
 ## 13. Client
@@ -1063,7 +974,7 @@ ENV entry (has: …)`. Signals (SIGTERM/SIGHUP always, SIGINT by the v1 rule), e
 Retired file tags are accepted only when decoding old stored vaults. `Vault.unlock` verifies the original MAC
 before converting them to `value` in memory; ciphertext is unchanged because kind is not in entry AAD. It
 recomputes the in-memory MAC, and the next ordinary save persists the conversion with the usual backup. Format-1
-migration also emits values. New requests cannot create file entries. `run` receives value contents, not paths.
+New requests cannot create file entries. `run` receives value contents, not paths.
 
 ### 14.1 Masking (`run/mask.ts`)
 
@@ -1273,8 +1184,8 @@ available (WHY)` on stderr and `use the CLI:` with the summary, exit 0 (`secrets
 exit 1). Otherwise it
 sends `list` and computes the selection: `resolved.create` non-null → `{kind: 'create', name, scope}` (a repo with no
 project of its own; nothing is created until the user saves or clicks Create);
-`project` → `{kind: 'project'}`; anything else → `{kind: 'last'}`. `no_vault` or `needs_migration` → `{kind: 'last'}`
-too (the host learns from `status` and shows the setup screen or the migration notice). Then `launchWindow({home,
+`project` → `{kind: 'project'}`; anything else → `{kind: 'last'}`. `no_vault` → `{kind: 'last'}`
+too (the host learns from `status` and shows the setup screen). Then `launchWindow({home,
 selection, agentCommand})`:
 1. Connect to `windowSocket` (500 ms). When the host answers: send WindowShow `{v: 1, type: 'show', selection,
    agentCommand}`, wait for `ok`, then run `/usr/bin/open -a "<bundle>"` (LaunchServices reopen: brings it forward;
@@ -1323,7 +1234,7 @@ in a fresh repo):
   a CLI-suggested project uses `create.project` in that same request so both are saved atomically. There are no
   draft environment tabs or separate create-empty actions. Failed creation keeps the modal and input.
 
-No vault: the setup screen (`setup`). Format-1 vault: a notice with `secrets migrate`. Sessions: live grants (kind,
+No vault: the setup screen (`setup`). Sessions: live grants (kind,
 project, environment, names, expiry, requester) and tokens (agent, label as "calls itself", project, environment,
 names, expiry or "until NAME (PID) exits", bound to, with the root's path) with Revoke, plus Lock (`lock`).
 
@@ -1333,7 +1244,6 @@ names, expiry or "until NAME (PID) exits", bound to, with the root's path) with 
 secrets                                      the window (terminal only; help otherwise; text over SSH)
 secrets window
 secrets setup | passphrase | enroll-touch-id [--remove]
-secrets migrate [--dry-run | --yes]
 secrets add NAME [--env E] [--project P]
 secrets edit NAME [--env E] [--project P]
 secrets rm NAME [--env E] [--project P] [--yes]
@@ -1383,51 +1293,10 @@ token), then `use it: SECRETS_TOKEN=<token> secrets run -- <command>` (the liter
 `4h` preselect the presets, `session` the session item, anything else Custom… with that value. Anything else is a
 usage error before any request.
 
-`secrets migrate` (§4): one dry run with `copyCatchAll: true` (the default) and, when that plan has `catch_all_copy`
-entries, one with `false`. It prints the default plan:
-
-```
-load-secrets 0.4 keeps secrets per project and environment. Your 0.3 vault becomes:
-
-api       repo:github.com/acme/api   environments prod, staging   default staging
-  prod     DATABASE_URL     own value
-  staging  DATABASE_URL     own value
-  staging  OPENAI_API_KEY   copied from the catch-all
-global    any (catch-all)            environments prod, staging   no default
-  prod     OPENAI_API_KEY   all value
-  staging  OPENAI_API_KEY   all value
-
-What changes for your runs:
-  - a directory loads one project now (0.3 merged every matching scope)
-  - only repository projects load automatically; use --project NAME for legacy folder, glob and catch-all projects
-  - …one line per note, below
-
-14 values from 9 secrets → 15 entries in 3 projects. Nothing is dropped.
-```
-
-The legacy-project line appears only when the plan includes a project with no repository association.
-
-Entry sources: `own value`, `all value`, `unused all value (kept)`, `copied from the catch-all`, plus ` (renamed from
-X)`. Note lines: `catch_all_not_merged` `runs in PROJECT no longer get A, B (0.3 loaded them from the catch-all)`;
-`nested_project` `OUTER loads automatically in its repository; use --project INNER for INNER's legacy folder project`; `path_shadows_repos` `PROJECT keeps its legacy
-folder association for DIR; use --project PROJECT to access it explicitly`;
-`renamed` `PROJECT [ENV]: FROM is now TO (two 0.3 secrets had the same name); runs get TO`; `default_dropped` `the 0.3
-default ENV of SCOPE has no project; runs there need --env`; `shadowed_all` `PROJECT keeps NAME's unused all value in
-environment v1-all (runs load it only with --env v1-all)`; `protected_dropped` `ENVS are no longer protected: every
-environment asks the same way`; `multi_scope` `NAME was loadable from several scopes; it is copied into PROJECTS`;
-`no_values` `NAME had no value; skipped`; `empty_vault` `the vault has no secrets`.
-
-Then, on a TTY, when the plan copies from the catch-all: `0.3 loaded the catch-all's A, B in every directory. Copy
-them into api, web so their runs keep them? [Y/n]` (n → the `false` plan; its "What changes" block is printed);
-then `Apply? [y/N]`. `--yes` applies the default plan without asking; without a TTY and without `--yes` it prints the
-plan and `nothing changed; run secrets migrate on a terminal, or secrets migrate --yes`, exit 0. `--dry-run` only
-prints. After applying: `migrated: N entries in M projects; the 0.3 vault is kept as PATH` and the undo paragraph of
-§4.2.
-
 `secrets ls`: a line `PROJECT  REPOSITORY  default ENV`, then a table NAME × environments (`●` an entry, `·` none) with a
 NOTES column (`too short to mask in E1, E2`, notes text cut to 40 characters). `--all` repeats it per project.
 `secrets project ls`: `NAME  REPOSITORY  ENVIRONMENTS  DEFAULT  ENTRIES`, `*` before the project cwd resolves to.
-Repository labels omit rule syntax and show local folders directly; legacy non-repository projects show `not linked`.
+Repository labels omit rule syntax and show local folders directly.
 `secrets grants ls`: `KIND  PROJECT  ENV  NAMES  EXPIRES  WHO  ID` (kinds `run`, `write`, `token`; EXPIRES a time,
 or `NAME (PID) exits` for a session token; WHO = requester, or for a token `NAME (PID)` and its label in quotes; ID =
 first 8 characters). `secrets agent status` and `doctor` add: vault format, peer identity (`kernel` / `none (WHY)`),
@@ -1439,7 +1308,7 @@ and the token root it would get, or why it is unverified, and the agent lists in
 | Exit | Codes |
 |---|---|
 | 0 | success |
-| 1 | `no_vault`, `vault_exists`, `needs_migration`, `tampered`, `ambiguous`, `not_found`, `exists`, `agent_unavailable`, `io`, `internal` |
+| 1 | `no_vault`, `vault_exists`, `tampered`, `ambiguous`, `not_found`, `exists`, `agent_unavailable`, `io`, `internal` |
 | 2 | `invalid_name`, `invalid_scope`, `invalid_request`, `unknown_env`, `nested_env_mismatch`, commander usage errors |
 | 3 | `no_project`, `no_env` |
 | 4 | `bad_passphrase` (three wrong), `denied` (panel or sheet denied, cancelled, timed out) |
@@ -1454,19 +1323,14 @@ and the token root it would get, or why it is unverified, and the agent lists in
 
 ## 18. Testing
 
-Owners write the tests for their files; `npm run typecheck` and `npm test` pass at the end of each track. The v1
-fixtures come from the pristine 0.3.0 tree named in docs/v2-plan.md (its `dist/`), never from this repo's build.
+Owners write the tests for their files; `npm run typecheck` and `npm test` pass at the end of each track.
 
 - **core**: `vault.test.ts` (format 2 round trip, invariants of §3 each rejected, the settings limits of invariant 8,
   AAD binding: a ciphertext moved to another entry, environment or project → `tampered`; MAC covers projects and
   settings; env rename re-encrypts; copy re-encrypts), `crypto.test.ts` (entryAad bytes, plaintextLength),
-  `migrate.test.ts` (golden plans for the fixtures: the 0.3.0 authz-matrix world rebuilt as a v1 file, the 0.3
-  walkthrough vault with `--all --scope any`, a v1 record added from home (`path:<home>` → `path_shadows_repos`), every
-  ambiguous case of §4, each with `copyCatchAll` true and false; the property "every v1 (record, value key) ends in an
-  entry with the same plaintext"; digest mismatch; a tampered v1 file; the format-1 backup and its purge),
-  `projects.test.ts` (candidates, collisions, resolution specificity and ties, selectProject errors byte for byte,
-  `createSuggestion` for no match / legacy rules ignored / a project of its own / outside a repo; pending-folder
-  association across real Git init, origin addition and worktrees; legacy broad-rule helper coverage), `resolve.test.ts`
+  `projects.test.ts` (candidates, collisions, repository resolution and ties, selectProject errors byte for byte,
+  `createSuggestion` for no match / a project of its own / outside a repo; pending-folder
+  association across real Git init, origin addition and worktrees), `resolve.test.ts`
   (selectEnvironment with a Project and with a ProjectSummary, resolveRun pinned texts), `scopes`/`repo`/`dotenv`
   tests kept.
 - **daemon**: `test/fixtures/fake-helper.mjs` speaks protocol 2: `FAKE_HELPER_MODE` `approve` (decision once),
@@ -1476,7 +1340,7 @@ fixtures come from the pristine 0.3.0 tree named in docs/v2-plan.md (its `dist/`
   (§8.1) with its fake ProcessExitWatcher. `peer-answer.test.ts` (validatePeerAnswer: every check of §8.1 rejected
   once, the spike's sample answer accepted, adopted edges). `authz-matrix.test.ts` + `helpers/authz.ts` regenerated
   over this world: projects `api` (repo:github.com/acme/api, environments prod, staging, dev, default staging),
-  `other` (repo:github.com/acme/other), `scratch` (path:/work/scratch), `global` (any); callers: human in api, human
+  `other` (repo:github.com/acme/other), `scratch` (repo:dir:/work/scratch/.git), `global` (repo:github.com/acme/global); callers: human in api, human
   in a second api worktree, human in a tmux pane (an `adopted` edge), claude native in api (comm `2.1.319`, argv0
   `claude`, path under `/.local/share/claude/versions/`), claude via npm (`node …/@anthropic-ai/claude-code/cli.js`),
   a marker-only agent (`CURSOR_AGENT=1` on the peer, a per-command `/bin/zsh` with hidden env above it), unverified
@@ -1499,8 +1363,8 @@ fixtures come from the pristine 0.3.0 tree named in docs/v2-plan.md (its `dist/`
   `release()` with fake timers: a prompt ending in `https://` appears within 1 s), `spawn.test.ts` (SECRETS_TOKEN
   stripped; masked stream is a pipe, unmasked inherited, decided per stream; the `agent` flag masks a TTY stream (the
   pure stream decision); exit codes and signals; EPIPE), `cli-*.test.ts` (every command's mapping and output, the
-  `request` format including a session token and `--for 3d`, auto-creation in a fresh repo while legacy catch-all rules are ignored, the missing-environment question, rm/mv through the default with and without a TTY,
-  project/env rm confirmation, `migrate` rendering and the catch-all question (golden), bare `secrets` without a TTY
+  `request` format including a session token and `--for 3d`, auto-creation in a fresh repo for its repository, the missing-environment question, rm/mv through the default with and without a TTY,
+  project/env rm confirmation, bare `secrets` without a TTY
   (help's first line) and over SSH, bare `secrets` on no vault and on a format-1 vault), `unlock.test.ts` (header with
   `verified: false`), `tty.test.ts`, a minimal `e2e.test.ts` through the real agent with the helper off (setup, add,
   run masked into a pipe, ls, rm; no grant is ever created because nothing is verified).
@@ -1535,16 +1399,10 @@ does. The sections above already carry the larger ones (the detection lists §8.
 root re-check §9.5 step 5, version recovery §13, the no-window fallback §15.3, `findWindow`'s `opts`, `handle`'s
 `conn`). The rest:
 
-**Core** (`projects.ts`, `migrate.ts`, `vault`):
+**Core** (`projects.ts`, `vault`):
 - The `no_env` one-off run hint carries ` --project NAME` when the request named a project (a pasted hint must load
   the same project); without `--project` it is unchanged.
-- Historical `broadRuleReason` and `broadRuleError` helpers remain for legacy data. New project creation accepts
-  one repository rule only; obsolete scope mutation requests are refused (§5.4).
 - `inject_as` also refuses names starting `__LOAD_SECRETS` (the internal prefix of NESTED_MARKER).
-- Migration choices (§4.1): the catch-all project's id is the fixed `global`; an `inject_as` that is not a valid name
-  in v2 is dropped with a note; M3 iterates the record's environments in order; with several local defaults the first
-  wins; notes are sorted. A catch-all's shadowed v1 `all` values copied into a project can add a `v1-all-2`
-  environment in edge cases (kept: no value is ever dropped).
 - `copyEntry`'s target keeps its own id, notes and `created_at` when it exists (grants and tokens over that id still
   apply) and takes the source's kind; vault writes also throw `unknown_env` / `invalid_scope` (defence in depth).
 
@@ -1559,9 +1417,7 @@ root re-check §9.5 step 5, version recovery §13, the no-window fallback §15.3
   with a run naming neither env nor names they show `ENV`/`NAMES` placeholders.
 - A malformed token decision is step 5's `internal` "malformed panel decision" (helper.ts already refuses it).
 - `copy_value`: needs_unlock and the audit name the source project and environment; the response is the target
-  project. `env_add`: `needs_unlock.env` is the new environment. `migrate` without a digest answers like a wrong
-  digest. `describe_dir` needs a format-2 vault (a format-1 vault answers needs_migration; the window shows the
-  migration notice). Tombstones: tampering records `locked`, a migration `revoked`.
+  project. `env_add`: `needs_unlock.env` is the new environment. `describe_dir` needs a format-2 vault. Tombstones: tampering records `locked`.
 - An injected exit watcher counts as running; the helper's once its `watch` is ready (decides whether "another
   session" adds ", or that session has ended").
 - Wording where §10 pinned none: the strict-run message `api [prod] is missing STRIPE_KEY\nSTRIPE_KEY has no prod
@@ -1574,14 +1430,13 @@ root re-check §9.5 step 5, version recovery §13, the no-window fallback §15.3
 - `Masker.idle()` emits held bytes only when at most MASK_IDLE_FLUSH_MAX_BYTES are held in total; `release()`
   replaces a complete shorter match held only for a longer candidate; a run with nothing to mask inherits both streams
   (the banner then has no masking suffix).
-- Answering n to a confirmation, or to migrate's `Apply?`, exits 130 (`cancelled`).
+- Answering n to a confirmation, exits 130 (`cancelled`).
 - Plurals as the SPEC examples (`1 secret`, `2 secrets`). An until-lock grant reads `remembered until the screen locks
   (at most until HH:MM) …` and `grants ls` shows `lock (max HH:MM)`; a time not today reads `MMM D HH:MM`.
 - `rm`/`mv` without a TTY: the `no_env` message names the actual default (`--env staging`) as a pasteable hint. For a
   project this write would create, the `secrets env ls` hint of `unknown_env` is dropped (it would list another
   project). Local wording: `NAME already has a ENV entry in PROJECT` (add, mv, cp; cp adds a `--replace` hint), the
-  invalid-name message, migrate's undo text. The admin header uses the raw op name (`secrets: env_default api`).
-- `migrate` names the backup from the response's `backup` (protocol.ts), else the newest `format1-vault-*.json`.
+  invalid-name message. The admin header uses the raw op name (`secrets: env_default api`).
 
 **Helper** (`native/helper/**`):
 - The launcher check (§12.1) is stricter: any `DYLD_*`, `NODE_OPTIONS` even empty, a relative entry, a loader other

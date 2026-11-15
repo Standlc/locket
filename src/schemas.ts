@@ -6,14 +6,13 @@
  *
  * vaultFileSchema checks shapes and the settings limits of ARCHITECTURE §3 invariant 8; the cross-field invariants
  * (1-7: protector counts, unique ids, names, rule ownership, environments, entries) are checked by the vault module
- * (vault/index.ts `vaultFileProblem`), which readVaultFile runs after the schema. vaultFileV1Schema is the 0.3.0 file
- * exactly, read only by the migration.
+ * (vault/index.ts `vaultFileProblem`), which readVaultFile runs after the schema.
  */
 import { z } from 'zod'
 import type {
-  CallerContext, GrantChoice, ScopeRule, Settings, TokenDuration, VaultFile, VaultFileV1,
+  CallerContext, GrantChoice, ScopeRule, Settings, TokenDuration, VaultFile,
 } from './types.js'
-import { ENV_NAME_RE, MAX_AGENT_EXECUTABLES, MAX_AGENT_MARKERS, NAME_RE } from './types.js'
+import { MAX_AGENT_EXECUTABLES, MAX_AGENT_MARKERS, NAME_RE } from './types.js'
 import type { Request } from './protocol.js'
 import { PROTOCOL_VERSION } from './protocol.js'
 
@@ -21,15 +20,12 @@ const b64 = z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/)
 const uuid = z.string().uuid()
 const iso = z.string().min(20)
 
-export const scopeRuleSchema: z.ZodType<ScopeRule> = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('path'), dir: z.string().min(1) }).strict(),
-  z.object({ kind: z.literal('glob'), pattern: z.string().min(1) }).strict(),
-  z.object({ kind: z.literal('repo'), identity: z.string().min(1) }).strict(),
-  z.object({ kind: z.literal('any') }).strict(),
-])
+export const scopeRuleSchema: z.ZodType<ScopeRule> = z.object({
+  kind: z.literal('repo'), identity: z.string().min(1),
+}).strict()
 
 /**
- * A format-2 environment, structurally. Name rules (ENV_NAME_RE, RESERVED_ENV_NAMES, uniqueness) and inject_as rules
+ * A format-2 environment, structurally. Name rules (RESERVED_ENV_NAMES, uniqueness) and inject_as rules
  * are invariant 5, checked by the vault module, so the agent can answer them with its pinned messages.
  */
 export const environmentSchema = z.object({
@@ -53,7 +49,7 @@ export const entrySchema = z.object({
 export const projectSchema = z.object({
   id: uuid,
   name: z.string().min(1),
-  scopes: z.array(scopeRuleSchema),
+  scopes: z.array(scopeRuleSchema).length(1),
   environments: z.array(environmentSchema),
   default_env: z.string().min(1).optional(),
   entries: z.array(entrySchema),
@@ -162,47 +158,6 @@ export const vaultFileSchema: z.ZodType<VaultFile> = z.object({
 }).strict().refine(oneProtectorEach.check, oneProtectorEach.message)
 
 // ---------------------------------------------------------------------------
-// Vault file, format 1 (0.3.0, read only by the migration): exactly the v1 schema.
-
-export const environmentV1Schema = z.object({
-  name: z.string().regex(ENV_NAME_RE).refine(n => n !== 'all', 'reserved'),
-  protected: z.boolean(),
-  inject_as: z.string().regex(NAME_RE).optional(),
-}).strict()
-
-export const secretRecordV1Schema = z.object({
-  id: uuid,
-  name: z.string().regex(NAME_RE),
-  kind: z.enum(['value', 'file']),
-  scopes: z.array(scopeRuleSchema).min(1),
-  values: z.record(z.string().min(1), encryptedValueSchema),
-  notes: z.string().optional(),
-  created_at: iso,
-}).strict()
-
-export const defaultRuleV1Schema = z.object({ scope: scopeRuleSchema, env: z.string().min(1) }).strict()
-
-export const settingsV1Schema = z.object({
-  lock_on_sleep: z.boolean(),
-  agent_idle_minutes: z.number().int().min(1).max(100000),
-  clipboard_clear_seconds: z.number().int().min(1).max(3600),
-}).strict()
-
-export const vaultFileV1Schema: z.ZodType<VaultFileV1> = z.object({
-  format: z.literal(1),
-  id: uuid,
-  created_at: iso,
-  revision: z.number().int().min(0),
-  protectors: z.array(protectorSchema).min(1),
-  identity: identitySchema,
-  environments: z.array(environmentV1Schema),
-  secrets: z.array(secretRecordV1Schema),
-  defaults: z.array(defaultRuleV1Schema),
-  settings: settingsV1Schema,
-  mac: b64,
-}).strict().refine(oneProtectorEach.check, oneProtectorEach.message)
-
-// ---------------------------------------------------------------------------
 // Requests (protocol 2). Not strict: unknown keys are ignored. Names, environments and project names are checked by
 // the agent, which answers them with its pinned messages; the schemas check shapes.
 
@@ -261,7 +216,6 @@ export const requestSchema: z.ZodType<Request> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('status'), v, whoami: z.boolean().optional() }),
   z.object({ type: z.literal('shutdown'), v }),
   z.object({ type: z.literal('setup'), v, caller: callerContextSchema, passphrase: z.string() }),
-  z.object({ type: z.literal('migrate'), ...base, dryRun: z.boolean(), planDigest: z.string().optional(), copyCatchAll: z.boolean().optional() }),
   z.object({ type: z.literal('list'), ...base }),
   z.object({ type: z.literal('describe_dir'), ...base, dir: z.string() }),
   z.object({ type: z.literal('project_directory'), ...base, project: z.object({ id: z.string().min(1) }) }),
@@ -277,8 +231,6 @@ export const requestSchema: z.ZodType<Request> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('project_add'), ...base, name: z.string(), scopes: z.array(scopeRuleSchema).optional() }),
   z.object({ type: z.literal('project_rename'), ...base, project: projectRefSchema, to: z.string() }),
   z.object({ type: z.literal('project_remove'), ...base, project: projectRefSchema, deleteEntries: z.boolean().optional() }),
-  z.object({ type: z.literal('scope_add'), ...base, project, rule: scopeRuleSchema }),
-  z.object({ type: z.literal('scope_remove'), ...base, project, rule: scopeRuleSchema }),
   z.object({ type: z.literal('env_add'), ...base, project, name: z.string(), inject_as: z.string().optional(), create: createMissingSchema.pick({ project: true }).optional() }),
   z.object({ type: z.literal('env_update'), ...base, project, name: z.string(), inject_as: z.string().nullable() }),
   z.object({ type: z.literal('env_remove'), ...base, project, name: z.string(), deleteEntries: z.boolean().optional() }),

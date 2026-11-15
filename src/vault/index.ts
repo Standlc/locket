@@ -1,6 +1,5 @@
 /**
- * Vault file format 2 (ARCHITECTURE §3): schema and invariant validation, atomic persistence with backups, the
- * format-1 backup of the migration, and the in-memory `Vault` class that performs every read and write. Owner: core.
+ * Vault file format 2 (ARCHITECTURE §3): schema and invariant validation, atomic persistence with backups, the in-memory `Vault` class that performs every read and write. Owner: core.
  * The Vault never logs or stringifies secret material. Every write requires unlock(), changes memory only (save()
  * persists), re-checks the §3 invariants and throws invalid_request / exists / not_found / invalid_name / unknown_env
  * / invalid_scope with plain messages; the pinned user-facing messages are the agent's, which validates first.
@@ -11,12 +10,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type {
   Entry, EntryKind, Environment, PassphraseProtector, Project, ScopeRule, ScryptParams, SecureEnclaveProtector,
-  Settings, VaultFile, VaultFileV1,
+  Settings, VaultFile,
 } from '../types.js'
 import {
   DEFAULT_SETTINGS, MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX, SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
 } from '../types.js'
-import { settingsSchema, vaultFileSchema, vaultFileV1Schema } from '../schemas.js'
+import { settingsSchema, vaultFileSchema } from '../schemas.js'
 import type { Subkeys } from '../crypto/index.js'
 import {
   IDENTITY_AAD_V2, SCRYPT_DEFAULTS, computeMac, constantTimeEqual, createPassphraseProtector, decodeBase64,
@@ -31,8 +30,6 @@ export interface VaultDeps { now?: () => number }
 
 const BACKUP_KEEP = 5
 const BACKUP_RE = /^vault-.+\.json$/
-/** The migration's backup of the 0.3 file: outside the rotation, deleted only by purgeBackups. */
-const FORMAT1_BACKUP_RE = /^format1-vault-.+\.json$/
 
 function isErrno(e: unknown, code: string): boolean {
   return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === code
@@ -47,18 +44,6 @@ function errnoCode(e: unknown): string {
 
 function notAVault(): SecretsError {
   return new SecretsError('io', 'not a vault file')
-}
-
-/**
- * The answer to every request on a format-1 vault except status, shutdown, migrate, grants_list, grant_revoke and
- * lock (ARCHITECTURE §4). Extra export.
- */
-export function needsMigrationError(): SecretsError {
-  return new SecretsError(
-    'needs_migration',
-    'this vault is format 1 (load-secrets 0.3); secrets migrate converts it to projects and shows the plan before changing anything',
-    ['secrets migrate'],
-  )
 }
 
 // ---------------------------------------------------------------------------
@@ -77,19 +62,13 @@ function isValidInjectAs(name: unknown): name is string {
 function isScopeRule(x: unknown): x is ScopeRule {
   if (typeof x !== 'object' || x === null) return false
   const r = x as Record<string, unknown>
-  switch (r['kind']) {
-    case 'path': return typeof r['dir'] === 'string' && r['dir'].length > 0 && Object.keys(r).length === 2
-    case 'glob': return typeof r['pattern'] === 'string' && r['pattern'].length > 0 && Object.keys(r).length === 2
-    case 'repo': return typeof r['identity'] === 'string' && r['identity'].length > 0 && Object.keys(r).length === 2
-    case 'any': return Object.keys(r).length === 1
-    default: return false
-  }
+  return r.kind === 'repo' && typeof r.identity === 'string' && r.identity.length > 0 && Object.keys(r).length === 2
 }
 
 /**
  * The first violated rule of a format-2 vault file, or null when it is valid: the schema (shapes and the settings
  * limits of invariant 8), then invariants 1-7 of ARCHITECTURE §3. readVaultFile, writeVaultFile, every Vault write and
- * the migration's output use it. The text names the offending item, never a value. Extra export.
+ * use it. The text names the offending item, never a value. Extra export.
  */
 export function vaultFileProblem(raw: unknown): string | null {
   const parsed = vaultFileSchema.safeParse(raw)
@@ -172,41 +151,18 @@ async function readJson(p: string): Promise<unknown> {
   }
 }
 
-function formatOf(raw: unknown): unknown {
-  return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as { format?: unknown }).format : undefined
-}
-
 /**
  * Parse and validate a format-2 vault file: the schema (strict; unknown keys → `io` "not a vault file"), then the
  * invariants of ARCHITECTURE §3 (a violation is `io` "not a vault file" too; tampering is the MAC's job).
- * ENOENT → `no_vault` ("no vault; run `secrets setup`", hint `secrets setup`); a valid format-1 file →
- * `needs_migration` (needsMigrationError); other failures → `io`.
+ * ENOENT → `no_vault` ("no vault; run `secrets setup`", hint `secrets setup`); other failures → `io`.
  * Returns the parsed object unchanged (no defaults/transforms) so canonicalJson(parsed minus mac) is what was MAC'd.
  */
 export async function readVaultFile(p: string): Promise<VaultFile> {
   const raw = await readJson(p)
-  if (formatOf(raw) === 1) {
-    if (vaultFileV1Schema.safeParse(raw).success) throw needsMigrationError()
-    throw notAVault()
-  }
   if (vaultFileProblem(raw) !== null) throw notAVault()
   // The schema is structural and strict, so the validated input IS the data; return the parsed object itself
   // rather than zod's copy, which re-emits keys in schema order and would no longer reproduce the bytes on disk.
   return raw as VaultFile
-}
-
-/**
- * Either format, for the agent's format detection and the migration: a valid format-1 file (the 0.3.0 schema) or a
- * valid format-2 file. ENOENT → `no_vault`; anything else → `io` "not a vault file".
- */
-export async function readAnyVaultFile(p: string): Promise<{ format: 1; file: VaultFileV1 } | { format: 2; file: VaultFile }> {
-  const raw = await readJson(p)
-  if (formatOf(raw) === 1) {
-    if (!vaultFileV1Schema.safeParse(raw).success) throw notAVault()
-    return { format: 1, file: raw as VaultFileV1 }
-  }
-  if (vaultFileProblem(raw) !== null) throw notAVault()
-  return { format: 2, file: raw as VaultFile }
 }
 
 async function ensureDir(dir: string): Promise<void> {
@@ -296,55 +252,11 @@ export async function writeVaultFile(p: string, file: VaultFile, backupsDir: str
 }
 
 /**
- * The migration's backup (ARCHITECTURE §4.2): the format-1 file at `vaultPath`, byte for byte, into
- * `<backupsDir>/format1-vault-<ts>-<pid>.json` (0600, fsynced), outside the rotation of writeVaultFile, kept until
- * purgeBackups. Returns its path. Refuses (`io`, nothing written) when the file is not a valid format-1 vault.
- */
-export async function writeFormat1Backup(vaultPath: string, backupsDir: string, now: number): Promise<string> {
-  let bytes: Buffer
-  try {
-    bytes = await fs.readFile(vaultPath)
-  } catch (e) {
-    throw new SecretsError('io', `cannot read vault file (${errnoCode(e)})`)
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(bytes.toString('utf8'))
-  } catch {
-    parsed = null
-  }
-  if (!vaultFileV1Schema.safeParse(parsed).success) {
-    throw new SecretsError('io', 'the vault file is not a format-1 vault; no format-1 backup was written')
-  }
-  await ensureDir(backupsDir)
-  const dest = path.join(backupsDir, `format1-vault-${backupStamp(now)}-${process.pid}.json`)
-  try {
-    const handle = await fs.open(dest, 'wx', 0o600)
-    try {
-      await handle.chmod(0o600)
-      await handle.writeFile(bytes)
-      await handle.sync()
-    } finally {
-      await handle.close()
-    }
-  } catch (e) {
-    throw new SecretsError('io', `cannot write the format-1 backup (${errnoCode(e)})`)
-  }
-  try {
-    const dirHandle = await fs.open(backupsDir, 'r')
-    try { await dirHandle.sync() } finally { await dirHandle.close() }
-  } catch {
-    // Best effort, as for the vault file.
-  }
-  return dest
-}
-
-/**
- * Delete every backup: the rotating `vault-*.json` and the migration's `format1-vault-*.json`. Called after a
+ * Delete every rotating `vault-*.json` backup. Called after a
  * passphrase change and when Touch ID is removed or replaced (every backup wraps the same K under an old protector).
  */
 export async function purgeBackups(backupsDir: string): Promise<void> {
-  const names = [...await listBackups(backupsDir), ...await listBackups(backupsDir, FORMAT1_BACKUP_RE)]
+  const names = await listBackups(backupsDir)
   for (const name of names) {
     try {
       await fs.rm(path.join(backupsDir, name), { force: true })
@@ -409,12 +321,7 @@ function validateRule(rule: unknown): asserts rule is ScopeRule {
 }
 
 function copyRule(r: ScopeRule): ScopeRule {
-  switch (r.kind) {
-    case 'path': return { kind: 'path', dir: r.dir }
-    case 'glob': return { kind: 'glob', pattern: r.pattern }
-    case 'repo': return { kind: 'repo', identity: r.identity }
-    case 'any': return { kind: 'any' }
-  }
+  return { kind: 'repo', identity: r.identity }
 }
 
 function copySettings(s: Settings): Settings {
@@ -690,20 +597,16 @@ export class Vault {
 
   // ---- projects ------------------------------------------------------------------
 
-  /** Validates the rules: each a scope rule, owned by no other project (`exists`); duplicates collapsed. */
-  private checkNewRules(scopes: unknown, owner: Project | null): ScopeRule[] {
-    if (!Array.isArray(scopes) || scopes.length === 0) {
-      throw new SecretsError('invalid_request', 'a project needs at least one scope rule')
+  /** A project has exactly one immutable repository association. */
+  private checkNewRules(scopes: unknown): ScopeRule[] {
+    if (!Array.isArray(scopes) || scopes.length !== 1) {
+      throw new SecretsError('invalid_request', 'a project must be associated with exactly one repository')
     }
-    const out: ScopeRule[] = []
-    for (const r of scopes) {
-      validateRule(r)
-      if (out.some(o => scopeRuleEquals(o, r))) continue
-      const other = this._file.projects.find(p => p !== owner && p.scopes.some(s => scopeRuleEquals(s, r)))
-      if (other !== undefined) throw new SecretsError('exists', `${formatScopeRule(r)} already belongs to project ${other.name}`)
-      out.push(copyRule(r))
-    }
-    return out
+    const rule = scopes[0]
+    validateRule(rule)
+    const other = this._file.projects.find(p => p.scopes.some(s => scopeRuleEquals(s, rule)))
+    if (other !== undefined) throw new SecretsError('exists', `${formatScopeRule(rule)} already belongs to project ${other.name}`)
+    return [copyRule(rule)]
   }
 
   private checkFreeName(name: string, self: Project | null): void {
@@ -716,7 +619,7 @@ export class Vault {
     this.requireUnlocked()
     validateProjectName(name)
     this.checkFreeName(name, null)
-    const rules = this.checkNewRules(scopes, null)
+    const rules = this.checkNewRules(scopes)
     const project: Project = {
       id: randomId(),
       name,
@@ -750,32 +653,6 @@ export class Vault {
     this.apply(() => {
       this._file.projects = this._file.projects.filter(p => p !== project)
     })
-  }
-
-  /** `exists` when the rule is already this project's or another's; invalid_scope for a malformed rule. */
-  addScope(id: string, rule: ScopeRule): void {
-    this.requireUnlocked()
-    const project = this.requireProject(id)
-    validateRule(rule)
-    if (project.scopes.some(s => scopeRuleEquals(s, rule))) {
-      throw new SecretsError('exists', `${formatScopeRule(rule)} is already a scope of ${project.name}`)
-    }
-    const [copy] = this.checkNewRules([rule], project)
-    this.apply(() => { project.scopes.push(copy!) })
-  }
-
-  /** `not_found` when the rule is not this project's; never the last rule (invalid_request). */
-  removeScope(id: string, rule: ScopeRule): void {
-    this.requireUnlocked()
-    const project = this.requireProject(id)
-    validateRule(rule)
-    if (!project.scopes.some(s => scopeRuleEquals(s, rule))) {
-      throw new SecretsError('not_found', `${formatScopeRule(rule)} is not a scope of ${project.name}`)
-    }
-    if (project.scopes.length === 1) {
-      throw new SecretsError('invalid_request', `${formatScopeRule(rule)} is the last scope of ${project.name}; a project needs at least one`)
-    }
-    this.apply(() => { project.scopes = project.scopes.filter(s => !scopeRuleEquals(s, rule)) })
   }
 
   // ---- environments ----------------------------------------------------------------

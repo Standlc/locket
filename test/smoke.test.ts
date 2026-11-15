@@ -60,7 +60,6 @@ describe('smoke', () => {
       'setup',
       'enroll-touch-id --remove',
       'passphrase',
-      'migrate --dry-run --yes',
       'add --env --project',
       'edit --env --project',
       'rm --env --project --yes',

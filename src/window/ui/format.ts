@@ -2,14 +2,9 @@
 import type { GrantView, TokenView } from '../../protocol.js'
 import type { ScopeRule } from '../../types.js'
 
-/** The string form of a rule, as the CLI prints it (`path:/abs`, `glob:…`, `repo:github.com/acme/api`, `any`). */
+/** The string form of a repository association. */
 export function ruleText(r: ScopeRule): string {
-  switch (r.kind) {
-    case 'path': return `path:${r.dir}`
-    case 'glob': return `glob:${r.pattern}`
-    case 'repo': return `repo:${r.identity}`
-    case 'any': return 'any'
-  }
+  return `repo:${r.identity}`
 }
 
 /** Show local repository folders without internal identity prefixes or the Git metadata suffix. */
@@ -17,13 +12,9 @@ export function repositoryLabel(identity: string): string {
   return identity.startsWith('dir:') ? identity.slice(4).replace(/\/\.git$/, '') : identity
 }
 
-/** Repository details for project navigation; legacy projects remain viewable without scope controls. */
+/** The project’s fixed repository association, displayed in the header and navigation. */
 export function scopeSummary(scopes: readonly ScopeRule[]): string {
-  const repositories = scopes.filter((scope): scope is Extract<ScopeRule, { kind: 'repo' }> => scope.kind === 'repo')
-  const first = repositories[0]
-  if (first === undefined) return 'Repository not linked'
-  const label = repositoryLabel(first.identity)
-  return repositories.length > 1 ? `${label} +${repositories.length - 1}` : label
+  return scopes.map(scope => repositoryLabel(scope.identity)).join(', ')
 }
 
 export function sameRule(a: ScopeRule, b: ScopeRule): boolean {

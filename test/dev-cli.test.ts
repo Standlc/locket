@@ -30,7 +30,7 @@ beforeAll(async () => {
     await fs.mkdir(home, { recursive: true, mode: 0o700 })
     const { vault, key } = await Vault.create(Buffer.from('test passphrase'), { scrypt: SCRYPT_TEST, now: Date.now })
     try {
-      vault.addProject(name, [{ kind: 'any' }])
+      vault.addProject(name, [{ kind: 'repo', identity: `dir:${home}/project/.git` }])
       await vault.save(path.join(home, 'vault.json'), path.join(home, 'backups'))
     } finally { vault.lock(); key.fill(0) }
     agents.push(await startAgent({ home, helper: null, peerIdentity: new FakePeerProvider() as never, exitWatcher: null }))

@@ -5,9 +5,8 @@
  * Hint convention: a shell command, optionally followed by two spaces and `# note`. Detail lines go in the message
  * after a "\n".
  */
-import type { Entry, Environment, MissingEntry, Project, ScopeRule } from './types.js'
+import type { Entry, Environment, MissingEntry, Project } from './types.js'
 import { ENV_NAME_RE, RESERVED_ENV_NAMES, SecretsError } from './types.js'
-import { formatScopeRule } from './scopes.js'
 
 /** Project or ProjectSummary: what selectEnvironment needs. */
 export interface EnvironmentHolder { name: string; environments: Environment[]; default_env?: string | null }
@@ -156,15 +155,4 @@ export function shellJoin(argv: string[]): string {
     if (PLAIN_WORD_RE.test(word)) return word
     return `'${word.replace(/'/g, `'\\''`)}'`
   }).join(' ')
-}
-
-/**
- * A scope rule as one pasteable shell word for hints (`secrets scope rm RULE`, `--scope RULE`): its display form (home
- * as `~`), shell-quoted when it needs it, except that a `~` right after `path:`/`glob:` stays bare (`path:~/me/x`),
- * since a shell only expands a `~` at the start of a word and parseScopeRule expands it itself. Extra export.
- */
-export function ruleArg(rule: ScopeRule): string {
-  const text = formatScopeRule(rule, { tilde: true })
-  const bare = PLAIN_WORD_RE.test(text.replace(/^((?:path|glob):)~(?=\/|$)/, '$1'))
-  return bare ? text : shellJoin([text])
 }

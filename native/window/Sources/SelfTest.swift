@@ -884,10 +884,10 @@ final class SelfTest {
               && futureScopes.first?["kind"] as? String == "repo" && futureScopes.first?["identity"] as? String == "dir:\(futureDir)/.git"
               && futureHeader, ["requiresFolder": requiresFolder, "folder": futureDir, "repository": futureScopes, "headerHasNoScopeText": futureHeader])
 
-        // Old catch-all metadata remains browseable without a scope editor or implicit directory match.
+        // Project navigation preserves its fixed repository association.
         bridge.push(["event": "select", "selection": ["kind": "project", "projectId": "44444444-4444-4444-8444-444444444444"]])
-        let legacyViewable = await ww.waitFor("document.querySelector('[data-testid=project-name]')?.textContent === 'global' && !!document.querySelector('[data-entry=OPENAI_API_KEY]') && !document.querySelector('[data-testid=project-pane] .scope-label')")
-        check("selection.legacy-project-remains-viewable", legacyViewable)
+        let repositoryViewable = await ww.waitFor("document.querySelector('[data-testid=project-name]')?.textContent === 'global' && !!document.querySelector('[data-entry=OPENAI_API_KEY]') && !document.querySelector('[data-testid=project-pane] .scope-label')")
+        check("selection.repository-project-remains-viewable", repositoryViewable)
 
         // ------------------------------------------------------------------------------------------------ selection pushes
         bridge.push(["event": "select", "selection": ["kind": "create", "name": "web", "scope": ["kind": "repo", "identity": "github.com/acme/web"]]])
@@ -965,7 +965,7 @@ final class SelfTest {
             "token": tokenText, "revoked": rv["id"] ?? NSNull(), "snapshots": sessShots,
         ])
 
-        // ------------------------------------------------------------------------------------------------ empty, setup, migration
+        // ------------------------------------------------------------------------------------------------ empty, setup
         _ = await click(".side [data-project=api]")
         _ = await ww.waitFor("document.querySelector('[data-testid=project-name]')?.textContent === 'api'")
         setMode("empty")
@@ -985,12 +985,6 @@ final class SelfTest {
             "setupSent": setupReq["passphrase"] != nil, "snapshots": setupShots + ["native-setup-sheet"], "page": Log.plain(setupPage),
             "presenterCalls": canned.calls, "approvalBusy": approval.busy,
         ])
-        setMode("format1")
-        nudge()
-        let mig = await ww.waitFor("!!document.querySelector('[data-testid=migration]')", timeout: 6)
-        let migShots = await both("window-migration")
-        let migText = await text("[data-testid=migration]") ?? ""
-        check("migration.notice", mig && migText.contains("secrets migrate"), ["snapshots": migShots])
         setMode("normal")
         nudge()
         _ = await ww.waitFor("!!document.querySelector('[data-testid=project-pane]')", timeout: 6)

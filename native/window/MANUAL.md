@@ -26,7 +26,7 @@ launch() { open -n -a "$APP" --args --home "$H" "$@"; }         # what `secrets 
 
 The fake agent answers every reveal with the same fake value, starts with an unlocked fixture app session and asks for the passphrase on revealing
 STRIPE_KEY (any passphrase works except `wrong passphrase`), and logs every request to `$H/fake-daemon.log`.
-`printf novault > "$H/fake-mode"` (or `format1`, `empty`, `normal`) changes what it reports; the window follows within 2 s.
+`printf novault > "$H/fake-mode"` (or `empty`, `normal`) changes what it reports; the window follows within 2 s.
 
 Teardown (always):
 
@@ -60,7 +60,7 @@ rm -rf "$H"
 | M17 | Cmd-Shift-5, "Capture Selected Window", click the window; also a 3 s screen recording | Note whether the window is excluded, blank, or captured normally (`sharingType = .none`). **(decides: whether to rely on it; ARCHITECTURE says do not)** | |
 | M18 | Activity Monitor, search "WebKit" | Three processes for the window (WebContent, GPU, Networking; "Responsible" is Load Secrets) that go away on Cmd-Q. Note their memory. | |
 | M18-create | Click New project, choose a folder, then Create project; click + Environment and Add `review` | The project is saved immediately with prod, then review is saved and selected immediately. Neither needs a Create empty action or another authentication. Cancel preserves the current project; failures retain form input. | |
-| M18a | `printf novault > "$H/fake-mode"`, then Choose a passphrase… | The setup screen; a sheet with two secure fields; a mismatch or fewer than 8 characters is refused in the sheet; Create Vault → "Your vault is ready…". `printf format1 > "$H/fake-mode"`: the migration notice with `secrets migrate`. `printf normal > "$H/fake-mode"`: back to the projects. | |
+| M18a | `printf novault > "$H/fake-mode"`, then Choose a passphrase… | The setup screen; a sheet with two secure fields; a mismatch or fewer than 8 characters is refused in the sheet; Create Vault → "Your vault is ready…". `printf normal > "$H/fake-mode"`: back to the projects. | |
 | M18b | Sessions (2) | One remembered approval and one agent token ("claude (4242)", calls itself "claude: fix the payments test", until claude (4242) exits, bound to …). Revoke the token; Lock asks first, then ends the rest. | |
 | M18c | `pkill -f "fake-daemon.mjs $H"` with the window open (launched by M2, so a command is saved) | Within 2 s the host starts the agent from the saved tsx command (the real agent, on `$H`): the window shows the setup screen (that agent has no vault). `ps -o pid,pgid,command -p $(pgrep -f "src/agent/main.ts")`: its own process group; `ps eww` on it: no NODE_OPTIONS, no DYLD_*. Then `pkill -f "src/agent/main.ts"` and `rm "$H/window.json"`, quit and `launch` again, and stop the agent once more: "Start it once from a terminal: secrets window". | |
 | M18d | *(default home; only where 0.4 is installed for real, no 0.3 agent running)* Quit, then open the dev app from Finder or Spotlight | Opens on the default vault and the last viewed project; with no agent running and `secrets window` never run, it says to run it once. | |

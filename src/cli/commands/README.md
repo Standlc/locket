@@ -5,8 +5,7 @@ window, so tests replace it with fakes.
 - window.ts    bare `secrets` (the window on a terminal; the CLI summary over SSH or without a window; the help
                otherwise, first line `open the window: secrets window`) and `secrets window`
 - setup.ts     setup | passphrase | enroll-touch-id [--remove]
-- migrate.ts   migrate [--dry-run | --yes]: the two dry runs, the pinned plan rendering, the catch-all question,
-               apply with the plan digest, the undo steps
+
 - secrets.ts   add | edit | rm | mv | cp | ls | get
 - transfer.ts  import | export
 - run.ts       run (nested pass-through, SECRETS_TOKEN through unlock.ts, masking, the agent flag)

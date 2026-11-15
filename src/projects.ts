@@ -1,19 +1,18 @@
 /**
- * Projects: names, repository associations, auto-creation suggestions, legacy scope helpers and summaries.
+ * Projects: names, repository associations, auto-creation suggestions and summaries.
  * Owner: core. Pure: no clock and no filesystem; displayPath reads `os.homedir()` at call time so tests can set HOME.
  * Error texts and hints are pinned here because the CLI prints them verbatim.
  */
 import path from 'node:path'
-import picomatch from 'picomatch'
 import type { Entry, Project, ProjectRef, RepoIdentity, ScopeRule } from './types.js'
 import { MIN_MASK_BYTES, PROJECT_NAME_RE, SecretsError } from './types.js'
 import type { CreateSuggestion, EntrySummary, ProjectSummary, Resolved } from './protocol.js'
 import type { ScopeContext } from './scopes.js'
-import { bestMatch, displayPath, formatScopeRule, matchesScope, scopeRuleEquals, specificity } from './scopes.js'
+import { bestMatch, displayPath, formatScopeRule, matchesScope, scopeRuleEquals } from './scopes.js'
 import { effectiveDefaultEnvironment, shellJoin } from './resolve.js'
 import { plaintextLength } from './crypto/index.js'
 
-/** What resolution and naming need of a project (a Project, a ProjectSummary, a migration plan's project). */
+/** What resolution and naming need of a project (a Project or ProjectSummary). */
 export interface ProjectLike { id: string; name: string; scopes: ScopeRule[] }
 
 export type ProjectResolution<P> =
@@ -66,26 +65,6 @@ function sanitizeName(raw: string): string {
   return s.length === 0 ? 'project' : s
 }
 
-/** Glob metacharacters (picomatch, extglobs included): a path segment holding none of them is literal. */
-const GLOB_META_RE = /[*?[\]{}()!\\]/
-
-/**
- * The leading wildcard-free directory of a glob pattern (`/work/app/**` → `/work/app`, `/work/**\/scratch` → `/work`),
- * or null when its first segment already has a wildcard (or it is `/` alone). Relative patterns give a relative
- * directory. Extra export (the migration maps it to a repository, §4.1 M8).
- */
-export function globLiteralDir(pattern: string): string | null {
-  const absolute = pattern.startsWith('/')
-  const segs = pattern.split('/').slice(absolute ? 1 : 0)
-  const literal: string[] = []
-  for (const seg of segs) {
-    if (seg === '' || GLOB_META_RE.test(seg)) break
-    literal.push(seg)
-  }
-  if (literal.length === 0) return null
-  return (absolute ? '/' : '') + literal.join('/')
-}
-
 /** basename of a directory and of its parent ('' when there is none). */
 function lastTwo(dir: string): { base: string; parent: string } {
   const clean = dir.length > 1 ? dir.replace(/\/+$/, '') : dir
@@ -104,9 +83,7 @@ function dedupeNames(names: string[]): string[] {
 /**
  * ARCHITECTURE §5.1, most preferred first, each sanitized, duplicates (case-insensitive) removed:
  * `repo:host/a/b/c` → `c`, `b/c`, `host/a/b/c`; `repo:dir:<commonDir>` → the repository directory's name (the directory
- * holding `.git`, or commonDir minus `.git`), then `<parent>/<name>`; `path:<dir>` → `basename` (`root` for `/`), then
- * `<parent>/<basename>`; `glob:<pattern>` → the basename of its leading wildcard-free directory (`glob` when none), then
- * `<parent>/<basename>` and `glob-<basename>`; `any` → `global`.
+ * holding `.git`, or commonDir minus `.git`), then `<parent>/<name>`.
  */
 export function nameCandidates(rule: ScopeRule): string[] {
   const raw: string[] = []
@@ -127,25 +104,6 @@ export function nameCandidates(rule: ScopeRule): string[] {
       }
       break
     }
-    case 'path': {
-      if (rule.dir === '/' || rule.dir.replace(/\/+$/, '') === '') { raw.push('root'); break }
-      const { base, parent } = lastTwo(rule.dir)
-      raw.push(base)
-      if (parent !== '') raw.push(`${parent}/${base}`)
-      break
-    }
-    case 'glob': {
-      const dir = globLiteralDir(rule.pattern)
-      const { base, parent } = dir === null ? { base: '', parent: '' } : lastTwo(dir)
-      if (base === '') { raw.push('glob'); break }
-      raw.push(base)
-      if (parent !== '') raw.push(`${parent}/${base}`)
-      raw.push(`glob-${base}`)
-      break
-    }
-    case 'any':
-      raw.push('global')
-      break
   }
   return dedupeNames(raw.map(sanitizeName))
 }
@@ -158,8 +116,7 @@ function suffixed(base: string, k: number): string {
 }
 
 /**
- * The lowest free `${last}-k` (k = 2, 3, …) against `taken` (case-insensitive). Extra export (the migration's name
- * collisions, §4.1 M2).
+ * The lowest free `${last}-k` (k = 2, 3, …) against `taken` (case-insensitive).
  */
 export function firstFreeSuffix(last: string, taken: readonly string[]): string {
   for (let k = 2; ; k++) {
@@ -218,18 +175,13 @@ export function findProject<P extends ProjectLike>(projects: readonly P[], ref: 
 }
 
 /**
- * For each project, its best matching rule (scopes.ts bestMatch) and that rule's specificity. None matches → `none`;
- * otherwise the highest specificity; several projects at that value → `ambiguous` (sorted by name).
+ * Select a matching repository association. Multiple matches are ambiguous (sorted by project name).
  */
 export function resolveProject<P extends ProjectLike>(projects: readonly P[], ctx: ScopeContext): ProjectResolution<P> {
-  let top = -1
-  let winners: { project: P; rule: ScopeRule }[] = []
+  const winners: { project: P; rule: ScopeRule }[] = []
   for (const project of projects) {
     const rule = bestMatch(project.scopes, ctx)
-    if (rule === null) continue
-    const spec = specificity(rule)
-    if (spec > top) { top = spec; winners = [{ project, rule }] }
-    else if (spec === top) winners.push({ project, rule })
+    if (rule !== null) winners.push({ project, rule })
   }
   const first = winners[0]
   if (first === undefined) return { kind: 'none' }
@@ -305,68 +257,6 @@ export function resolvedView(projects: readonly ProjectLike[], ctx: ScopeContext
     case 'none': return { kind: 'none', create: createSuggestion(projects, ctx) }
     case 'ambiguous': return { kind: 'ambiguous', projectIds: r.projects.map(p => p.id) }
   }
-}
-
-// ---------------------------------------------------------------------------
-// Broad rules and shadowing (§5.4)
-
-function stripSlash(p: string): string {
-  const s = p.replace(/\/+$/, '')
-  return s.length === 0 ? '/' : s
-}
-
-/**
- * Non-null when `rule` would make every repository under the root or the home directory load one project: `path:/`,
- * `path:<home>`, a `path:` that is an ancestor of home, or a `glob:` that matches `/`, home or an ancestor of home
- * (picomatch with `dot`, as resolution matches). The value is DIR of the pinned `invalid_scope` message (see
- * broadRuleError): the broadest directory the rule covers, `~` for home. Pure: `home` is a parameter.
- */
-export function broadRuleReason(rule: ScopeRule, home: string): string | null {
-  const h = stripSlash(home)
-  const show = (dir: string): string => (dir === h && h !== '/' ? '~' : dir)
-  if (rule.kind === 'path') {
-    const dir = stripSlash(rule.dir)
-    if (dir === '/' || dir === h || h.startsWith(dir + '/')) return show(dir)
-    return null
-  }
-  if (rule.kind === 'glob') {
-    let isMatch: (s: string) => boolean
-    try {
-      isMatch = picomatch(rule.pattern, { dot: true })
-    } catch {
-      return null   // a pattern picomatch refuses never matches
-    }
-    // `/`, then each ancestor of home down to home itself: the first match is the broadest directory covered.
-    const prefixes = ['/']
-    if (h !== '/') {
-      const segs = h.split('/').filter(s => s.length > 0)
-      for (let i = 1; i <= segs.length; i++) prefixes.push('/' + segs.slice(0, i).join('/'))
-    }
-    for (const p of prefixes) if (isMatch(p)) return show(p)
-    return null
-  }
-  return null
-}
-
-/**
- * The pinned refusal of a broad rule (ARCHITECTURE §5.4), or null when `rule` is not broad: `invalid_scope` `RULE is too
- * broad: every repository under DIR would load PROJECT instead of its own project (path: and glob: rules beat repo:
- * rules)`, hint `secrets scope add any --project PROJECT  # a catch-all: used only where no other project matches`.
- * Extra export, for project_add, scope_add and create.project.
- */
-export function broadRuleError(rule: ScopeRule, projectName: string, home: string): SecretsError | null {
-  const dir = broadRuleReason(rule, home)
-  if (dir === null) return null
-  return new SecretsError(
-    'invalid_scope',
-    `${formatScopeRule(rule, { tilde: true })} is too broad: every repository under ${dir} would load ${projectName} instead of its own project (path: and glob: rules beat repo: rules)`,
-    [`secrets scope add any --project ${shellJoin([projectName])}  # a catch-all: used only where no other project matches`],
-  )
-}
-
-/** Legacy call-site compatibility: repository-only resolution has no path/glob shadowing. */
-export function shadowWarnings(_projects: readonly ProjectLike[], _rule: ScopeRule, _target: ProjectLike, _ctx: ScopeContext): string[] {
-  return []
 }
 
 // ---------------------------------------------------------------------------

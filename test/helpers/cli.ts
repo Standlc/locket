@@ -116,7 +116,7 @@ export const API: ProjectSpec = {
   ],
 }
 export const GLOBAL: ProjectSpec = {
-  id: 'p-global', name: 'global', scopes: [{ kind: 'any' }],
+  id: 'p-global', name: 'global', scopes: [{ kind: 'repo', identity: 'github.com/acme/global' }],
   environments: [{ name: 'prod' }, { name: 'staging' }], default_env: null,
   entries: [entry('prod', 'OPENAI_API_KEY'), entry('staging', 'OPENAI_API_KEY')],
 }
@@ -181,7 +181,7 @@ export interface FakeOptions {
   /** Agent status for agent status / doctor (null: not running). */
   running?: StatusResponse | null
   readdir?: string[]
-  vaultFile?: Awaited<ReturnType<CliDeps['readAnyVaultFile']>> | null
+  vaultFile?: { format: 2; file: Awaited<ReturnType<CliDeps['readVaultFile']>> } | null
 }
 
 export interface Fake {
@@ -274,9 +274,9 @@ export function fake(o: FakeOptions = {}): Fake {
     windowAvailable: () => o.window ?? { ok: false, why: 'the window is not built in this version' },
     launchWindow: async l => { launched.push(structuredClone(l)); return o.launch ? o.launch(l) : 'opened' },
     agentCommand: () => ['/usr/local/bin/node', '/opt/load-secrets/dist/agent/main.js'],
-    readAnyVaultFile: async () => {
+    readVaultFile: async () => {
       if (o.vaultFile === undefined || o.vaultFile === null) throw new SecretsError('no_vault', 'no vault')
-      return o.vaultFile
+      return o.vaultFile.file
     },
     readdir: async () => o.readdir ?? [],
   }

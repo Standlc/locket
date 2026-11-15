@@ -141,21 +141,6 @@ describe('main', () => {
     expect([...withCatchAll.requests, ...none.requests].map(r => r.type)).toEqual(['list', 'list'])
   })
 
-  it('selection: outside any repo with no match → last; no vault and a format-1 vault → last', async () => {
-    const outside = fake({ stdoutTty: true, window: WINDOW, caller: OUTSIDE, list: listFor(OUTSIDE, [API, WEB]) })
-    expect(await outside.run([])).toBe(0)
-    expect(outside.launched[0]?.selection).toEqual({ kind: 'last' })
-    for (const code of ['no_vault', 'needs_migration'] as const) {
-      const f = fake({ stdoutTty: true, window: WINDOW, list: { type: 'error', code, message: 'x' } })
-      expect(await f.run([])).toBe(0)
-      expect(f.launched[0]?.selection).toEqual({ kind: 'last' })
-    }
-    // Legacy catch-all projects never auto-select outside a repository.
-    const catchAll = fake({ stdoutTty: true, window: WINDOW, caller: OUTSIDE })
-    expect(await catchAll.run([])).toBe(0)
-    expect(catchAll.launched[0]?.selection).toEqual({ kind: 'last' })
-  })
-
   it('agentCommand: node and the realpath of the agent entry next to the CLI (from source: the tsx loader form)', async () => {
     const { agentCommand } = await import('../src/cli/context.js')
     const fs = await import('node:fs')
@@ -193,9 +178,9 @@ describe('main', () => {
     expect(await fake().run(['bogus'])).toBe(2)
     expect(await fake().run(['ls', '--nope'])).toBe(2)
     resetOutput()
-    const f = fake({ list: { type: 'error', code: 'needs_migration', message: 'this vault is format 1 (load-secrets 0.3); secrets migrate converts it to projects and shows the plan before changing anything', hints: ['secrets migrate'] } })
+    const f = fake({ list: { type: 'error', code: 'io', message: 'not a vault file', hints: [] } })
     expect(await f.run(['ls'])).toBe(1)
-    expect(stderr()).toBe(errorText('this vault is format 1 (load-secrets 0.3); secrets migrate converts it to projects and shows the plan before changing anything', ['secrets migrate']))
+    expect(stderr()).toBe(errorText('not a vault file'))
   })
 })
 
@@ -553,7 +538,7 @@ describe('ls', () => {
     expect(stdout()).toBe('api  github.com/acme/api  default staging\nNAME    prod\nDB_URL  ●\n')
     resetOutput()
     expect(await fake().run(['ls', '--all'])).toBe(0)
-    expect(stdout()).toContain('global  not linked  no default\nNAME            prod  staging\nOPENAI_API_KEY  ●     ●\n\nweb  github.com/acme/web  default prod\n')
+    expect(stdout()).toContain('global  github.com/acme/global  no default\nNAME            prod  staging\nOPENAI_API_KEY  ●     ●\n\nweb  github.com/acme/web  default prod\n')
     expect(stderr()).toBe('no secrets in web yet  (secrets add NAME --env prod --project web)\n')
     resetOutput()
     expect(await fake({ caller: IN_WEB }).run(['ls'])).toBe(0)

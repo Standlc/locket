@@ -10,12 +10,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { table, when } from '../src/cli/format.js'
 import { formatDotenv } from '../src/dotenv.js'
-import {
-  CHANGES_HEADLINE, NOTHING_CHANGED, PLAN_HEADLINE, catchAllQuestion, changesBlock, noteLine, renderPlan, totalsLine, undoLines,
-} from '../src/cli/commands/migrate.js'
 import { requesterLines } from '../src/cli/commands/agent.js'
 import type { GrantView, Request, Response, StatusResponse, TokenView } from '../src/protocol.js'
-import type { AuditEntry, MigrationNote, MigrationPlan } from '../src/types.js'
+import type { AuditEntry } from '../src/types.js'
 import { DEFAULT_SETTINGS, NESTED_MARKER, TOKEN_ENV } from '../src/types.js'
 import {
   API, IN_API, IN_NEW, IN_WEB, OUTSIDE, STATUS, WEB, cleanupHomes, errorText, fake, listFor, projectResponse,
@@ -47,10 +44,10 @@ describe('project', () => {
     const f = fake()
     expect(await f.run(['project', 'ls'])).toBe(0)
     expect(stdout()).toBe([
-      '   NAME    REPOSITORY           ENVIRONMENTS   DEFAULT  ENTRIES',
-      '*  api     github.com/acme/api  prod, staging  staging  5',
-      '   global  not linked           prod, staging  -        2',
-      '   web     github.com/acme/web  prod           prod     0',
+      '   NAME    REPOSITORY              ENVIRONMENTS   DEFAULT  ENTRIES',
+      '*  api     github.com/acme/api     prod, staging  staging  5',
+      '   global  github.com/acme/global  prod, staging  -        2',
+      '   web     github.com/acme/web     prod           prod     0',
       '',
     ].join('\n'))
     resetOutput()
@@ -366,11 +363,11 @@ describe('agent status and doctor', () => {
   })
 
   it('agent status of a running agent: vault format, peer identity, tokens, the window', async () => {
-    const f = fake({ running: { ...STATUS, tokens: [SESSION_TOKEN], vaultFormat: 1 }, window: { ok: true, bundle: { path: '/opt/ls/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.window' } } })
+    const f = fake({ running: { ...STATUS, tokens: [SESSION_TOKEN], vaultFormat: 2 }, window: { ok: true, bundle: { path: '/opt/ls/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.window' } } })
     expect(await f.run(['agent', 'status'])).toBe(0)
     const lines = stdout().split('\n')
     expect(lines).toContain('agent: running (pid 777)')
-    expect(lines).toContain(`vault: ${f.home}/vault.json (format 1, load-secrets 0.3: run secrets migrate)`)
+    expect(lines).toContain(`vault: ${f.home}/vault.json (format 2)`)
     expect(lines).toContain('tokens: 1')
     expect(lines).toContain('peer identity: none (the native helper is disabled (LOAD_SECRETS_HELPER=none); no user grants, no tokens: every run asks)')
     expect(lines).toContain('window: /opt/ls/Load Secrets.app')
@@ -457,261 +454,3 @@ describe('import and export', () => {
 })
 
 // ---------------------------------------------------------------------------
-// migrate
-
-const PLANS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'v1', 'plans')
-const plan = (name: string): MigrationPlan => JSON.parse(fs.readFileSync(path.join(PLANS, `${name}.json`), 'utf8')) as MigrationPlan
-
-describe('migrate rendering', () => {
-  it('reproduces the pinned example of ARCHITECTURE §16 byte for byte', () => {
-    const own = (env: string, name: string) => ({ env, name, kind: 'value' as const, source: { recordId: `r-${name}`, recordName: name, envKey: env }, via: 'own' as const })
-    const example: MigrationPlan = {
-      projects: [
-        {
-          name: 'api', scopes: [{ kind: 'repo', identity: 'github.com/acme/api' }], environments: [{ name: 'prod' }, { name: 'staging' }],
-          default_env: 'staging', catchAll: false,
-          entries: [own('prod', 'DATABASE_URL'), own('staging', 'DATABASE_URL'), { ...own('staging', 'OPENAI_API_KEY'), via: 'catch_all_copy' }],
-        },
-        {
-          name: 'global', scopes: [{ kind: 'any' }], environments: [{ name: 'prod' }, { name: 'staging' }], default_env: null, catchAll: true,
-          entries: [{ ...own('prod', 'OPENAI_API_KEY'), via: 'all' }, { ...own('staging', 'OPENAI_API_KEY'), via: 'all' }],
-        },
-      ],
-      notes: [],
-      counts: { records: 9, values: 14, projects: 3, entries: 15 },
-      digest: 'd',
-    }
-    expect(renderPlan(example)).toBe([
-      'load-secrets 0.4 keeps secrets per project and environment. Your 0.3 vault becomes:',
-      '',
-      'api       repo:github.com/acme/api   environments prod, staging   default staging',
-      '  prod     DATABASE_URL     own value',
-      '  staging  DATABASE_URL     own value',
-      '  staging  OPENAI_API_KEY   copied from the catch-all',
-      'global    any (catch-all)            environments prod, staging   no default',
-      '  prod     OPENAI_API_KEY   all value',
-      '  staging  OPENAI_API_KEY   all value',
-      '',
-      'What changes for your runs:',
-      '  - a directory loads one project now (0.3 merged every matching scope)',
-      '  - only repository projects load automatically; use --project NAME for legacy folder, glob and catch-all projects',
-      '',
-      '14 values from 9 secrets → 15 entries in 3 projects. Nothing is dropped.',
-      '',
-    ].join('\n'))
-    expect(catchAllQuestion(example)).toBe("0.3 loaded the catch-all's OPENAI_API_KEY in every directory. Copy it into api so its runs keep it?")
-  })
-
-  it('the 0.3 walkthrough vault, default plan and declined plan (golden)', () => {
-    expect(renderPlan(plan('walkthrough.copy'))).toBe([
-      PLAN_HEADLINE,
-      '',
-      'app       repo:github.com/cleavr/app   environments dev, staging, prod   default dev',
-      '  dev      DATABASE_URL                     own value',
-      '  dev      GOOGLE_APPLICATION_CREDENTIALS   own value',
-      '  dev      NEXT_PUBLIC_API_URL              own value',
-      '  dev      OPENAI_API_KEY                   copied from the catch-all',
-      '  dev      REDIS_URL                        own value',
-      '  dev      SENTRY_DSN                       own value',
-      '  staging  OPENAI_API_KEY                   copied from the catch-all',
-      '  staging  STRIPE_KEY                       own value',
-      '  prod     OPENAI_API_KEY                   copied from the catch-all',
-      'global    any (catch-all)              environments dev, staging, prod   no default',
-      '  dev      OPENAI_API_KEY                   all value',
-      '  staging  OPENAI_API_KEY                   all value',
-      '  prod     OPENAI_API_KEY                   all value',
-      '',
-      CHANGES_HEADLINE,
-      '  - a directory loads one project now (0.3 merged every matching scope)',
-      '  - only repository projects load automatically; use --project NAME for legacy folder, glob and catch-all projects',
-      '  - prod is no longer protected: every environment asks the same way',
-      '',
-      '7 values from 7 secrets → 12 entries in 2 projects. Nothing is dropped.',
-      '',
-    ].join('\n'))
-    expect(catchAllQuestion(plan('walkthrough.copy'))).toBe("0.3 loaded the catch-all's OPENAI_API_KEY in every directory. Copy it into app so its runs keep it?")
-    expect(catchAllQuestion(plan('walkthrough.keep'))).toBeNull()
-    expect(changesBlock(plan('walkthrough.keep'))).toEqual([
-      CHANGES_HEADLINE,
-      '  - a directory loads one project now (0.3 merged every matching scope)',
-      '  - only repository projects load automatically; use --project NAME for legacy folder, glob and catch-all projects',
-      '  - runs in app no longer get OPENAI_API_KEY (0.3 loaded it from the catch-all)',
-      '  - prod is no longer protected: every environment asks the same way',
-    ])
-  })
-
-  it('a 0.3 secret added from home: path_shadows_repos (golden)', () => {
-    expect(renderPlan(plan('home.copy'))).toBe([
-      PLAN_HEADLINE,
-      '',
-      'api        repo:github.com/fixture/api   environments dev   no default',
-      '  dev  API_KEY      own value',
-      'fixture    path:/Users/fixture           environments dev   no default',
-      '  dev  HOME_TOKEN   own value',
-      '',
-      CHANGES_HEADLINE,
-      '  - a directory loads one project now (0.3 merged every matching scope)',
-      '  - only repository projects load automatically; use --project NAME for legacy folder, glob and catch-all projects',
-      '  - fixture keeps its legacy folder association for /Users/fixture; use --project fixture to access it explicitly',
-      '  - prod is no longer protected: every environment asks the same way',
-      '',
-      '2 values from 2 secrets → 2 entries in 2 projects. Nothing is dropped.',
-      '',
-    ].join('\n'))
-  })
-
-  it('an empty vault', () => {
-    expect(renderPlan(plan('empty.copy'))).toBe(`${PLAN_HEADLINE}\n\n${CHANGES_HEADLINE}\n  - a directory loads one project now (0.3 merged every matching scope)\n  - the vault has no secrets\n\n0 values from 0 secrets → 0 entries in 0 projects. Nothing is dropped.\n`)
-  })
-
-  it('every note kind has its pinned line; renamed and shadowed entries show their source', () => {
-    const p = plan('ambiguous.copy')
-    const text = renderPlan(p)
-    expect(text).toContain('(renamed from ')
-    const lines: Record<MigrationNote['kind'], string> = {
-      catch_all_not_merged: noteLine({ kind: 'catch_all_not_merged', project: 'api', catchAll: 'global', names: ['A', 'B'] }, p),
-      nested_project: noteLine({ kind: 'nested_project', inner: 'tools', outer: 'api' }, p),
-      path_shadows_repos: noteLine({ kind: 'path_shadows_repos', project: 'src', dir: '/work/src' }, p),
-      renamed: noteLine({ kind: 'renamed', project: 'api', env: 'staging', from: 'KEY', to: 'KEY_2' }, p),
-      default_dropped: noteLine({ kind: 'default_dropped', scope: { kind: 'path', dir: '/work/gone' }, env: 'dev' }, p),
-      shadowed_all: noteLine({ kind: 'shadowed_all', project: 'nowhere', name: 'TOKEN' }, p),
-      protected_dropped: noteLine({ kind: 'protected_dropped', envs: ['prod', 'live'] }, p),
-      multi_scope: noteLine({ kind: 'multi_scope', recordId: 'r', name: 'SHARED', projects: ['api', 'web'] }, p),
-      no_values: noteLine({ kind: 'no_values', recordId: 'r', name: 'EMPTY' }, p),
-      empty_vault: noteLine({ kind: 'empty_vault' }, p),
-    }
-    expect(lines).toEqual({
-      catch_all_not_merged: 'runs in api no longer get A, B (0.3 loaded them from the catch-all)',
-      nested_project: "api loads automatically in its repository; use --project tools for tools's legacy folder project",
-      path_shadows_repos: 'src keeps its legacy folder association for /work/src; use --project src to access it explicitly',
-      renamed: 'api [staging]: KEY is now KEY_2 (two 0.3 secrets had the same name); runs get KEY_2',
-      default_dropped: 'the 0.3 default dev of path:/work/gone has no project; runs there need --env',
-      shadowed_all: "nowhere keeps TOKEN's unused all value in environment v1-all (runs load it only with --env v1-all)",
-      protected_dropped: 'prod, live are no longer protected: every environment asks the same way',
-      multi_scope: 'SHARED was loadable from several scopes; it is copied into api, web',
-      no_values: 'EMPTY had no value; skipped',
-      empty_vault: 'the vault has no secrets',
-    })
-    // the plans the core computes render every note they hold
-    for (const name of ['ambiguous.copy', 'ambiguous.keep', 'authz-world.copy', 'authz-world.keep', 'edge.copy', 'edge.keep']) {
-      const q = plan(name)
-      const r = renderPlan(q)
-      for (const n of q.notes) expect(r).toContain(`  - ${noteLine(n, q)}\n`)
-      expect(r.endsWith(`${totalsLine(q)}\n`)).toBe(true)
-      for (const proj of q.projects) for (const e of proj.entries) expect(r).toMatch(new RegExp(`\\n  ${e.env} +${e.name} +`))
-    }
-    // a shadowed all value names the environment it was kept in
-    const edge = plan('edge.copy')
-    const shadow = edge.notes.find(n => n.kind === 'shadowed_all')
-    expect(shadow).toBeDefined()
-    expect(noteLine(shadow!, edge)).toMatch(/in environment v1-all(-\d+)? \(runs load it only with --env v1-all(-\d+)?\)$/)
-    expect(renderPlan(edge)).toContain('unused all value (kept)')
-  })
-})
-
-describe('migrate', () => {
-  const copy = plan('walkthrough.copy')
-  const keep = plan('walkthrough.keep')
-  const migrate = (backups: string[] = ['format1-vault-2026-11-08T13-00-00-000Z-111.json', 'vault-x.json']) => {
-    let applied: MigrationPlan | null = null
-    return {
-      respond: (req: Request): Response => {
-        if (req.type !== 'migrate') throw new Error(`unexpected ${req.type}`)
-        if (req.dryRun) return { type: 'migration', plan: req.copyCatchAll === false ? keep : copy, applied: false }
-        applied = req.copyCatchAll === false ? keep : copy
-        return { type: 'migration', plan: applied, applied: true }
-      },
-      readdir: backups,
-    }
-  }
-
-  it('the backup the agent names in its response is the one printed (no listing of backups/)', async () => {
-    const f = fake({
-      respond: (req: Request): Response => {
-        if (req.type !== 'migrate') throw new Error(`unexpected ${req.type}`)
-        if (req.dryRun) return { type: 'migration', plan: req.copyCatchAll === false ? keep : copy, applied: false }
-        return { type: 'migration', plan: copy, applied: true, backup: path.join(f.home, 'backups', 'format1-vault-named.json') }
-      },
-      readdir: ['format1-vault-2099-01-01T00-00-00-000Z-1.json'],
-    })
-    expect(await f.run(['migrate', '--yes'])).toBe(0)
-    expect(stderr()).toContain(`the 0.3 vault is kept as ${path.join(f.home, 'backups', 'format1-vault-named.json')}`)
-  })
-
-  it('on a TTY: both dry runs, the plan, the catch-all question (yes), Apply? (yes), the result and the undo steps (golden)', async () => {
-    const m = migrate()
-    const f = fake({ respond: m.respond, readdir: m.readdir })
-    expect(await f.run(['migrate'])).toBe(0)
-    expect(f.requests.map(r => (r.type === 'migrate' ? `${r.dryRun}:${r.copyCatchAll}` : r.type))).toEqual(['true:true', 'true:false', 'false:true'])
-    expect(f.requests[2]).toMatchObject({ planDigest: copy.digest })
-    expect(stdout()).toBe(renderPlan(copy))
-    expect(f.confirmLabels).toEqual([`${catchAllQuestion(copy)} [Y/n]`, 'Apply? [y/N]'])
-    const backup = path.join(f.home, 'backups', 'format1-vault-2026-11-08T13-00-00-000Z-111.json')
-    expect(stderr()).toBe([
-      `migrated: 12 entries in 2 projects; the 0.3 vault is kept as ${backup}`,
-      ...undoLines(backup, path.join(f.home, 'vault.json')),
-      '',
-    ].join('\n'))
-    expect(undoLines(backup, path.join(f.home, 'vault.json'))).toEqual([
-      'to undo it (changes made since are lost):',
-      '  secrets agent stop',
-      `  cp ${backup} ${path.join(f.home, 'vault.json')}`,
-      'then run secrets migrate again, or reinstall load-secrets 0.3.0',
-    ])
-  })
-
-  it('declining the catch-all copy applies the other plan and prints its "What changes" block', async () => {
-    const m = migrate()
-    const f = fake({ respond: m.respond, readdir: m.readdir, confirms: [false, true] })
-    expect(await f.run(['migrate'])).toBe(0)
-    expect(f.requests[2]).toMatchObject({ type: 'migrate', dryRun: false, copyCatchAll: false, planDigest: keep.digest })
-    expect(stdout()).toBe(renderPlan(copy) + '\n' + changesBlock(keep).join('\n') + '\n\n' + totalsLine(keep) + '\n')
-    expect(stderr().split('\n')[0]).toMatch(/^migrated: 9 entries in 2 projects; /)
-  })
-
-  it('Apply? answered no: cancelled (130), nothing applied', async () => {
-    const m = migrate()
-    const f = fake({ respond: m.respond, confirms: [true, false] })
-    expect(await f.run(['migrate'])).toBe(130)
-    expect(f.requests.filter(r => r.type === 'migrate' && !r.dryRun)).toEqual([])
-  })
-
-  it('without a TTY: prints the plan and says nothing changed (exit 0); --yes applies the default plan without asking', async () => {
-    const m = migrate()
-    const f = fake({ tty: false, respond: m.respond })
-    expect(await f.run(['migrate'])).toBe(0)
-    expect(stdout()).toBe(renderPlan(copy))
-    expect(stderr()).toBe(`${NOTHING_CHANGED}\n`)
-    expect(NOTHING_CHANGED).toBe('nothing changed; run secrets migrate on a terminal, or secrets migrate --yes')
-    expect(f.confirmLabels).toEqual([])
-    expect(f.requests.filter(r => r.type === 'migrate' && !r.dryRun)).toEqual([])
-    resetOutput()
-    const n = migrate()
-    const g = fake({ tty: false, respond: n.respond, readdir: n.readdir })
-    expect(await g.run(['migrate', '--yes'])).toBe(0)
-    expect(g.confirmLabels).toEqual([])
-    expect(g.requests.at(-1)).toMatchObject({ type: 'migrate', dryRun: false, copyCatchAll: true, planDigest: copy.digest })
-  })
-
-  it('--dry-run only prints; without catch-all copies there is one dry run and no question', async () => {
-    const m = migrate()
-    const f = fake({ respond: m.respond })
-    expect(await f.run(['migrate', '--dry-run'])).toBe(0)
-    expect(stdout()).toBe(renderPlan(copy))
-    expect(f.confirmLabels).toEqual([])
-    expect(f.requests.every(r => r.type === 'migrate' && r.dryRun)).toBe(true)
-    resetOutput()
-    const home = plan('home.copy')
-    const g = fake({ respond: req => ({ type: 'migration', plan: home, applied: req.type === 'migrate' && !req.dryRun }) })
-    expect(await g.run(['migrate'])).toBe(0)
-    expect(g.requests.map(r => (r.type === 'migrate' ? r.dryRun : r.type))).toEqual([true, false])
-    expect(g.confirmLabels).toEqual(['Apply? [y/N]'])
-    expect(await fake().run(['migrate', '--dry-run', '--yes'])).toBe(2)
-  })
-
-  it('a format-2 vault is the agent\'s invalid_request (exit 2)', async () => {
-    const f = fake({ respond: () => ({ type: 'error', code: 'invalid_request', message: 'already format 2' }) })
-    expect(await f.run(['migrate'])).toBe(2)
-    expect(stderr()).toBe(errorText('already format 2'))
-  })
-})

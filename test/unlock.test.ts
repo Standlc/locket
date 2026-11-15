@@ -192,14 +192,13 @@ describe('send: the waiting line', () => {
     expect(WAITING_LINE).toBe('waiting for approval in the load-secrets panel…')
   })
 
-  it('not before the delay, not for list or a migrate dry run, not over SSH, not with auth', async () => {
+  it('not before the delay, not for list, not over SSH, not with auth', async () => {
     const quick = fakeClient([runOk()])
     await send(quick.client, runReq, { waitingAfterMs: 50 })
     await sleep(70)
     const slow = (): Scripted => async () => { await sleep(60); return { type: 'ok' } }
     const c = fakeClient([slow(), slow(), slow(), slow()])
     await send(c.client, { type: 'list', v: PROTOCOL_VERSION, caller }, { waitingAfterMs: 5 })
-    await send(c.client, { type: 'migrate', v: PROTOCOL_VERSION, caller, dryRun: true }, { waitingAfterMs: 5 })
     await send(c.client, { ...runReq, caller: { ...caller, gui: false } }, { waitingAfterMs: 5 })
     await send(c.client, { ...runReq, auth: { passphrase: 'p' } } as Request, { waitingAfterMs: 5 })
     expect(err()).toBe('')

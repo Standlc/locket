@@ -22,7 +22,7 @@ import { FolderPlus, Plus, Terminal } from 'lucide-react'
 import { ProjectPane, type PaneProject } from './ProjectPane.js'
 import { NewProject } from './NewProject.js'
 import { Sessions } from './Sessions.js'
-import { AgentDown, LockedScreen, MigrationNotice, SetupScreen, Starting } from './Screens.js'
+import { AgentDown, LockedScreen, SetupScreen, Starting } from './Screens.js'
 import { ApprovalOverlay, AppNotice, type Notice } from './Parts.js'
 import { FeedbackProvider } from './feedback.js'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -404,8 +404,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
         }}
       />
     )
-  } else if (status !== null && status.vaultFormat === 1) {
-    main = <MigrationNotice />
+
   } else if (windowSession === null) {
     main = agentDown !== null ? <AgentDown notice={agentDown} /> : <Starting />
   } else if (!windowSession.unlocked) {

@@ -272,14 +272,13 @@ function plural(n: number): string {
  *   get     `reveal DB_URL from api [prod]` / `copy DB_URL from api [prod]`
  *   export  `export 3 secrets from api [dev]`
  *   writes  `change secrets in api [dev]` (set, import, update_entry, remove, rename)
- *   admin   `change api`; settings_update `change load-secrets settings`; migrate `migrate the vault`
+ *   admin   `change api`; settings_update `change load-secrets settings`
  *   token   `allow a token for 2 secrets from api [staging]`
  *   enrol   `confirm Touch ID for load-secrets` (setup, protector_enroll)
  */
 export function buildReason(p: ReasonParts): string {
   if (ENROL_OPS.has(p.op)) return 'confirm Touch ID for load-secrets'
   if (p.op === 'settings_update') return 'change load-secrets settings'
-  if (p.op === 'migrate') return 'migrate the vault'
   const project = typeof p.project === 'string' && p.project !== '' ? p.project : 'load-secrets'
   const where = `${project}${typeof p.env === 'string' && p.env !== '' ? ` [${p.env}]` : ''}`
   const n = Number.isInteger(p.count) && p.count >= 0 ? p.count : 0

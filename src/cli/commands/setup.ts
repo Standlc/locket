@@ -115,8 +115,8 @@ export function register(program: Command, deps: CliDeps): void {
       ui.info(touchIdLine(touch.touch_id, touch.detail))
       const hint = touchIdHint(touch.touch_id, ctx.caller)
       if (hint !== null) ui.info(hint)
-      const read = await deps.readAnyVaultFile(vaultPath).catch(() => null)
-      if (read !== null) ui.info(labelLine('identity', `x25519:${read.file.identity.public_key.slice(0, 8)}…`))
+      const read = await deps.readVaultFile(vaultPath).catch(() => null)
+      if (read !== null) ui.info(labelLine('identity', `x25519:${read.identity.public_key.slice(0, 8)}…`))
       ui.info(labelLine('next', 'cd into a repository and run: secrets add NAME --env ENV'))
     })
 

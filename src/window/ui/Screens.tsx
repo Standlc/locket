@@ -1,4 +1,4 @@
-/** Whole-window screens: starting, setup (no vault), the migration notice (format 1), the agent being down. */
+/** Whole-window screens: starting, setup (no vault), the agent being down. */
 import type { Notice } from './Parts.js'
 import { Button } from '@/components/ui/button'
 import { Fingerprint, LockKeyhole, WifiOff } from 'lucide-react'
@@ -33,19 +33,6 @@ export function SetupScreen({ busy, onSetup }: { busy: boolean; onSetup: () => v
         <h1>Set up your vault</h1>
         <Button type="button" disabled={busy} onClick={onSetup} data-testid="setup-start">Choose a passphrase…</Button>
         <p className="hero-footnote">Keep your passphrase safe. You’ll need it if Touch ID is unavailable.</p>
-      </div>
-    </section>
-  )
-}
-
-export function MigrationNotice(): React.JSX.Element {
-  return (
-    <section className="center" data-testid="migration">
-      <div className="hero">
-        <h1>Update your vault</h1>
-        <p className="hero-description">Move your secrets into projects and environments. Run this command to review the changes and create a backup:</p>
-        <div className="command-card"><pre className="command">secrets migrate</pre></div>
-        <p className="hero-footnote">This window will update automatically when the migration finishes.</p>
       </div>
     </section>
   )

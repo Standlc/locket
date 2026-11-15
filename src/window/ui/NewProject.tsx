@@ -13,11 +13,7 @@ type RepositoryRule = Extract<ScopeRule, { kind: 'repo' }>
 
 function repositoryFor(dir: DirResponse | null): RepositoryRule | null {
   if (dir === null) return null
-  if (dir.repo !== null) return { kind: 'repo', identity: dir.repo.identity }
-  if (dir?.suggestion?.scope.kind === 'repo') return dir.suggestion.scope
-  // Vite can refresh this form while the running daemon still describes non-Git folders with legacy path
-  // suggestions. The chosen directory is canonical; pre-bind its future repository without a scope option.
-  return { kind: 'repo', identity: `dir:${dir.dir.replace(/\/+$/, '')}/.git` }
+  return dir.suggestion?.scope ?? null
 }
 
 /** The host's resolved result also catches old remote identities for this local repository. */

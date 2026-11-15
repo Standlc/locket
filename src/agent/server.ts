@@ -1,5 +1,5 @@
 /**
- * The agent: the only process that ever holds the vault key. Owner: daemon. ARCHITECTURE §8-§11 (and §4's `migrate`)
+ * The agent: the only process that ever holds the vault key. Owner: daemon. ARCHITECTURE §8-§11
  * are normative; this header summarises how they are wired here.
  *
  * Lifecycle (v1, unchanged)
@@ -7,12 +7,10 @@
  *   handle whose `closed` is already settled) or unlink the stale path only if it is still the inode probed; chmod
  *   0600 after listen; pid file after a successful listen. close() is bounded and idempotent, unlinks only the socket
  *   inode it bound, never calls process.exit.
- * - Starts fine without a vault file: every op except setup/status/shutdown answers `error no_vault`. A format-1 file
- *   (0.3) answers `needs_migration` to everything except status, shutdown, migrate, grants_list, grant_revoke and lock
- *   (setup: vault_exists).
+ * - Starts fine without a vault file: every op except setup/status/shutdown answers `error no_vault`.
  *
  * Identity (§8.1)
- * - For IDENTIFIED_REQUESTS (`migrate` only when dryRun is false) and `status` with `whoami`, the identity is read as
+ * - For IDENTIFIED_REQUESTS and `status` with `whoami`, the identity is read as
  *   soon as the request line is parsed and schema-validated, BEFORE the request waits on the mutex
  *   (`peerIdentity.identify(socket, {markers, callerPid})`, markers = agent_env_markers in force); handle() awaits it
  *   inside the mutex. A `null` identity (the peer left before the capture) skips the request as client_gone. No
@@ -53,7 +51,6 @@
  */
 import fs from 'node:fs/promises'
 import net from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
@@ -64,9 +61,9 @@ import type {
 import { IDENTIFIED_REQUESTS, PROTOCOL_VERSION, SHUTTING_DOWN_MESSAGE } from '../protocol.js'
 import type {
   AgentDetection, AgentToken, ApprovalDuration, ApprovalPanel, AuditEntry, AuditOutcome, CallerContext, Entry,
-  Environment, Grant, GrantChoice, MissingEntry, PassphraseProtector, PeerIdentity, PeerIdentityProvider,
+  Environment, Grant, GrantChoice, MissingEntry, PeerIdentity, PeerIdentityProvider,
   ProcessExitWatcher, ProcessRef, Project, ProjectRef, ScopeRule, ScryptParams, SecureEnclaveProtector, Settings,
-  TokenPanel, VaultFile, VaultFileV1,
+  TokenPanel, VaultFile,
 } from '../types.js'
 import {
   DEFAULT_SETTINGS, MAX_GRANT_MINUTES, MAX_TOKEN_MINUTES, MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX,
@@ -75,11 +72,10 @@ import {
 import { requestSchema } from '../schemas.js'
 import { ensureHome, pathsFor } from '../paths.js'
 import {
-  Vault, needsMigrationError, purgeBackups, readAnyVaultFile, writeFormat1Backup, writeVaultFile,
+  Vault, purgeBackups, readVaultFile,
 } from '../vault/index.js'
-import { applyMigration, migrationDirs, planMigration } from '../vault/migrate.js'
 import {
-  SCRYPT_DEFAULTS, constantTimeEqual, decodeBase64, deriveSubkeys, seUnwrap, unwrapWithPassphrase, verifyMac, zero,
+  SCRYPT_DEFAULTS, constantTimeEqual, decodeBase64, zero,
 } from '../crypto/index.js'
 import type { ScopeContext } from '../scopes.js'
 import { displayPath, formatScopeRule, matchesScope } from '../scopes.js'
@@ -202,12 +198,10 @@ export interface AgentCore {
 const MAX_LINE_BYTES = 16 * 1024 * 1024
 const SOCKET_READ_TIMEOUT_MS = 30_000
 const MAX_TIMER_MS = 2_147_483_647
-/** Not audited (§10): list, describe_dir, status, grants_list, shutdown (and a migrate dry run, in opMigrate). */
+/** Not audited (§10): list, describe_dir, status, grants_list, shutdown. */
 const NOT_AUDITED: ReadonlySet<string> = new Set(['list', 'describe_dir', 'project_directory', 'status', 'grants_list', 'shutdown', 'window_session_status'])
 /** Requests carried out even when their client went away while they were queued: they only take privileges away. */
 const STILL_DONE_WHEN_GONE: ReadonlySet<string> = new Set(['lock', 'grant_revoke', 'shutdown'])
-/** §4: what a format-1 vault still answers. */
-const FORMAT1_ALLOWED: ReadonlySet<string> = new Set(['status', 'shutdown', 'migrate', 'grants_list', 'grant_revoke', 'lock'])
 /** How long the helper's `available` answer is trusted (docs/m2-design.md §4). */
 const HELPER_CACHE_MS = 60_000
 /** A watch that exits on its own (or never gets ready) is restarted at most once per K-hold. */
@@ -236,7 +230,7 @@ const CLI_WORDS: Readonly<Record<string, string>> = {
   import: 'import', project_add: 'project add', project_rename: 'project rename', project_remove: 'project rm',
   env_add: 'env add', env_update: 'env add', env_remove: 'env rm',
   env_rename: 'env rename', env_default: 'env default', token_request: 'request', settings_update: 'settings',
-  migrate: 'migrate', setup: 'setup', protector_enroll: 'enroll-touch-id',
+  setup: 'setup', protector_enroll: 'enroll-touch-id',
 }
 
 type Req<T extends RequestType> = Extract<Request, { type: T }>
@@ -277,7 +271,7 @@ interface WindowEditSession {
   expiresAt: number | null
 }
 
-/** Where the key comes from: the format-2 Vault, or a format-1 file (the migration). */
+/** Where the key comes from: the authenticated Vault. */
 interface KeySource {
   tryPassphrase(passphrase: Buffer): Promise<Buffer | null>
   seProtector(): SecureEnclaveProtector | null
@@ -320,8 +314,6 @@ interface ReqState {
   authorized?: boolean
   /** This request reused a native-window-only edit authorization (distinct from a user grant). */
   windowEditSession?: boolean
-  /** migrate: the format-1 K adopted by the approval (zeroed at the end). */
-  migrationKey?: Buffer | null
   /** The marker specs the identity was read with (null: given by the caller of handle(), e.g. a test). */
   markersAsked: readonly string[] | null
 }
@@ -470,10 +462,9 @@ function validateRequest(raw: unknown): Request {
   return parsed.data
 }
 
-/** §8.1: the request types whose identity is read (`migrate` only when applying, `status` only with whoami). */
+/** §8.1: the request types whose identity is read (`status` only with whoami). */
 export function isIdentified(req: Request): boolean {
   if (req.type === 'status') return req.whoami === true
-  if (req.type === 'migrate') return req.dryRun === false
   return (IDENTIFIED_REQUESTS as readonly string[]).includes(req.type)
 }
 
@@ -535,8 +526,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   // ---- state (touched only under the mutex) ----
   let key: Buffer | null = null
   let vault: Vault | null = null
-  /** A format-1 file (0.3): read only by `migrate`; every other op answers needs_migration. */
-  let v1file: VaultFileV1 | null = null
   let vaultExists = false
   let stamp: FileStamp | null = null
   let highestRevision = -1
@@ -731,7 +720,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     dropKey()
     revokeEverything('locked')
     vault = null
-    v1file = null
     verified = false
     stamp = null
   }
@@ -742,7 +730,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   }
 
   function requireVault(): Vault {
-    if (vault === null) throw v1file !== null ? needsMigrationError() : noVault()
+    if (vault === null) throw noVault()
     return vault
   }
 
@@ -806,37 +794,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     }
   }
 
-  /** The format-1 file's protectors (migrate apply): the same shapes as v2's; K verified against the v1 MAC. */
-  function v1Keys(v1: VaultFileV1, st: ReqState): KeySource {
-    const pass = v1.protectors.find((x): x is PassphraseProtector => x.type === 'passphrase')
-    const se = v1.protectors.find((x): x is SecureEnclaveProtector => x.type === 'se') ?? null
-    return {
-      async tryPassphrase(pw: Buffer): Promise<Buffer | null> {
-        if (pass === undefined) throw tamperedError('no passphrase protector in the vault file')
-        return unwrapWithPassphrase(pass, pw)
-      },
-      seProtector: () => se,
-      tryShared(secret: Buffer): Buffer | null {
-        if (se === null) return null
-        const pub = decodeBase64(se.public_key)
-        if (pub === null) throw tamperedError('se protector has a malformed public key')
-        return seUnwrap(se.wrapped, pub, secret)
-      },
-      adopt(k: Buffer): void {
-        const sub = deriveSubkeys(k, v1.id)
-        const ok = verifyMac(sub.mac, v1)
-        zero(sub.enc)
-        zero(sub.mac)
-        if (!ok) {
-          zero(k)
-          throw tamperedError('the vault file was modified outside of secrets, or the key is wrong')
-        }
-        if (st.migrationKey) zero(st.migrationKey)
-        st.migrationKey = k
-      },
-    }
-  }
-
   /** Fresh authentication with a passphrase. False on a wrong one; a gone client → clientGone (K never adopted). */
   async function freshAuth(passphrase: string, st: ReqState, src: KeySource): Promise<boolean> {
     const pw = Buffer.from(passphrase, 'utf8')
@@ -865,33 +822,23 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const st = await statStamp(p.vault)
     if (st === null) {
       vaultExists = false
-      if (vault !== null || v1file !== null || stamp !== null) forget()
+      if (vault !== null || stamp !== null) forget()
       return
     }
     vaultExists = true
-    if ((vault !== null || v1file !== null) && stamp !== null && sameStamp(stamp, st)) return
-    let any: Awaited<ReturnType<typeof readAnyVaultFile>>
+    if (vault !== null && stamp !== null && sameStamp(stamp, st)) return
+    let file: VaultFile
     try {
-      any = await readAnyVaultFile(p.vault)
+      file = await readVaultFile(p.vault)
     } catch (e) {
       forget()   // whatever we held no longer describes the file on disk
       throw e
     }
-    if (any.file.revision < highestRevision) {
+    if (file.revision < highestRevision) {
       forget()
       throw tamperedError('the vault file was rolled back to an older revision')
     }
-    if (any.format === 1) {
-      // A format-1 file is only ever read by the migration: nothing held for a format-2 file survives it.
-      if (vault !== null || key !== null || grants.size + tokens.size > 0) forget()
-      v1file = any.file
-      vault = null
-      verified = false
-      stamp = st
-      return
-    }
-    v1file = null
-    const next = new Vault(any.file, { now })
+    const next = new Vault(file, { now })
     if (key !== null) {
       try {
         next.unlock(key)
@@ -899,7 +846,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
         forget()
         throw e
       }
-      highestRevision = Math.max(highestRevision, any.file.revision)
+      highestRevision = Math.max(highestRevision, file.revision)
       verified = true
     } else {
       verified = false
@@ -1269,18 +1216,18 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   }
 
   async function statusResponse(st: ReqState | null, whoami: boolean): Promise<StatusResponse> {
-    const file = vault?.file ?? v1file
+    const file = vault?.file
     const out: StatusResponse = {
       type: 'status',
       version: PROTOCOL_VERSION,
       vaultExists,
-      vaultFormat: !vaultExists ? null : v1file !== null ? 1 : vault !== null ? 2 : null,
+      vaultFormat: !vaultExists ? null : vault !== null ? 2 : null,
       unlocked: vault?.isUnlocked ?? false,
       grants: grantViews(),
       tokens: tokenViews(),
       pid: process.pid,
       settings: currentSettings(),
-      protectors: vaultExists && file !== null ? file.protectors.map(x => x.type) : [],
+      protectors: vaultExists && file !== undefined ? file.protectors.map(x => x.type) : [],
       helper: await helperStatus(),
       watch: watchState(),
       startedFrom,
@@ -1695,7 +1642,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     try {
       await created.vault.save(p.vault, p.backups)
       vault = created.vault
-      v1file = null
       vaultExists = true
       verified = true
       highestRevision = vault.file.revision
@@ -2589,7 +2535,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   }
 
   function requireAnyVault(): void {
-    if (!vaultExists || (vault === null && v1file === null)) throw noVault()
+    if (!vaultExists || vault === null) throw noVault()
   }
 
   function opGrantsList(): Response {
@@ -2623,52 +2569,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     return { type: 'revoked', count }
   }
 
-  /** §4: the plan (dry run, no authorization, not audited) or the apply (fresh approval, backup, convert, save). */
-  async function opMigrate(req: Req<'migrate'>, st: ReqState): Promise<Response> {
-    if (vault !== null) throw new SecretsError('invalid_request', 'already format 2')
-    if (v1file === null) throw noVault()
-    const v1 = v1file
-    const copyCatchAll = req.copyCatchAll ?? true
-    const dirs = migrationDirs(v1)
-    const repoAt = new Map<string, string | null>()
-    for (const d of dirs) repoAt.set(d, (await detectRepo(d).catch(() => null))?.identity ?? null)
-    const plan = planMigration(v1, { copyCatchAll, repoAt })
-    if (req.dryRun) return { type: 'migration', plan, applied: false }   // no authorization, not audited
-    if (req.planDigest === undefined || req.planDigest !== plan.digest) {
-      throw new SecretsError('invalid_request', 'the vault changed since the plan was shown; run secrets migrate again', ['secrets migrate'])
-    }
-    const detail = `converts ${plan.counts.values} values into ${plan.counts.projects} projects (vault format 2)`
-    st.migrationKey = null
-    try {
-      await authorize(req, st, {
-        reason: 'admin', project: null, env: null, names: [], missing: [], grantKind: null, covered: null, detail,
-        title: 'Migrate the vault', reason120: buildReason({ op: 'migrate', project: null, env: null, count: 0 }),
-      }, v1Keys(v1, st))
-      const k = st.migrationKey as Buffer | null
-      if (k === null) throw new SecretsError('internal', 'no key after the approval')
-      checkClient(st)
-      const next = applyMigration(v1, k, { copyCatchAll, repoAt, digest: plan.digest, now: now() })
-      const backup = await writeFormat1Backup(p.vault, p.backups, now())
-      await writeVaultFile(p.vault, next, p.backups, now())
-      revokeEverything('revoked')
-      const adopted = new Vault(next, { now })
-      adopted.unlock(k)
-      if (key !== null && key !== k) zero(key)
-      key = k
-      st.migrationKey = null
-      vault = adopted
-      v1file = null
-      verified = true
-      highestRevision = Math.max(highestRevision, next.revision)
-      stamp = await statStamp(p.vault)
-      await record(st, 'migrate', 'prompt', { detail: `format 1 → 2: ${plan.counts.values} values, ${plan.counts.projects} projects` })
-      return { type: 'migration', plan, applied: true, backup }
-    } finally {
-      if (st.migrationKey) zero(st.migrationKey)
-      st.migrationKey = null
-    }
-  }
-
   async function dispatch(req: Request, st: ReqState): Promise<Response> {
     switch (req.type) {
       case 'window_session': return opWindowSession(req, st)
@@ -2677,7 +2577,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       case 'status': return await statusResponse(st, req.whoami === true)
       case 'shutdown': return { type: 'ok' }
       case 'setup': return opSetup(req, st)
-      case 'migrate': return opMigrate(req, st)
       case 'list': return opList(st)
       case 'describe_dir': return opDescribeDir(req, st)
       case 'project_directory': return opProjectDirectory(req, st)
@@ -2693,8 +2592,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       case 'project_add': return opProjectAdd(req, st)
       case 'project_rename': return opProjectRename(req, st)
       case 'project_remove': return opProjectRemove(req, st)
-      case 'scope_add':
-      case 'scope_remove': throw new SecretsError('invalid_request', 'repository associations are fixed when a project is created')
       case 'env_add': return opEnvAdd(req, st)
       case 'env_update': return opEnvUpdate(req, st)
       case 'env_remove': return opEnvRemove(req, st)
@@ -2761,7 +2658,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
         if (e instanceof SecretsError && e.code === 'tampered') onTampered()
         void log(`${req.type} vault ${e instanceof SecretsError ? e.code : 'error'}`)
       }
-      if (v1file !== null && !FORMAT1_ALLOWED.has(req.type)) throw req.type === 'setup' ? vaultExistsError() : needsMigrationError()
       const lists = detectionLists()
       if (st.identity !== null && st.identity.verified) {
         st.det = detectAgent(st.identity as VerifiedIdentity, lists)
@@ -2781,7 +2677,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       } else if (e instanceof SecretsError) {
         if (e.code === 'tampered') onTampered()
         response = errorResponse(e)
-        if (!st.audited && !NOT_AUDITED.has(type) && !(type === 'migrate' && isDryRun(parsed))) {
+        if (!st.audited && !NOT_AUDITED.has(type)) {
           await record(st, type, 'error', { detail: e.code })
         }
       } else {
@@ -2803,10 +2699,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       setImmediate(() => { opts.onShutdown?.() })
     }
     return response
-  }
-
-  function isDryRun(parsed: Request | SecretsError): boolean {
-    return !(parsed instanceof SecretsError) && parsed.type === 'migrate' && parsed.dryRun === true
   }
 
   /**

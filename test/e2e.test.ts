@@ -199,7 +199,7 @@ describe('e2e (helper off)', () => {
     expect(e.stderr).toContain('! 2 values printed in plaintext from app [staging]\n')
   }, T)
 
-  it('project ls, env ls, removed scope command, log and migrate on a format-2 vault, against the real agent', async () => {
+  it('project ls, env ls, removed scope command, log and removed migration command, against the real agent', async () => {
     const p = await cli(w, ['project', 'ls'], { cwd: w.repo })
     expect(p.code).toBe(0)
     expect(p.stdout).toBe([
@@ -219,7 +219,7 @@ describe('e2e (helper off)', () => {
     expect(l.stdout).not.toContain(DB_URL)
     const m = await cli(w, ['migrate', '--dry-run'])
     expect(m.code).toBe(2)
-    expect(m.stderr).toContain('already format 2')
+    expect(m.stderr).toContain("unknown command 'migrate'")
     const outside = await cli(w, ['ls'], { cwd: w.plain })
     expect(outside.code).toBe(3)
     expect(outside.stderr.split('\n')[0]).toBe(`error: no project for ${displayPath(w.plain)}`)

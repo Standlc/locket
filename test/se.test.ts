@@ -431,14 +431,14 @@ describe('contract: request schemas of protocol 2', () => {
   const ok = (req: Record<string, unknown>) => expect(requestSchema.safeParse({ ...base, ...req }).success, JSON.stringify(req)).toBe(true)
   const bad = (req: Record<string, unknown>) => expect(requestSchema.safeParse({ ...base, ...req }).success, JSON.stringify(req)).toBe(false)
 
-  it('status with whoami, describe_dir, migrate', () => {
+  it('status with whoami, describe_dir, and unsupported migration requests', () => {
     expect(requestSchema.safeParse({ type: 'status', v: PROTOCOL_VERSION }).success).toBe(true)
     expect(requestSchema.safeParse({ type: 'status', v: PROTOCOL_VERSION, whoami: true }).success).toBe(true)
     expect(requestSchema.safeParse({ type: 'status', v: PROTOCOL_VERSION, whoami: 'yes' }).success).toBe(false)
     ok({ type: 'describe_dir', dir: '/Users/me/src/api' })
     bad({ type: 'describe_dir' })
-    ok({ type: 'migrate', dryRun: true })
-    ok({ type: 'migrate', dryRun: false, planDigest: 'ab'.repeat(32), copyCatchAll: false })
+    bad({ type: 'migrate', dryRun: true })
+    bad({ type: 'migrate', dryRun: false, planDigest: 'ab'.repeat(32), copyCatchAll: false })
     bad({ type: 'migrate' })
   })
 
@@ -479,11 +479,12 @@ describe('contract: request schemas of protocol 2', () => {
 
   it('projects, scopes, environments, settings; v1 request types are gone', () => {
     ok({ type: 'project_add', name: 'api' })
-    ok({ type: 'project_add', name: 'api', scopes: [{ kind: 'any' }] })
+    bad({ type: 'project_add', name: 'api', scopes: [{ kind: 'any' }] })
+    ok({ type: 'project_add', name: 'api', scopes: [{ kind: 'repo', identity: 'github.com/acme/api' }] })
     ok({ type: 'project_rename', project: { id: 'p' }, to: 'web' })
     bad({ type: 'project_rename', to: 'web' })
     ok({ type: 'project_remove', project: { name: 'api' }, deleteEntries: true })
-    ok({ type: 'scope_add', rule: { kind: 'path', dir: '/x' } })
+    bad({ type: 'scope_add', rule: { kind: 'path', dir: '/x' } })
     ok({ type: 'copy_value', name: 'A', from: 'prod', to: 'staging', toProject: { name: 'web' }, replace: true })
     ok({ type: 'env_default', env: null })
     ok({ type: 'settings_update', settings: { agent_executables: ['claude', 'myagent:/opt/agent/'] } })

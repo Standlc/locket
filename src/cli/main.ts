@@ -22,7 +22,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { Command, CommanderError } from 'commander'
 import type { Request, Response } from '../protocol.js'
-import type { VaultFile, VaultFileV1 } from '../types.js'
+import type { VaultFile } from '../types.js'
 import { SecretsError, exitCodeFor, EXIT } from '../types.js'
 import { ui } from '../ui.js'
 import { AgentClient, guiSession } from '../agent/client.js'
@@ -35,13 +35,12 @@ import { confirm, hasTty, readSecret, readStdin } from '../prompt/tty.js'
 import { copyToClipboard } from '../clipboard.js'
 import type { ClipboardMethod } from '../clipboard.js'
 import { nestedEnv, passThrough, runWithSecrets } from '../run/spawn.js'
-import { readAnyVaultFile } from '../vault/index.js'
+import { readVaultFile } from '../vault/index.js'
 import { Helper, findHelper } from '../native/helper.js'
 import { launchWindow, windowAvailable } from '../window/launch.js'
 import { homeDir } from '../paths.js'
 import { register as registerWindow, bareSecrets, HELP_FIRST_LINE } from './commands/window.js'
 import { register as registerSetup } from './commands/setup.js'
-import { register as registerMigrate } from './commands/migrate.js'
 import { register as registerSecrets } from './commands/secrets.js'
 import { register as registerTransfer } from './commands/transfer.js'
 import { register as registerRun } from './commands/run.js'
@@ -90,7 +89,7 @@ export interface CliDeps {
   launchWindow: typeof launchWindow
   agentCommand: () => string[]
   /** The vault file's plaintext header without the agent (agent status, doctor, log): format and protectors. */
-  readAnyVaultFile: (p: string) => Promise<{ format: 1; file: VaultFileV1 } | { format: 2; file: VaultFile }>
+  readVaultFile: (p: string) => Promise<VaultFile>
   readdir: (p: string) => Promise<string[]>
 }
 
@@ -156,7 +155,7 @@ function defaultDeps(tail: string[] | null): CliDeps {
     windowAvailable,
     launchWindow,
     agentCommand,
-    readAnyVaultFile,
+    readVaultFile,
     readdir: p => fsp.readdir(p),
   }
 }
@@ -186,7 +185,6 @@ export function createProgram(deps: CliDeps): Command {
     .addHelpText('before', HELP_FIRST_LINE + '\n')
   registerWindow(program, deps)
   registerSetup(program, deps)
-  registerMigrate(program, deps)
   registerSecrets(program, deps)
   registerTransfer(program, deps)
   registerRun(program, deps)

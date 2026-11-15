@@ -50,8 +50,9 @@ Use compact badges for metadata such as the default environment and shadcn toolt
 Environment tabs show muted `(default)` text beside the default environment, including when it is the sole one.
 With only one environment, use it automatically and hide the settings badges and default selector;
 keep normal environment management available.
-The project header has an icon-only settings button beside the title, with a tooltip and accessible name, and no
-repository/scope line or default-environment badge. There is no empty metadata row below the title.
+The project header shows the repository scope in a round badge beside the title, followed by an icon-only settings
+button with a tooltip and accessible name. The badge reuses the sidebar's scope summary, truncates long labels and
+shows the full summary on hover or keyboard focus. There is no metadata row below the title or default-environment badge.
 Environment tabs have an 8px gap and no secret counts.
 Text inputs, password inputs, textareas and select triggers share a borderless field fill: zinc-900 in dark mode
 and zinc-100 in light mode. Focus adds no border, outline or ring. Keep the red invalid-state ring, including while focused.

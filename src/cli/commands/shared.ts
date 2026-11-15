@@ -69,12 +69,11 @@ export function placeText(project: string, env: string): string {
   return `${project} ${envTag(env)}`
 }
 
-/** Repository labels, including a local folder waiting for Git; legacy unlinked projects remain named-accessible. */
+/** Repository labels, including a local folder waiting for Git. */
 export function repositoryText(scopes: readonly ScopeRule[]): string {
-  const repositories = scopes.filter((r): r is Extract<ScopeRule, { kind: 'repo' }> => r.kind === 'repo')
-  return repositories.map(r => r.identity.startsWith('dir:')
+  return scopes.map(r => r.identity.startsWith('dir:')
     ? displayPath(r.identity.slice(4).replace(/\/\.git\/?$/, ''))
-    : r.identity).join(', ') || 'not linked'
+    : r.identity).join(', ')
 }
 
 /** The project a command acts on, as the client sees it before sending (see the module header). */

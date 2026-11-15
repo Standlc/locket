@@ -8,7 +8,7 @@
 //                                      ../../native/helper/bin/load-secrets-helper, runs its `launcher-check` (the
 //                                      se-agree launcher check, no UI) and records the answer there too.
 //
-// <home>/fake-mode (read per request): normal | novault | format1 | empty | leak. Every request is appended to
+// <home>/fake-mode (read per request): normal | novault | empty | leak. Every request is appended to
 // <home>/fake-daemon.log (test home only: it carries the canned passphrase and values, which the checks look for in
 // the page). Fake secrets below must never reach the page.
 import { spawnSync } from 'node:child_process'
@@ -68,9 +68,9 @@ const projects = [
   { id: ID.billing, name: 'billing', scopes: [{ kind: 'repo', identity: 'github.com/acme/billing' }], environments: [{ name: 'prod' }],
     default_env: null, created_at: iso(NOW), matchesCaller: false,
     entries: [entry('prod', 'INVOICE_API_KEY'), entry('prod', 'SMTP_PASSWORD')] },
-  { id: ID.global, name: 'global', scopes: [{ kind: 'any' }], environments: [{ name: 'prod' }], default_env: null, created_at: iso(NOW),
+  { id: ID.global, name: 'global', scopes: [{ kind: 'repo', identity: 'github.com/acme/global' }], environments: [{ name: 'prod' }], default_env: null, created_at: iso(NOW),
     matchesCaller: false, entries: [entry('prod', 'OPENAI_API_KEY')] },
-  { id: ID.web, name: 'web-console', scopes: [{ kind: 'path', dir: '/Users/me/src/web-console' }], environments: [{ name: 'prod' }],
+  { id: ID.web, name: 'web-console', scopes: [{ kind: 'repo', identity: 'dir:/Users/me/src/web-console/.git' }], environments: [{ name: 'prod' }],
     default_env: null, created_at: iso(NOW), matchesCaller: false, entries: [] },
 ]
 const label = p => ({ id: p.id, name: p.name })
@@ -90,7 +90,7 @@ const seen = {}
 
 const err = (code, message, hints) => ({ type: 'error', code, message, ...(hints ? { hints } : {}) })
 const status = m => ({
-  type: 'status', version: 2, vaultExists: m !== 'novault' || vaultCreated, vaultFormat: m === 'novault' && !vaultCreated ? null : m === 'format1' ? 1 : 2,
+  type: 'status', version: 2, vaultExists: m !== 'novault' || vaultCreated, vaultFormat: m === 'novault' && !vaultCreated ? null : 2,
   unlocked: false, grants: m === 'normal' || m === 'leak' ? grants : [], tokens: m === 'normal' || m === 'leak' ? tokens : [], pid: process.pid,
   settings: { lock_on_sleep: true, agent_idle_minutes: 30, clipboard_clear_seconds: 30, agent_executables: ['claude'], agent_env_markers: ['CLAUDECODE=1'] },
   protectors: ['passphrase'], helper: null, watch: 'unavailable', startedFrom: 'gui', peerIdentity: 'none', peerWhy: 'fake daemon',
@@ -118,7 +118,7 @@ async function respond(req) {
     if (m === 'auth-failed') return err('bad_passphrase', 'wrong passphrase')
   }
   if (req.type === 'window_session_status' || req.type === 'window_session' || req.type === 'window_session_end') {
-    const available = (m !== 'novault' || vaultCreated) && m !== 'format1'
+    const available = (m !== 'novault' || vaultCreated)
     if (req.type === 'window_session_end') windowUnlocked = false
     if (req.type === 'window_session' && available) {
       if (!req.auth) return { ...needsUnlock(req, null, undefined, [], { reason: 'admin', canGrant: false }), project: null, env: null,
@@ -131,7 +131,6 @@ async function respond(req) {
     return session
   }
   if (m === 'novault' && !vaultCreated && req.type !== 'setup') return err('no_vault', 'no vault yet: run secrets setup', ['secrets setup'])
-  if (m === 'format1' && !['grants_list', 'grant_revoke', 'lock'].includes(req.type)) return err('needs_migration', 'this vault is format 1: run secrets migrate', ['secrets migrate'])
   const list = m === 'empty' ? [] : projects
   switch (req.type) {
     case 'list':

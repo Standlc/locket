@@ -9,7 +9,7 @@ import {
   isValidScryptParams, plaintextLength, randomId, sha256Hex, unwrapWithPassphrase, verifyMac, zero,
 } from '../src/crypto/index.js'
 import { DEFAULT_SETTINGS, SecretsError } from '../src/types.js'
-import type { PassphraseProtector, SecureEnclaveProtector, VaultFile, VaultFileV1 } from '../src/types.js'
+import type { PassphraseProtector, SecureEnclaveProtector, VaultFile } from '../src/types.js'
 
 const NOW = Date.UTC(2026, 0, 2, 3, 4, 5, 678)
 
@@ -64,7 +64,7 @@ function sampleBody(id = '7e0b5a1c-2c3d-4e5f-8a9b-0c1d2e3f4a5b'): Omit<VaultFile
     projects: [{
       id: '0b7e5a1c-2c3d-4e5f-8a9b-0c1d2e3f4a5b',
       name: 'api',
-      scopes: [{ kind: 'repo', identity: 'github.com/acme/app' }, { kind: 'path', dir: '/tmp/x' }],
+      scopes: [{ kind: 'repo', identity: 'github.com/acme/app' }],
       environments: [{ name: 'prod' }, { name: 'staging', inject_as: 'APP_ENV' }],
       default_env: 'staging',
       entries: [{
@@ -74,25 +74,6 @@ function sampleBody(id = '7e0b5a1c-2c3d-4e5f-8a9b-0c1d2e3f4a5b'): Omit<VaultFile
       created_at: ISO,
     }],
     settings: { ...DEFAULT_SETTINGS, agent_executables: [...DEFAULT_SETTINGS.agent_executables], agent_env_markers: [...DEFAULT_SETTINGS.agent_env_markers] },
-  }
-}
-
-/** A structurally valid format-1 (0.3) body: the migration verifies its MAC with the same functions. */
-function sampleBodyV1(): Omit<VaultFileV1, 'mac'> {
-  return {
-    format: 1,
-    id: '7e0b5a1c-2c3d-4e5f-8a9b-0c1d2e3f4a5b',
-    created_at: ISO,
-    revision: 3,
-    protectors: [{ ...passphraseProtector }],
-    identity: { public_key: Buffer.alloc(32, 4).toString('base64'), private_key: fakeValue(5, 48) },
-    environments: [{ name: 'dev', protected: false }, { name: 'prod', protected: true }],
-    secrets: [{
-      id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', name: 'DATABASE_URL', kind: 'value',
-      scopes: [{ kind: 'repo', identity: 'github.com/acme/app' }], values: { dev: fakeValue(7) }, created_at: ISO,
-    }],
-    defaults: [{ scope: { kind: 'repo', identity: 'github.com/acme/app' }, env: 'dev' }],
-    settings: { lock_on_sleep: true, agent_idle_minutes: 30, clipboard_clear_seconds: 30 },
   }
 }
 
@@ -381,14 +362,6 @@ describe('computeMac / verifyMac', () => {
       { ...file, protectors: [{ ...(file.protectors[0] as PassphraseProtector), N: 1 << 11 }] },
     ]
     for (const x of edited) expect(verifyMac(macKey, x)).toBe(false)
-  })
-
-  it('works the same on a format-1 file (the migration checks the 0.3 MAC with it)', () => {
-    const body = sampleBodyV1()
-    const file: VaultFileV1 = { ...body, mac: computeMac(macKey, body) }
-    expect(verifyMac(macKey, file)).toBe(true)
-    expect(verifyMac(macKey, { ...file, environments: [{ name: 'dev', protected: false }, { name: 'prod', protected: false }] })).toBe(false)
-    expect(verifyMac(macKey, { ...file, defaults: [] })).toBe(false)
   })
 
   it('does not depend on key order or on the mac field itself being present in the input', () => {

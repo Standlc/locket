@@ -164,6 +164,9 @@ textarea { resize: vertical; }
 .title-row h1, .page-heading h1, .pane > h1 { font-size: 20px; line-height: 1.3; font-weight: 600; letter-spacing: -0.025em; overflow-wrap: anywhere; }
 .title-row h1 { min-width: 0; }
 .project-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.project-title h1 { flex-shrink: 0; max-width: 60%; }
+.project-scope-badge { min-width: 0; max-width: 280px; }
+.project-scope-badge > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-toolbar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .project-toolbar button { font-size: 12px; }
 .draft-status { color: var(--muted); font-size: 11px; flex-shrink: 0; }

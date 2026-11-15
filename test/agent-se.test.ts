@@ -262,20 +262,6 @@ describe('the approval panel v2 (§9.2, §12.3)', () => {
     for (let i = 0; i < 100 && !(await helperCalls(h)).some(c => c.sub === 'se-agree-terminated'); i++) await new Promise(r => setTimeout(r, 20))
     expect((await helperCalls(h)).some(c => c.sub === 'se-agree-terminated')).toBe(true)
   })
-
-  it('migrate apply on a format-1 vault with a Secure Enclave protector goes through the panel ("Migrate the vault")', async () => {
-    const f = JSON.parse(await fs.readFile(new URL('./fixtures/v1/edge.json', import.meta.url), 'utf8')) as { passphrase: string; vault: unknown; plaintexts: Record<string, Record<string, string>> }
-    sensitive(f.passphrase)
-    for (const vals of Object.values(f.plaintexts)) for (const v of Object.values(vals)) sensitive(v)
-    const h = await harness(null, { helper: true, mode: 'approve' })
-    await fs.writeFile(pathsFor(h.home).vault, JSON.stringify(f.vault))
-    const plan = expectType(await h.core.handle(rq('migrate', { dryRun: true }, human())), 'migration').plan
-    const done = expectType(await h.core.handle(rq('migrate', { dryRun: false, planDigest: plan.digest }, human())), 'migration')
-    expect(done.applied).toBe(true)
-    const a = (await agrees(h)).at(-1)!
-    expect(a.request!.reason).toBe('migrate the vault')
-    expect(a.request!.panel).toMatchObject({ op: 'migrate', title: 'Migrate the vault', project: null, env: null, durations: [], detail: `converts ${plan.counts.values} values into ${plan.counts.projects} projects (vault format 2)` })
-  })
 })
 
 type AgentCoreHandle = (req: Parameters<Harness['core']['handle']>[0]) => unknown

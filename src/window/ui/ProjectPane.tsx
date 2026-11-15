@@ -14,6 +14,8 @@ import { ProjectSettings } from './ProjectSettings.js'
 import { PasswordInput, secretValueProblem } from './PasswordInput.js'
 import { CopyButton } from './CopyButton.js'
 import { ImportSecrets } from './ImportSecrets.js'
+import { scopeSummary } from './format.js'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -64,6 +66,7 @@ export function ProjectPane(props: {
 }): React.JSX.Element {
   const { project, busy, actions } = props
   const isDraftProject = project.id === null
+  const scope = scopeSummary(project.scopes)
   const envNames = project.environments.map(e => e.name)
   const defaultEnv = project.default_env !== null && envNames.includes(project.default_env)
     ? project.default_env : envNames.length === 1 ? envNames[0] : null
@@ -119,6 +122,11 @@ export function ProjectPane(props: {
           <div className="title-row">
             <div className="project-title">
               <h1 data-testid="project-name">{project.name}</h1>
+              <Tip content={<span className="ui-break-all">{scope}</span>}>
+                <Badge variant="secondary" className="project-scope-badge ui-rounded-full" tabIndex={0} aria-label={`Project scope: ${scope}`} data-testid="project-scope">
+                  <span>{scope}</span>
+                </Badge>
+              </Tip>
               <Tip content="Project settings">
                 <Button type="button" variant="ghost" size="icon" className="ui-shrink-0 ui-text-muted-foreground" onClick={event => { event.currentTarget.focus(); setSettings(true) }} disabled={busy} aria-label="Project settings" aria-haspopup="dialog"
                   data-testid="project-settings"><Settings2 aria-hidden="true" /></Button>

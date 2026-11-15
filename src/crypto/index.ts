@@ -14,7 +14,7 @@ import {
   randomUUID, scrypt as scryptCallback, timingSafeEqual,
 } from 'node:crypto'
 import type {
-  EncryptedValue, PassphraseProtector, ScryptParams, SecureEnclaveProtector, VaultFile, VaultFileV1,
+  EncryptedValue, PassphraseProtector, ScryptParams, SecureEnclaveProtector, VaultFile,
 } from '../types.js'
 import { SecretsError } from '../types.js'
 
@@ -216,7 +216,7 @@ export function plaintextLength(value: EncryptedValue): number | null {
   return ct.length - TAG_BYTES
 }
 
-/** Hex SHA-256 (token hashes, the migration plan digest). Strings are hashed as UTF-8. */
+/** Hex SHA-256 (token hashes). Strings are hashed as UTF-8. */
 export function sha256Hex(data: string | Buffer): string {
   return createHash('sha256').update(typeof data === 'string' ? Buffer.from(data, 'utf8') : data).digest('hex')
 }
@@ -287,14 +287,14 @@ function serialize(value: unknown, ancestors: Set<object>): string | undefined {
  * HMAC-SHA256(K_mac, canonicalJson(file without `mac`)) as base64. Format 2, and format 1 for the migration's check of
  * the 0.3 file (the same construction in both formats).
  */
-export function computeMac(mac: Buffer, file: Omit<VaultFile, 'mac'> | Omit<VaultFileV1, 'mac'>): string {
+export function computeMac(mac: Buffer, file: Omit<VaultFile, 'mac'>): string {
   // The runtime object may still carry a `mac` key (a full VaultFile): never include it.
   const { mac: _ignored, ...body } = file as VaultFile
   return createHmac('sha256', mac).update(canonicalJson(body), 'utf8').digest('base64')
 }
 
 /** Constant-time comparison against file.mac. False (never throws) on a malformed mac field. */
-export function verifyMac(mac: Buffer, file: VaultFile | VaultFileV1): boolean {
+export function verifyMac(mac: Buffer, file: VaultFile): boolean {
   try {
     const given = decodeBase64(file.mac)
     if (given === null) return false

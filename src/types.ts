@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 // Constants
 
-/** Vault file format written by v2. Format 1 is read only by the migration (ARCHITECTURE "Migration"). */
+/** The supported vault file format. */
 export const VAULT_FORMAT = 2 as const
 
 /** Environment variable that marks a process as already running inside `secrets run` (value: the env name). */
@@ -111,16 +111,8 @@ export const DEFAULT_SETTINGS: Settings = {
 // ---------------------------------------------------------------------------
 // Vault file, format 2
 
-/**
- * Where a project's entries may be loaded from (and how cwd resolves to a project). String forms:
- *   "path:/abs/dir"    "glob:/Users/me/**\/scratch"    "repo:github.com/org/repo"    "repo:dir:/abs/.git"    "any"
- * Unchanged from v1. A rule belongs to at most one project (scopeRuleEquals).
- */
-export type ScopeRule =
-  | { kind: 'path'; dir: string }          // absolute, normalized, no trailing slash (except "/")
-  | { kind: 'glob'; pattern: string }      // picomatch against the realpath of cwd and each of its ancestors
-  | { kind: 'repo'; identity: string }     // normalized remote URL, or "dir:<realpath of the common git dir>"
-  | { kind: 'any' }
+/** Fixed repository association: normalized origin identity or the shared local Git directory. */
+export type ScopeRule = { kind: 'repo'; identity: string }
 
 /** Base64 fields. AES-256-GCM with the 16-byte tag appended to ct. */
 export interface EncryptedValue {
@@ -130,7 +122,7 @@ export interface EncryptedValue {
 }
 
 export type EntryKind = 'value'
-/** Read compatibility only. Authenticated legacy entries become ordinary values on unlock or migration. */
+/** Read compatibility only. Authenticated legacy entries become ordinary values on unlock. */
 export type LegacyEntryKind = EntryKind | 'file'
 
 /** An environment of one project. No `protected` flag in v2. */
@@ -157,7 +149,7 @@ export interface Entry {
 export interface Project {
   id: string                // uuid v4, stable across renames
   name: string              // PROJECT_NAME_RE, unique case-insensitively
-  scopes: ScopeRule[]       // at least one; none shared with another project
+  scopes: ScopeRule[]       // exactly one; not shared with another project
   environments: Environment[]          // file order is display order
   /** Explicit saved default. A sole environment is inferred at read time without storing this field. */
   default_env?: string
@@ -209,7 +201,7 @@ export interface Identity {
 
 export interface VaultFile {
   format: 2
-  id: string                               // uuid; HKDF salt; unchanged by the migration
+  id: string                               // uuid; HKDF salt
   created_at: string
   /** Incremented on every save; inside the MAC; the agent refuses a lower revision than it has seen. */
   revision: number
@@ -219,90 +211,6 @@ export interface VaultFile {
   settings: Settings
   /** HMAC-SHA256 under K_mac over canonicalJson(file without `mac`). */
   mac: string
-}
-
-// ---------------------------------------------------------------------------
-// Vault file, format 1 (read only, by the migration). Exactly the 0.3.0 shapes.
-
-export interface EnvironmentV1 { name: string; protected: boolean; inject_as?: string }
-export interface SecretRecordV1 {
-  id: string
-  name: string
-  kind: LegacyEntryKind
-  scopes: ScopeRule[]
-  /** Key = environment name or 'all'. */
-  values: Record<string, EncryptedValue>
-  notes?: string
-  created_at: string
-}
-export interface DefaultRuleV1 { scope: ScopeRule; env: string }
-export interface SettingsV1 { lock_on_sleep: boolean; agent_idle_minutes: number; clipboard_clear_seconds: number }
-export interface VaultFileV1 {
-  format: 1
-  id: string
-  created_at: string
-  revision: number
-  protectors: Protector[]
-  identity: Identity
-  environments: EnvironmentV1[]
-  secrets: SecretRecordV1[]
-  defaults: DefaultRuleV1[]
-  settings: SettingsV1
-  mac: string
-}
-/** v1's "same value in every environment" key. Only the migration reads it. */
-export const V1_ALL_ENV = 'all'
-
-// ---------------------------------------------------------------------------
-// Migration plan (computed from format-1 metadata only; never contains a value)
-
-export type MigrationVia =
-  | 'own'               // the record's value for that environment
-  | 'all'               // the record's v1 `all` value, copied into an environment that had no own value
-  | 'shadowed_all'      // an `all` value no environment used; kept in the environment `v1-all`
-  | 'catch_all_copy'    // copied from the catch-all project (the default; the user may decline on a terminal)
-
-export interface MigrationEntry {
-  env: string
-  name: string
-  kind: EntryKind
-  /** The v1 record and value key ('all' or an environment) the value comes from. */
-  source: { recordId: string; recordName: string; envKey: string }
-  via: MigrationVia
-  /** Set when the entry got another name to avoid a (project, env, name) collision. */
-  renamedFrom?: string
-}
-
-export interface MigrationProject {
-  name: string
-  scopes: ScopeRule[]
-  environments: Environment[]
-  default_env: string | null
-  /** True for the project made of v1 `any` records. */
-  catchAll: boolean
-  entries: MigrationEntry[]
-}
-
-export type MigrationNote =
-  | { kind: 'multi_scope'; recordId: string; name: string; projects: string[] }   // one v1 record copied into several projects
-  | { kind: 'renamed'; project: string; env: string; from: string; to: string }
-  | { kind: 'shadowed_all'; project: string; name: string }                       // kept in env `v1-all`
-  | { kind: 'default_dropped'; scope: ScopeRule; env: string }                     // a v1 default whose scope became no project
-  | { kind: 'protected_dropped'; envs: string[] }
-  /** The user kept the catch-all separate: runs in `project` no longer get these names (0.3 injected them). */
-  | { kind: 'catch_all_not_merged'; project: string; catchAll: string; names: string[] }
-  | { kind: 'nested_project'; inner: string; outer: string }                     // runs inside `inner` no longer load `outer`
-  /** A path:/glob: project whose directory is not inside a repo: every repository under `dir` now loads only `project`. */
-  | { kind: 'path_shadows_repos'; project: string; dir: string }
-  | { kind: 'no_values'; recordId: string; name: string }
-  | { kind: 'empty_vault' }
-
-export interface MigrationPlan {
-  projects: MigrationProject[]
-  notes: MigrationNote[]
-  counts: { records: number; values: number; projects: number; entries: number }
-  /** Hex SHA-256 of canonicalJson of this plan without `digest`. `migrate` (apply) must send it back. */
-  digest: string
 }
 
 // ---------------------------------------------------------------------------
@@ -653,7 +561,6 @@ export interface AuditEntry {
 export type ErrorCode =
   | 'no_vault'            // setup has not been run
   | 'vault_exists'
-  | 'needs_migration'     // the vault file is format 1: `secrets migrate`
   | 'bad_passphrase'
   | 'tampered'            // MAC mismatch, GCM failure, invalid protector params, or revision rollback
   | 'no_project'          // cwd resolves to no project and none was named

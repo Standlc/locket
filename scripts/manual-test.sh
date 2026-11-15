@@ -17,13 +17,11 @@
 #   5  the window with a fake agent (MANUAL M1-M18: Dock, menus, focus, popover, sheets, setup, Sessions)
 #   6  panel details (MANUAL-v2 A/B/E: every control, the 0.35 s guard, timeouts, VoiceOver, focus over other apps)
 #   7  the launcher check from a real agent (MANUAL-v2 D)
-#   8  migrating a COPY of a 0.3 vault (a fixture, or a copy of your real vault file; the real one is never written)
-#   9  over SSH (the window's text, no_gui), and whether the Secure Enclave key survives a helper rebuild
+#   8  over SSH (the window's text, no_gui), and whether the Secure Enclave key survives a helper rebuild
 #
 # Safety:
 # - Everything runs against throwaway homes (LOAD_SECRETS_HOME=/tmp/lsXXXX): ~/Library/Application Support/
-#   load-secrets is never written. Part 8 can READ your real vault file to copy it; its checksum is compared before
-#   and after.
+#   load-secrets is never written.
 # - Your installed `secrets` (dist/, 0.3.0 until you switch) and its running agent are left alone: this script never
 #   runs `npm run build` and never uses dist/. It runs this checkout's CLI from source (tsx); the agent it auto-starts
 #   is `node --import <repo tsx loader> <repo>/src/agent/main.ts`, the dev form the helper's launcher check accepts,
@@ -32,7 +30,7 @@
 # - On exit (normal, error or Ctrl-C) every agent, window and fake agent this script started is stopped and the
 #   throwaway homes are deleted. The Secure Enclave keys it creates live only as blobs inside those homes.
 #
-# Run it from Terminal.app or iTerm at the Mac itself, not over SSH (part 9 tells you when to ssh).
+# Run it from Terminal.app or iTerm at the Mac itself, not over SSH (part 8 tells you when to ssh).
 
 set -u
 
@@ -50,7 +48,7 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 [ "$(uname -s)" = "Darwin" ] || die "macOS only"
 [ -t 0 ] && [ -t 1 ] || die "run this from an interactive terminal"
 if [ -n "${SSH_CONNECTION+x}${SSH_TTY+x}${SSH_CLIENT+x}" ]; then
-  die "SSH_CONNECTION/SSH_TTY/SSH_CLIENT is set: run this at the Mac itself (part 9 tells you when to ssh)"
+  die "SSH_CONNECTION/SSH_TTY/SSH_CLIENT is set: run this at the Mac itself (part 8 tells you when to ssh)"
 fi
 command -v node >/dev/null || die "node is required"
 command -v git >/dev/null || die "git is required"
@@ -412,8 +410,8 @@ if part 5 "the window with a fake agent (MANUAL M1-M18)"; then
   m M16 "type 'wrong passphrase', Approve; then any other passphrase, 15 minutes, Approve" "'Wrong passphrase. 2 attempts left.', then 'Saved NEW_ONE in staging'; the fake log's retries carry auth and the grant; the page never saw them"
   m M17 "Cmd-Shift-5, capture the window; also a 3 s recording" "write down whether the window is excluded, blank or captured (not relied upon)"
   m M18 "Activity Monitor, search WebKit" "three WebKit processes responsible to Load Secrets, gone on Cmd-Q; note their memory"
-  m M18a "Enter (setup screen), choose a passphrase; then format1; then normal" "setup screen with a two-field sheet (mismatch or < 8 characters refused); the migration notice; back to projects" sh -c "printf novault > '$H/fake-mode'"
-  printf format1 >"$H/fake-mode"; sleep 3; printf normal >"$H/fake-mode"
+  m M18a "Enter (setup screen), choose a passphrase; then normal" "setup screen with a two-field sheet (mismatch or < 8 characters refused); back to projects" sh -c "printf novault > '$H/fake-mode'"
+  printf normal >"$H/fake-mode"
   m M18b "Sessions (2)" "one remembered approval and one token ('claude (4242)', its own claim, until claude (4242) exits); Revoke the token; Lock asks first"
   m M18c "Enter kills the fake agent with the window open (launched by M2)" "within 2 s the host starts the real agent from the saved tsx command (setup screen); own process group, no NODE_OPTIONS/DYLD_*" pkill -f "fake-daemon.mjs $H"
   say "M18d (the default home) is for a machine where 0.4 is installed for real: see HANDOFF.md."
@@ -545,42 +543,7 @@ if part 7 "the launcher check from a real agent (MANUAL-v2 D)"; then
 fi
 
 # =================================================================================================================
-if part 8 "migrating a COPY of a 0.3 vault"; then
-  M="$(newhome)"
-  REAL="$HOME/Library/Application Support/load-secrets/vault.json"
-  say "Use (f) the walkthrough fixture (passphrase 'walkthrough: correct horse battery'), or (r) a COPY of your real vault"
-  say "file ($REAL): the copy is migrated in $M; the real file is only read, and its checksum is compared afterwards."
-  read -r -p "Which? [f/r] " which </dev/tty
-  BEFORE=""
-  if [ "$which" = r ] && [ -f "$REAL" ]; then
-    BEFORE="$(shasum -a 256 "$REAL" | cut -d' ' -f1)"
-    cp "$REAL" "$M/vault.json"
-    say "Your real vault's Touch ID key is bound to this Mac, so the panel works on the copy; or use your passphrase."
-  else
-    node -e 'const f=require(process.argv[1]); require("fs").writeFileSync(process.argv[2], JSON.stringify(f.vault, null, 2))' "$ROOT/test/fixtures/v1/walkthrough.json" "$M/vault.json"
-  fi
-  chmod 600 "$M/vault.json"
-  step "migrate --dry-run"
-  expect "the plan: repository projects, preserved legacy projects, values copied into environments and notes; legacy folder/glob/catch-all projects need explicit --project selection; 'nothing changed'"
-  pause "Run?"
-  LOAD_SECRETS_HOME="$M" show secrets migrate --dry-run
-  verdict "migration plan"
-  step "migrate (apply)"
-  expect "the plan, the catch-all question, Apply? [y/N]; an approval (panel or passphrase); 'migrated: N entries in M projects; the 0.3 vault is kept as …/backups/format1-vault-….json' and the undo steps"
-  pause "Run?"
-  LOAD_SECRETS_HOME="$M" show secrets migrate
-  LOAD_SECRETS_HOME="$M" show secrets project ls
-  ls -l "$M/backups"
-  verdict "migration applied, backup kept"
-  LOAD_SECRETS_HOME="$M" secrets agent stop >/dev/null 2>&1 || true
-  if [ -n "$BEFORE" ]; then
-    AFTER="$(shasum -a 256 "$REAL" | cut -d' ' -f1)"
-    if [ "$BEFORE" = "$AFTER" ]; then say "real vault unchanged ($AFTER)"; else say "REAL VAULT CHANGED: $BEFORE → $AFTER"; fi
-  fi
-fi
-
-# =================================================================================================================
-if part 9 "over SSH, and the key after a helper rebuild"; then
+if part 8 "over SSH, and the key after a helper rebuild"; then
   setup_vault
   step "over SSH"
   todo "enable Remote Login if needed; in another terminal: ssh localhost, then:" \

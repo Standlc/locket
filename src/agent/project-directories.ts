@@ -75,14 +75,12 @@ export class ProjectDirectories {
       } catch { /* A deleted or inaccessible checkout is no longer a useful hint. */ }
     }
     for (const scope of scopes) {
-      const candidate = scope.kind === 'path' ? scope.dir
-        : scope.kind === 'repo' && scope.identity.startsWith('dir:') && path.basename(scope.identity.slice(4)) === '.git'
+      const candidate = scope.identity.startsWith('dir:') && path.basename(scope.identity.slice(4)) === '.git'
           ? path.dirname(scope.identity.slice(4)) : null
       if (candidate === null || !validPath(candidate)) continue
       try {
         const dir = await fs.realpath(candidate)
         if (!(await fs.stat(dir)).isDirectory()) continue
-        if (scope.kind === 'path') return dir
         const repo = await detectRepo(dir)
         if (repo === null || matches(scopes, repo)) return dir
       } catch { /* Pending folders may have moved or been removed. */ }

@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
-  environmentList, isValidEnvName, projectFlag, resolveRun, ruleArg, selectEnvironment, shellJoin,
+  environmentList, isValidEnvName, projectFlag, resolveRun, selectEnvironment, shellJoin,
 } from '../src/resolve.js'
 import { projectSummary } from '../src/projects.js'
 import type { Entry, Environment, Project } from '../src/types.js'
@@ -235,14 +235,6 @@ describe('helpers', () => {
   it('isValidEnvName: ENV_NAME_RE and not reserved', () => {
     for (const ok of ['prod', 'staging-2', 'a', 'v1-all', 'x'.repeat(32)]) expect(isValidEnvName(ok)).toBe(true)
     for (const bad of ['all', 'Prod', '-x', '', 'x'.repeat(33), 'a b', 3]) expect(isValidEnvName(bad)).toBe(false)
-  })
-
-  it('ruleArg: display form, ~ bare after path:/glob:, quoted when needed', () => {
-    expect(ruleArg({ kind: 'path', dir: `${HOME}/src/app` })).toBe('path:~/src/app')
-    expect(ruleArg({ kind: 'path', dir: `${HOME}/my dir` })).toBe("'path:~/my dir'")
-    expect(ruleArg({ kind: 'glob', pattern: '/work/**' })).toBe("'glob:/work/**'")
-    expect(ruleArg({ kind: 'repo', identity: 'github.com/acme/api' })).toBe('repo:github.com/acme/api')
-    expect(ruleArg({ kind: 'any' })).toBe('any')
   })
 })
 

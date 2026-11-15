@@ -94,7 +94,6 @@ const OPS: Op[] = [
   { id: 'grants_list', row: 'always', ok: 'grants', build: c => rq('grants_list', { ...auth(c) }, caller(c)) },
   { id: 'grant_revoke all', row: 'always', ok: 'revoked', build: c => rq('grant_revoke', { id: 'all', ...auth(c) }, caller(c)) },
   { id: 'lock', row: 'always', ok: 'revoked', build: c => rq('lock', { ...auth(c) }, caller(c)) },
-  { id: 'migrate dry run (format 2)', row: 'always', ok: 'error', build: c => rq('migrate', { dryRun: true, ...auth(c) }, caller(c)) },
 
   { id: 'run with token', row: 'runToken', ok: 'run', reason: 'run', build: c => rq('run', { token: c.token ?? UNKNOWN_TOKEN, ...api(c), ...auth(c) }, caller(c)) },
   { id: 'run', row: 'run', ok: 'run', reason: 'run', build: c => rq('run', { ...api(c), ...auth(c) }, caller(c)) },
@@ -164,9 +163,8 @@ function expected(op: Op, cred: Cred, kind: CallerKind): Expect {
   const fresh = cred === 'fresh'
   switch (op.row) {
     case 'removedScope':
-      return { kind: 'error', code: 'invalid_request', message: 'repository associations are fixed when a project is created' }
+      return { kind: 'error', code: 'invalid_request' }
     case 'always':
-      if (op.id.startsWith('migrate')) return { kind: 'error', code: 'invalid_request', message: 'already format 2' }
       return { kind: 'ok', type: op.ok }
     case 'runToken':
       if (cred !== 'token') return { kind: 'error', code: 'token_invalid', message: 'SECRETS_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)' }
@@ -485,24 +483,5 @@ describe('run with a token: every caller × every token state', () => {
         expect(ok.token?.expires_at).toBe(state === 'session' ? null : state === '30-day' ? T0 + 43_200 * 60_000 : T0 + 60 * 60_000)
       })
     }
-  }
-})
-
-describe('the migration on a format-1 vault: every caller', () => {
-  for (const kind of KINDS) {
-    it(`${KIND_LABEL[kind]}: a dry run needs nothing; applying is never covered, needs a fresh approval, never a grant`, async () => {
-      const f = JSON.parse(await fs.readFile(new URL('./fixtures/v1/walkthrough.json', import.meta.url), 'utf8')) as { passphrase: string; vault: unknown; plaintexts: Record<string, Record<string, string>> }
-      sensitive(f.passphrase)
-      for (const vals of Object.values(f.plaintexts)) for (const v of Object.values(vals)) sensitive(v)
-      const h = await harness(null)
-      await fs.writeFile(path.join(h.home, 'vault.json'), JSON.stringify(f.vault))
-      const c = callerFor(kind)
-      const plan = expectType(await h.core.handle(rq('migrate', { dryRun: true }, c)), 'migration').plan
-      const nu = expectType(await h.core.handle(rq('migrate', { dryRun: false, planDigest: plan.digest }, c)), 'needs_unlock')
-      expect(nu).toMatchObject({ reason: 'admin', op: 'migrate', canGrant: false, verified: FACTS[kind].verified, agent: FACTS[kind].agent })
-      const done = expectType(await h.core.handle(rq('migrate', { dryRun: false, planDigest: plan.digest, auth: { passphrase: f.passphrase }, grant: { type: 'minutes', minutes: 60 } }, c)), 'migration')
-      expect(done.applied).toBe(true)
-      expect(h.core.grantCount).toBe(0)
-    })
   }
 })

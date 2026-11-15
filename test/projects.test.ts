@@ -4,9 +4,9 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
-  broadRuleError, broadRuleReason, compareProjectNames, createSuggestion, deriveProjectName, entryMasking, findProject,
-  firstFreeSuffix, globLiteralDir, isValidProjectName, nameCandidates, projectRuleFor, projectSummary, repoRule,
-  resolveProject, resolvedView, ruleOwner, sameProjectName, selectProject, shadowWarnings,
+  compareProjectNames, createSuggestion, deriveProjectName, entryMasking, findProject,
+  firstFreeSuffix, isValidProjectName, nameCandidates, projectRuleFor, projectSummary, repoRule,
+  resolveProject, resolvedView, ruleOwner, sameProjectName, selectProject,
 } from '../src/projects.js'
 import type { ProjectLike } from '../src/projects.js'
 import type { ScopeContext } from '../src/scopes.js'
@@ -20,9 +20,8 @@ beforeEach(() => { savedHome = process.env['HOME']; process.env['HOME'] = HOME }
 afterEach(() => { if (savedHome === undefined) delete process.env['HOME']; else process.env['HOME'] = savedHome })
 
 const repo = (identity: string): ScopeRule => ({ kind: 'repo', identity })
-const dir = (d: string): ScopeRule => ({ kind: 'path', dir: d })
-const glob = (pattern: string): ScopeRule => ({ kind: 'glob', pattern })
-const ANY: ScopeRule = { kind: 'any' }
+const dir = (d: string): ScopeRule => ({ kind: 'repo', identity: `dir:${d}/.git` })
+const OTHER: ScopeRule = repo('github.com/acme/global')
 
 const API: RepoIdentity = { identity: 'github.com/acme/api', commonDir: `${HOME}/src/api/.git`, root: `${HOME}/src/api` }
 const WEB: RepoIdentity = { identity: 'github.com/acme/web', commonDir: `${HOME}/src/web/.git`, root: `${HOME}/src/web` }
@@ -61,12 +60,6 @@ describe('names', () => {
     expect(nameCandidates(repo('dir:/srv/git/tools.git'))).toEqual(['tools', 'git/tools'])
     expect(nameCandidates(dir(`${HOME}/me/scratch`))).toEqual(['scratch', 'me/scratch'])
     expect(nameCandidates(dir('/work'))).toEqual(['work'])
-    expect(nameCandidates(dir('/'))).toEqual(['root'])
-    expect(nameCandidates(glob('/work/app/**'))).toEqual(['app', 'work/app', 'glob-app'])
-    expect(nameCandidates(glob(`${HOME}/**/scratch`))).toEqual(['fixture', 'Users/fixture', 'glob-fixture'])
-    expect(nameCandidates(glob('/*/x'))).toEqual(['glob'])
-    expect(nameCandidates(glob('**'))).toEqual(['glob'])
-    expect(nameCandidates(ANY)).toEqual(['global'])
   })
 
   it('nameCandidates sanitizes: odd characters, runs of -, leading . and -, empty segments, 100 characters, empty', () => {
@@ -78,7 +71,7 @@ describe('names', () => {
     const long = 'a'.repeat(150)
     const [first] = nameCandidates(dir(`/srv/${long}`))
     expect(first).toBe('a'.repeat(100))
-    for (const rule of [dir(`/srv/${long}`), repo(`h/${'b'.repeat(98)}/c`), dir('/x/...'), glob('/[a]/b'), repo('~/x')]) {
+    for (const rule of [dir(`/srv/${long}`), repo(`h/${'b'.repeat(98)}/c`), dir('/x/...'), repo('~/x')]) {
       for (const c of nameCandidates(rule)) expect(c, c).toMatch(PROJECT_NAME_RE)
     }
   })
@@ -90,8 +83,6 @@ describe('names', () => {
     expect(deriveProjectName(r, ['api', 'Acme/API'])).toBe('github.com/acme/api')
     expect(deriveProjectName(r, ['api', 'acme/api', 'github.com/acme/api'])).toBe('github.com/acme/api-2')
     expect(deriveProjectName(r, ['api', 'acme/api', 'github.com/acme/api', 'github.com/acme/api-2'])).toBe('github.com/acme/api-3')
-    expect(deriveProjectName(ANY, ['global'])).toBe('global-2')
-    expect(deriveProjectName(dir('/'), ['root'])).toBe('root-2')
   })
 
   it('a suffix keeps the name within 100 characters and valid', () => {
@@ -101,16 +92,6 @@ describe('names', () => {
     expect(name).toMatch(PROJECT_NAME_RE)
     expect(firstFreeSuffix(`${'a'.repeat(97)}/b-c`, [])).toMatch(PROJECT_NAME_RE)
     expect(deriveProjectName(dir(`/s/${base}`), [base, `s/${base}`.slice(0, 100)])).toMatch(PROJECT_NAME_RE)
-  })
-
-  it('globLiteralDir', () => {
-    expect(globLiteralDir('/work/app/**')).toBe('/work/app')
-    expect(globLiteralDir('/work/**/scratch')).toBe('/work')
-    expect(globLiteralDir('/work/app')).toBe('/work/app')
-    expect(globLiteralDir('/work/{a,b}/x')).toBe('/work')
-    expect(globLiteralDir('/**')).toBeNull()
-    expect(globLiteralDir('**/x')).toBeNull()
-    expect(globLiteralDir('rel/**')).toBe('rel')
   })
 })
 
@@ -125,24 +106,24 @@ describe('rules', () => {
   })
 
   it('ruleOwner', () => {
-    const a = proj('api', repo('github.com/acme/api'), dir('/x'))
+    const a = proj('api', repo('github.com/acme/api'))
     const b = proj('web', repo('github.com/acme/web'))
-    expect(ruleOwner([a, b], dir('/x'))).toBe(a)
+    expect(ruleOwner([a, b], repo('github.com/acme/api'))).toBe(a)
     expect(ruleOwner([a, b], repo('github.com/acme/web'))).toBe(b)
-    expect(ruleOwner([a, b], ANY)).toBeNull()
+    expect(ruleOwner([a, b], OTHER)).toBeNull()
   })
 })
 
 describe('resolution', () => {
   const api = proj('api', repo('github.com/acme/api'))
   const web = proj('web', repo('github.com/acme/web'))
-  const global = proj('global', ANY)
+  const global = proj('global', OTHER)
   const scratch = proj('scratch', dir(`${HOME}/scratch`))
-  const tools = proj('tools', glob(`${HOME}/src/api/tools/**`))
+  const tools = proj('tools', dir(`${HOME}/src/api/tools`))
   const deep = proj('deep', dir(`${HOME}/src/api/tools/deep`))
   const all = [api, web, global, scratch, tools, deep]
 
-  it('only repository associations select automatically; legacy rules cannot override them or act as a fallback', () => {
+  it('only repository associations select automatically; other folders cannot override them or act as a fallback', () => {
     expect(resolveProject(all, ctx(`${HOME}/src/api`, API))).toEqual({ kind: 'project', project: api, rule: repo('github.com/acme/api') })
     expect(resolveProject(all, ctx(`${HOME}/src/api/tools/x`, API))).toMatchObject({ kind: 'project', project: api })
     expect(resolveProject(all, ctx(`${HOME}/src/api/tools/deep/y`, API))).toMatchObject({ kind: 'project', project: api })
@@ -150,17 +131,6 @@ describe('resolution', () => {
     expect(resolveProject(all, ctx('/tmp'))).toEqual({ kind: 'none' })
     expect(resolveProject([api, web], ctx('/tmp'))).toEqual({ kind: 'none' })
     expect(resolveProject([], ctx('/tmp'))).toEqual({ kind: 'none' })
-  })
-
-  it('legacy projects remain available through explicit selection without automatically claiming folders', () => {
-    const outer = proj('outer', dir('/w'))
-    const inner = proj('inner', dir('/w/x'))
-    expect(resolveProject([outer, inner], ctx('/w/x/y'))).toEqual({ kind: 'none' })
-    expect(selectProject([outer, inner], ctx('/w/x/y'), { name: 'inner' })).toBe(inner)
-    const b = proj('b', glob('/w/*/y'))
-    const a = proj('a', glob('/w/x/*'))
-    expect(resolveProject([b, a], ctx('/w/x/y'))).toEqual({ kind: 'none' })
-    expect(selectProject([b, a], ctx('/w/x/y'), { id: b.id })).toBe(b)
   })
 
   it('a local Git-directory project and an existing origin project remain an explicit ambiguity', () => {
@@ -196,7 +166,7 @@ describe('resolution', () => {
     const e = caught(() => selectProject([web, scratch], ctx(`${HOME}/src/api/lib`, API)))
     expect(e.code).toBe('no_project')
     expect(exitCodeFor(e.code)).toBe(3)
-    expect(e.message).toBe('no project for ~/src/api/lib\nprojects: scratch (path:~/scratch), web (repo:github.com/acme/web)')
+    expect(e.message).toBe('no project for ~/src/api/lib\nprojects: scratch (repo:dir:~/scratch/.git), web (repo:github.com/acme/web)')
     expect(e.hints).toEqual(['secrets project add api  # scoped to this repo', 'secrets project ls'])
     // The name the hint suggests is the one project_add would derive.
     expect(caught(() => selectProject([proj('api', repo('gitlab.com/x/api'))], ctx(`${HOME}/src/api`, API))).hints[0])
@@ -229,7 +199,7 @@ describe('resolution', () => {
     const e = caught(() => selectProject([b, a], ctx('/w/x/y', API)))
     expect(e.code).toBe('ambiguous')
     expect(exitCodeFor(e.code)).toBe(1)
-    expect(e.message).toBe(`/w/x/y matches several projects equally:\n  a  repo:dir:${API.commonDir}\n  b  repo:${API.identity}`)
+    expect(e.message).toBe(`/w/x/y matches several projects equally:\n  a  repo:dir:~/src/api/.git\n  b  repo:${API.identity}`)
     expect(e.hints).toEqual(['secrets ls --project a', 'secrets ls --project b'])
   })
 
@@ -247,13 +217,13 @@ describe('resolution', () => {
 })
 
 describe('createSuggestion (§5.3)', () => {
-  const global = proj('global', ANY)
+  const global = proj('global', OTHER)
 
   it('no match in a repo → the repo project', () => {
     expect(createSuggestion([], ctx(`${HOME}/src/api/lib`, API))).toEqual({ name: 'api', scope: repo('github.com/acme/api') })
   })
 
-  it('a legacy catch-all does not prevent repository creation or appear as the selected project', () => {
+  it('an unrelated repository does not prevent repository creation or appear as the selected project', () => {
     expect(createSuggestion([global], ctx(`${HOME}/src/api`, API))).toEqual({ name: 'api', scope: repo('github.com/acme/api') })
     expect(resolvedView([global], ctx(`${HOME}/src/api`, API))).toEqual({
       kind: 'none', create: { name: 'api', scope: repo('github.com/acme/api') },
@@ -266,11 +236,11 @@ describe('createSuggestion (§5.3)', () => {
     expect(createSuggestion([], ctx(`${HOME}/src/notes`, LOCAL))).toEqual({ name: 'notes', scope: repo(`dir:${HOME}/src/notes/.git`) })
   })
 
-  it('an associated repository prevents duplicate creation, while legacy folder associations do not', () => {
+  it('an associated repository prevents duplicate creation, while unrelated repositories do not', () => {
     expect(createSuggestion([global, proj('api', repo('github.com/acme/api'))], ctx(`${HOME}/src/api`, API))).toBeNull()
     expect(createSuggestion([global, proj('src', dir(`${HOME}/src`))], ctx(`${HOME}/src/api`, API)))
       .toEqual({ name: 'api', scope: repo(API.identity) })
-    expect(createSuggestion([global, proj('g', glob(`${HOME}/src/*`))], ctx(`${HOME}/src/api`, API)))
+    expect(createSuggestion([global, proj('g', dir(`${HOME}/src/another`))], ctx(`${HOME}/src/api`, API)))
       .toEqual({ name: 'api', scope: repo(API.identity) })
   })
 
@@ -279,52 +249,6 @@ describe('createSuggestion (§5.3)', () => {
     expect(createSuggestion([global], ctx(`${HOME}/scratch`))).toBeNull()
     expect(createSuggestion([proj('a', repo(API.identity)), proj('b', repo(`dir:${API.commonDir}`))], ctx(`${HOME}/src/api`, API))).toBeNull()
   })
-})
-
-describe('broad rules (§5.4)', () => {
-  it('broadRuleReason: /, home, an ancestor of home, and globs matching / or home', () => {
-    expect(broadRuleReason(dir('/'), HOME)).toBe('/')
-    expect(broadRuleReason(dir(HOME), HOME)).toBe('~')
-    expect(broadRuleReason(dir(HOME), `${HOME}/`)).toBe('~')
-    expect(broadRuleReason(dir('/Users'), HOME)).toBe('/Users')
-    expect(broadRuleReason(glob('/**'), HOME)).toBe('/')
-    expect(broadRuleReason(glob('**'), HOME)).toBe('/')
-    expect(broadRuleReason(glob('/Users/*'), HOME)).toBe('~')
-    expect(broadRuleReason(glob('/Users'), HOME)).toBe('/Users')
-    expect(broadRuleReason(glob(`${HOME}`), HOME)).toBe('~')
-  })
-
-  it('broadRuleReason: null for a normal path or glob, a sibling of home, repo and any', () => {
-    expect(broadRuleReason(dir(`${HOME}/src`), HOME)).toBeNull()
-    expect(broadRuleReason(dir('/Users/other'), HOME)).toBeNull()
-    expect(broadRuleReason(dir('/Users/fix'), HOME)).toBeNull()
-    expect(broadRuleReason(glob(`${HOME}/src/**`), HOME)).toBeNull()
-    expect(broadRuleReason(glob('/work/**'), HOME)).toBeNull()
-    expect(broadRuleReason(repo('github.com/acme/api'), HOME)).toBeNull()
-    expect(broadRuleReason(ANY, HOME)).toBeNull()
-    expect(broadRuleReason(glob('[unclosed'), HOME)).toBeNull()
-  })
-
-  it('broadRuleError: the pinned invalid_scope message and hint', () => {
-    const e = broadRuleError(dir(HOME), 'api', HOME)!
-    expect(e.code).toBe('invalid_scope')
-    expect(exitCodeFor(e.code)).toBe(2)
-    expect(e.message).toBe('path:~ is too broad: every repository under ~ would load api instead of its own project (path: and glob: rules beat repo: rules)')
-    expect(e.hints).toEqual(['secrets scope add any --project api  # a catch-all: used only where no other project matches'])
-    expect(broadRuleError(glob('/**'), 'my tools', HOME)!.message)
-      .toBe('glob:/** is too broad: every repository under / would load my tools instead of its own project (path: and glob: rules beat repo: rules)')
-    expect(broadRuleError(glob('/**'), 'my tools', HOME)!.hints[0]).toBe("secrets scope add any --project 'my tools'  # a catch-all: used only where no other project matches")
-    expect(broadRuleError(dir(`${HOME}/src`), 'api', HOME)).toBeNull()
-  })
-
-  it('retired folder rules no longer claim to shadow repository projects', () => {
-    const api = proj('api', repo(API.identity))
-    const target = proj('tools', dir('/opt/tools'))
-    for (const rule of [dir(`${HOME}/src/api`), glob(`${HOME}/src/**`), repo(API.identity), ANY]) {
-      expect(shadowWarnings([api, target], rule, target, ctx(`${HOME}/src/api/lib`, API))).toEqual([])
-    }
-  })
-
 })
 
 describe('summaries', () => {
@@ -368,7 +292,7 @@ describe('summaries', () => {
     expect(projectSummary({ ...p, default_env: 'staging' }, ctx('/tmp')).default_env).toBe('staging')
     expect(projectSummary(p, ctx('/tmp')).matchesCaller).toBe(false)
     // Copies: changing the summary does not change the project.
-    s.scopes.push(ANY)
+    s.scopes.push(OTHER)
     s.environments[0]!.name = 'x'
     expect(p.scopes).toHaveLength(1)
     expect(p.environments[0]!.name).toBe('prod')

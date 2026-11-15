@@ -38,7 +38,7 @@ function world(): ProjectSummary[] {
       entries: [entry('prod', 'PSQL_URL', 'masked', 'primary database'), entry('prod', 'TLS_CERT'), entry('staging', 'PSQL_URL'), entry('staging', 'PIN', 'too_short')] },
     { id: BILLING, name: 'billing', scopes: [{ kind: 'repo', identity: 'github.com/acme/billing' }], environments: [{ name: 'prod' }],
       default_env: null, created_at: '', matchesCaller: false, entries: [entry('prod', 'INVOICE_KEY')] },
-    { id: GLOBAL, name: 'global', scopes: [{ kind: 'any' }], environments: [{ name: 'prod' }], default_env: null, created_at: '', matchesCaller: true,
+    { id: GLOBAL, name: 'global', scopes: [{ kind: 'repo', identity: 'github.com/acme/global' }], environments: [{ name: 'prod' }], default_env: null, created_at: '', matchesCaller: true,
       entries: [entry('prod', 'OPENAI_API_KEY')] },
   ]
 }
@@ -1488,21 +1488,17 @@ describe('+ New project', () => {
     expect(b.requests('project_add')).toEqual([])
   })
 
-  it.each(['repository', 'legacy-path', 'legacy-null'] as const)('creates a project before Git is initialized with a %s folder response', async response => {
+  it('creates a project before Git is initialized with a pending repository association', async () => {
     const b = setup()
     b.handlers.push(c => c.call === 'choose_folder' ? { ok: true, response: {
       type: 'dir', dir: '/Users/me/src/not-yet-git', repo: null,
-      suggestion: response === 'legacy-null' ? null : { name: 'not-yet-git', scope: response === 'legacy-path'
-        ? { kind: 'path', dir: '/Users/me/src/not-yet-git' }
-        : { kind: 'repo', identity: 'dir:/Users/me/src/not-yet-git/.git' } },
-      resolved: response === 'repository' ? { kind: 'none', create: null }
-        : { kind: 'project', projectId: GLOBAL, rule: { kind: 'any' }, create: null },
+      suggestion: { name: 'not-yet-git', scope: { kind: 'repo', identity: 'dir:/Users/me/src/not-yet-git/.git' } },
+      resolved: { kind: 'none', create: null },
     } } : undefined)
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.click(screen.getByTestId('new-project'))
     fireEvent.click(screen.getByTestId('choose-folder'))
     await waitFor(() => expect(screen.getByTestId('chosen-dir').textContent).toBe('/Users/me/src/not-yet-git'))
-    if (response === 'legacy-null') fireEvent.change(screen.getByTestId('new-name'), { target: { value: 'not-yet-git' } })
     expect((screen.getByTestId('new-name') as HTMLInputElement).value).toBe('not-yet-git')
     expect(screen.queryAllByRole('radio')).toEqual([])
     fireEvent.click(screen.getByTestId('new-continue'))
@@ -1647,10 +1643,8 @@ describe('settings validation', () => {
     expect(b.requests('env_rename')).toEqual([{ type: 'env_rename', project: { id: API }, from: 'prod', to: 'production' }])
   })
 
-  it('keeps repository associations read-only, including legacy projects', async () => {
-    const b = setup(x => {
-      x.projects.find(p => p.id === API)!.scopes.push({ kind: 'glob', pattern: '/Users/me/work/*' })
-    })
+  it('keeps repository associations read-only, for every project', async () => {
+    const b = setup()
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.click(screen.getByTestId('project-settings'))
     const settings = screen.getByRole('dialog', { name: 'api settings' })
@@ -1820,12 +1814,6 @@ describe('whole-window states', () => {
     expect(b.of('setup')).toEqual([{ call: 'setup' }])
     expect(screen.queryByTestId('notice')).toBeNull()
     noSecrets(b)
-  })
-
-  it('a format-1 vault: the migration notice pointing to secrets migrate', async () => {
-    setup(x => { x.status = status({ vaultFormat: 1 }) })
-    await waitFor(() => screen.getByTestId('migration'))
-    expect(screen.getByText('secrets migrate')).toBeTruthy()
   })
 
   it('the agent down with no saved command: "Start it once from a terminal: secrets window"', async () => {

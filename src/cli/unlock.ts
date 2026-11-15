@@ -106,7 +106,7 @@ const NEVER_PANEL: ReadonlySet<RequestType> = new Set<RequestType>([
 const APPROVAL_OPS: ReadonlySet<RequestType> = new Set<RequestType>([
   'run', 'get', 'export', 'set', 'update_entry', 'remove', 'rename', 'copy_value', 'import',
   'project_add', 'project_rename', 'project_remove',
-  'env_add', 'env_update', 'env_remove', 'env_rename', 'env_default', 'settings_update', 'migrate', 'token_request',
+  'env_add', 'env_update', 'env_remove', 'env_rename', 'env_default', 'settings_update', 'token_request',
 ])
 
 /** Ops whose `project` field is a ProjectRef (pinned to needs_unlock.project.id on the retry). */
@@ -337,7 +337,6 @@ export function retryRequest(req: Request, need: NeedsUnlock, passphrase: string
 /** True when the agent may answer this request with a panel (so a wait is worth announcing). */
 function mayShowPanel(req: Request): boolean {
   if (NEVER_PANEL.has(req.type)) return false
-  if (req.type === 'migrate' && req.dryRun) return false
   if (!('caller' in req) || req.caller.gui !== true) return false
   return !('auth' in req) || req.auth === undefined
 }
@@ -385,7 +384,7 @@ export async function send(client: AgentClient, req: Request, opts: SendOptions 
     if (res.type === 'needs_unlock') throw new SecretsError('internal', TOKEN_NEEDS_UNLOCK)
     return finish(res)
   }
-  if (hasToken && APPROVAL_OPS.has(req.type) && !(req.type === 'migrate' && req.dryRun) && !tokenNoted.has(client)) {
+  if (hasToken && APPROVAL_OPS.has(req.type) && !tokenNoted.has(client)) {
     tokenNoted.add(client)
     ui.note(TOKEN_IGNORED_NOTE)
   }

@@ -159,7 +159,7 @@ enum PageFilter {
     static let forbiddenTopKeys: Set<String> = ["value", "values", "entries", "token", "passphrase"]
     static let forbiddenDeepKeys: Set<String> = ["value", "values", "token", "passphrase"]
     static let errorCodes: Set<String> = [
-        "no_vault", "vault_exists", "needs_migration", "bad_passphrase", "tampered", "no_project", "no_env", "unknown_env",
+        "no_vault", "vault_exists", "bad_passphrase", "tampered", "no_project", "no_env", "unknown_env",
         "ambiguous", "not_found", "exists", "missing", "invalid_name", "invalid_scope", "nested_env_mismatch", "cancelled",
         "denied", "no_auth_method", "no_gui", "token_invalid", "token_mismatch", "agent_unavailable", "io",
         "invalid_request", "internal",

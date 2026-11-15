@@ -12,7 +12,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createPrivateKey, createPublicKey } from 'node:crypto'
 import {
-  Vault, needsMigrationError, purgeBackups, readAnyVaultFile, readVaultFile, vaultFileProblem, writeFormat1Backup,
+  Vault, purgeBackups, readVaultFile, vaultFileProblem,
   writeVaultFile,
 } from '../src/vault/index.js'
 import {
@@ -26,12 +26,12 @@ import {
   DEFAULT_SETTINGS, MAX_AGENT_EXECUTABLES, MAX_AGENT_MARKERS, MAX_VALUE_BYTES, NESTED_MARKER, SEEDED_ENVIRONMENTS,
   SecretsError, TOKEN_ENV,
 } from '../src/types.js'
-import type { Entry, PassphraseProtector, Project, ScopeRule, SecureEnclaveProtector, VaultFile, VaultFileV1 } from '../src/types.js'
+import type { Entry, PassphraseProtector, Project, ScopeRule, SecureEnclaveProtector, VaultFile } from '../src/types.js'
 
 const PW = Buffer.from('correct horse battery staple')
 const REPO: ScopeRule = { kind: 'repo', identity: 'github.com/acme/app' }
 const WEB: ScopeRule = { kind: 'repo', identity: 'github.com/acme/web' }
-const DIR: ScopeRule = { kind: 'path', dir: '/Users/me/scratch' }
+const DIR: ScopeRule = { kind: 'repo', identity: 'dir:/Users/me/scratch/.git' }
 
 let home: string
 let vaultPath: string
@@ -122,10 +122,6 @@ function get(vault: Vault, name: string, env = 'prod'): string {
   return vault.decrypt(p.id, vault.entry(p.id, env, name)!).toString()
 }
 
-function fixtureV1(name: string): { passphrase: string; vault: VaultFileV1 } {
-  return JSON.parse(readFileSync(fileURLToPath(new URL(`./fixtures/v1/${name}.json`, import.meta.url)), 'utf8'))
-}
-
 describe('Vault.create', () => {
   it('returns an unlocked format-2 vault: no projects, DEFAULT_SETTINGS, revision 0, a verifying mac', async () => {
     const { vault, key } = await fresh()
@@ -164,9 +160,9 @@ describe('Vault.create', () => {
   })
 })
 
-describe('readVaultFile / readAnyVaultFile', () => {
-  it('ENOENT → no_vault with the pinned message and hint (both readers)', async () => {
-    for (const read of [readVaultFile, readAnyVaultFile]) {
+describe('readVaultFile', () => {
+  it('ENOENT → no_vault with the pinned message and hint', async () => {
+    for (const read of [readVaultFile]) {
       const err = await expectSecretsErrorAsync(read(vaultPath), 'no_vault')
       expect(err.message).toBe('no vault; run `secrets setup`')
       expect(err.hints).toEqual(['secrets setup'])
@@ -177,7 +173,6 @@ describe('readVaultFile / readAnyVaultFile', () => {
     for (const raw of ['{ not json', '"a string"', '{}', '[]', '{"format": 3}', '{"format": 1}']) {
       await fs.writeFile(vaultPath, raw)
       expect((await expectSecretsErrorAsync(readVaultFile(vaultPath), 'io')).message).toBe('not a vault file')
-      expect((await expectSecretsErrorAsync(readAnyVaultFile(vaultPath), 'io')).message).toBe('not a vault file')
     }
     const edits: ((f: VaultFile) => void)[] = [
       f => { (f as unknown as Record<string, unknown>)['extra'] = 1 },
@@ -191,25 +186,6 @@ describe('readVaultFile / readAnyVaultFile', () => {
       await editOnDisk(edit)
       expect((await expectSecretsErrorAsync(readVaultFile(vaultPath), 'io')).message).toBe('not a vault file')
     }
-  })
-
-  it('a valid format-1 file → needs_migration (pinned message and hint); readAnyVaultFile returns it', async () => {
-    const fx = fixtureV1('walkthrough')
-    await fs.writeFile(vaultPath, JSON.stringify(fx.vault, null, 2) + '\n')
-    const err = await expectSecretsErrorAsync(readVaultFile(vaultPath), 'needs_migration')
-    expect(err.message).toBe('this vault is format 1 (load-secrets 0.3); secrets migrate converts it to projects and shows the plan before changing anything')
-    expect(err.hints).toEqual(['secrets migrate'])
-    expect(needsMigrationError()).toMatchObject({ code: 'needs_migration', message: err.message, hints: ['secrets migrate'] })
-    const any = await readAnyVaultFile(vaultPath)
-    expect(any.format).toBe(1)
-    expect(any.file).toEqual(fx.vault)
-  })
-
-  it('a format-1 file that is not a valid 0.3 vault → io from both readers', async () => {
-    const fx = fixtureV1('walkthrough')
-    await fs.writeFile(vaultPath, JSON.stringify({ ...fx.vault, projects: [] }))
-    await expectSecretsErrorAsync(readVaultFile(vaultPath), 'io')
-    await expectSecretsErrorAsync(readAnyVaultFile(vaultPath), 'io')
   })
 
   it('a directory at the vault path → io', async () => {
@@ -227,8 +203,6 @@ describe('readVaultFile / readAnyVaultFile', () => {
     const parsed = await readVaultFile(vaultPath)
     expect(JSON.stringify(parsed, null, 2) + '\n').toBe(raw)
     expect(parsed).toEqual(vault.file)
-    const any = await readAnyVaultFile(vaultPath)
-    expect(any).toEqual({ format: 2, file: parsed })
     const reopened = new Vault(parsed, { now })
     expect(() => reopened.unlock(key)).not.toThrow()
   })
@@ -290,7 +264,6 @@ describe('§3 invariants: each one rejected on read', () => {
       expect(vaultFileProblem(file)).not.toBeNull()
       await fs.writeFile(vaultPath, JSON.stringify(file))
       expect((await expectSecretsErrorAsync(readVaultFile(vaultPath), 'io')).message).toBe('not a vault file')
-      await expectSecretsErrorAsync(readAnyVaultFile(vaultPath), 'io')
       // v2 never writes a file it would not read.
       await expectSecretsErrorAsync(writeVaultFile(path.join(home, 'other.json'), file, backupsDir, clock), 'internal')
     })
@@ -384,7 +357,7 @@ describe('§3 invariant 8: settings limits', () => {
   })
 })
 
-describe('writeVaultFile, backups and the format-1 backup', () => {
+describe('writeVaultFile and backups', () => {
   it('creates the parent 0700 and the file 0600, leaves no temp files, and makes no backup on first write', async () => {
     const nested = path.join(home, 'deeper', 'still')
     const p = pathsFor(nested)
@@ -414,41 +387,14 @@ describe('writeVaultFile, backups and the format-1 backup', () => {
     expect(names).toEqual(seen.slice(-5).sort())
   })
 
-  it('writeFormat1Backup copies the 0.3 file byte for byte to format1-vault-<ts>-<pid>.json (0600), outside the rotation', async () => {
-    const fx = fixtureV1('walkthrough')
-    const bytes = JSON.stringify(fx.vault, null, 2) + '\n'
-    await fs.writeFile(vaultPath, bytes)
-    const dest = await writeFormat1Backup(vaultPath, backupsDir, clock)
-    const ts = new Date(clock).toISOString().replace(/[:.]/g, '-')
-    expect(dest).toBe(path.join(backupsDir, `format1-vault-${ts}-${process.pid}.json`))
-    expect(await fs.readFile(dest, 'utf8')).toBe(bytes)
-    expect(await mode(dest)).toBe(0o600)
-    expect(await mode(backupsDir)).toBe(0o700)
-    // Seven saves later the rotation kept five vault-*.json and never touched the format-1 backup.
-    const { vault } = await fresh()
-    for (let i = 0; i < 7; i++) { tick(); await vault.save(vaultPath, backupsDir) }
-    const names = await fs.readdir(backupsDir)
-    expect(names.filter(n => n.startsWith('vault-'))).toHaveLength(5)
-    expect(names).toContain(path.basename(dest))
-    expect(await fs.readFile(dest, 'utf8')).toBe(bytes)
-  })
-
-  it('writeFormat1Backup refuses a file that is not format 1, or a missing one (io), and writes nothing', async () => {
-    await saved()
-    await expectSecretsErrorAsync(writeFormat1Backup(vaultPath, backupsDir, clock), 'io')
-    await expectSecretsErrorAsync(writeFormat1Backup(path.join(home, 'missing.json'), backupsDir, clock), 'io')
-    expect(await fs.readdir(backupsDir).catch(() => [])).toEqual([])
-  })
-
-  it('purgeBackups deletes vault-*.json and format1-vault-*.json, nothing else, and tolerates a missing directory', async () => {
+  it('purgeBackups deletes vault-*.json, nothing else, and tolerates a missing directory', async () => {
     await expect(purgeBackups(backupsDir)).resolves.toBeUndefined()
-    const fx = fixtureV1('walkthrough')
-    await fs.writeFile(vaultPath, JSON.stringify(fx.vault))
-    await writeFormat1Backup(vaultPath, backupsDir, clock)
+    await fs.mkdir(backupsDir, { recursive: true })
+    await fs.writeFile(path.join(backupsDir, 'vault-extra.json'), '{}')
     const { vault } = await fresh()
     for (let i = 0; i < 3; i++) { tick(); await vault.save(vaultPath, backupsDir) }
     await fs.writeFile(path.join(backupsDir, 'README.txt'), 'not a backup')
-    expect(await fs.readdir(backupsDir)).toHaveLength(5)
+    expect(await fs.readdir(backupsDir)).toHaveLength(4)
     await purgeBackups(backupsDir)
     expect(await fs.readdir(backupsDir)).toEqual(['README.txt'])
     expect(await fs.readFile(vaultPath, 'utf8')).toContain('"format": 2')
@@ -534,8 +480,7 @@ describe('unlock / lock / tryPassphrase', () => {
     await vault.save(vaultPath, backupsDir)
     const good = await fs.readFile(vaultPath, 'utf8')
     const edits: ((f: VaultFile) => void)[] = [
-      f => { f.projects[0]!.scopes[0] = { kind: 'any' } },
-      f => { f.projects[0]!.scopes.push(DIR) },
+      f => { f.projects[0]!.scopes[0] = { kind: 'repo', identity: 'github.com/acme/changed' } },
       f => { f.projects[0]!.name = 'api2' },
       f => { f.projects[0]!.default_env = 'prod' },
       f => { f.projects[0]!.environments[1]!.inject_as = 'APP_ENV' },
@@ -585,8 +530,6 @@ describe('unlock / lock / tryPassphrase', () => {
       () => vault.addProject('web', [WEB]),
       () => vault.renameProject(p.id, 'x'),
       () => vault.removeProject(p.id, { deleteEntries: true }),
-      () => vault.addScope(p.id, DIR),
-      () => vault.removeScope(p.id, REPO),
       () => vault.addEnvironment(p.id, { name: 'qa' }),
       () => vault.updateEnvironment(p.id, 'prod', 'APP_ENV'),
       () => vault.removeEnvironment(p.id, 'staging', { deleteEntries: true }),
@@ -610,12 +553,12 @@ describe('projects', () => {
   it('addProject seeds SEEDED_ENVIRONMENTS (prod), no default, no entries, a uuid and created_at', async () => {
     const { vault } = await saved()
     tick(5000)
-    const p = vault.addProject('api', [REPO, DIR, { ...REPO }])
+    const p = vault.addProject('api', [REPO])
     expect(p.environments).toEqual(SEEDED_ENVIRONMENTS)
     expect(p.environments).not.toBe(SEEDED_ENVIRONMENTS)
     expect(p).not.toHaveProperty('default_env')
     expect(p.entries).toEqual([])
-    expect(p.scopes).toEqual([REPO, DIR])
+    expect(p.scopes).toEqual([REPO])
     expect(p.id).toMatch(/^[0-9a-f-]{36}$/)
     expect(p.created_at).toBe(new Date(clock).toISOString())
     expect(vault.project(p.id)).toBe(p)
@@ -629,7 +572,7 @@ describe('projects', () => {
     expectSecretsError(() => vault.addProject('web', []), 'invalid_request')
     expectSecretsError(() => vault.addProject('web', [{ kind: 'path', dir: '' }]), 'invalid_scope')
     expectSecretsError(() => vault.addProject('web', [{ kind: 'nope' } as unknown as ScopeRule]), 'invalid_scope')
-    expect(expectSecretsError(() => vault.addProject('web', [WEB, REPO]), 'exists').message).toBe('repo:github.com/acme/app already belongs to project api')
+    expect(expectSecretsError(() => vault.addProject('web', [REPO]), 'exists').message).toBe('repo:github.com/acme/app already belongs to project api')
     expect(vault.file.projects.map(p => p.name)).toEqual(['api'])
   })
 
@@ -659,23 +602,6 @@ describe('projects', () => {
     const empty = vault.addProject('web', [WEB])
     vault.removeProject(empty.id, { deleteEntries: false })
     expect(vault.file.projects).toEqual([])
-  })
-
-  it('addScope / removeScope: ownership, duplicates, never the last rule', async () => {
-    const { vault } = await saved()
-    const p = api(vault)
-    const w = vault.addProject('web', [WEB])
-    vault.addScope(p.id, DIR)
-    expect(vault.project(p.id)!.scopes).toEqual([REPO, DIR])
-    expect(expectSecretsError(() => vault.addScope(p.id, { ...DIR }), 'exists').message).toBe('path:/Users/me/scratch is already a scope of api')
-    expect(expectSecretsError(() => vault.addScope(w.id, DIR), 'exists').message).toBe('path:/Users/me/scratch already belongs to project api')
-    expectSecretsError(() => vault.addScope(p.id, { kind: 'glob' } as unknown as ScopeRule), 'invalid_scope')
-    expectSecretsError(() => vault.removeScope(p.id, WEB), 'not_found')
-    vault.removeScope(p.id, REPO)
-    expect(vault.project(p.id)!.scopes).toEqual([DIR])
-    expectSecretsError(() => vault.removeScope(p.id, DIR), 'invalid_request')
-    vault.addScope(w.id, REPO)
-    expect(vault.project(w.id)!.scopes).toEqual([WEB, REPO])
   })
 })
 
@@ -1090,7 +1016,7 @@ describe('save', () => {
     vault.setEntry(p.id, 'prod', 'F', Buffer.from('multiline\nvalue'), { replace: false, kind: 'value' })
     vault.addEnvironment(p.id, { name: 'qa', inject_as: 'APP_ENV' })
     vault.setDefault(p.id, 'staging')
-    vault.addProject('global', [{ kind: 'any' }])
+    vault.addProject('global', [{ kind: 'repo', identity: 'github.com/acme/global' }])
     vault.updateSettings({ agent_idle_minutes: 7, agent_env_markers: ['AI_AGENT'] })
     await vault.save(vaultPath, backupsDir)
     const v2 = await reopen(key)

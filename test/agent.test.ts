@@ -23,7 +23,7 @@ import { IDENTIFIED_REQUESTS } from '../src/protocol.js'
 import type { VaultFile } from '../src/types.js'
 import { DEFAULT_SETTINGS, exitCodeFor } from '../src/types.js'
 import {
-  IDENTITY, PW, REPO_API, REPO_NEW, RULE_ANY, RULE_API, SENSITIVE, T0, V, VALUES, WRITTEN,
+  IDENTITY, PW, REPO_API, REPO_NEW, RULE_GLOBAL, RULE_API, SENSITIVE, T0, V, VALUES, WRITTEN,
   WRONG_PW, assertNoLeaks, b64, buildWorld, callerFor, cleanup, expectError, expectType, harness, homeWith, human,
   inNewRepo, makeRunGrant, makeToken, makeWriteGrant, rq, sensitive, unb64,
 } from './helpers/authz.js'
@@ -54,7 +54,7 @@ async function diskFile(home: string): Promise<VaultFile> {
 // ---------------------------------------------------------------------------
 
 describe('identity capture (§8.1)', () => {
-  it('identify runs exactly for IDENTIFIED_REQUESTS (migrate only when applying) and status with whoami; never for list', async () => {
+  it('identify runs exactly for IDENTIFIED_REQUESTS and status with whoami; never for list', async () => {
     const h = await harness(world)
     const c = human({ command: [] })
     const reqs: Request[] = [
@@ -66,8 +66,8 @@ describe('identity capture (§8.1)', () => {
       rq('window_session', {}, c),
       rq('window_session_status', {}, c),
       rq('window_session_end', {}, c),
-      rq('migrate', { dryRun: true }, c),
-      rq('migrate', { dryRun: false, planDigest: 'x' }, c),
+      rq({ dryRun: true }, c),
+      rq({ dryRun: false, planDigest: 'x' }, c),
       rq('run', {}, c),
       rq('get', { name: 'DB_URL', purpose: 'reveal' }, c),
       rq('export', {}, c),
@@ -101,9 +101,9 @@ describe('identity capture (§8.1)', () => {
     for (const r of reqs) {
       const before = h.peer.calls.length
       await h.core.handle(r)
-      if (h.peer.calls.length > before) identified.push(r.type === 'migrate' ? `migrate:${(r as { dryRun: boolean }).dryRun}` : r.type === 'status' && (r as { whoami?: boolean }).whoami ? 'status:whoami' : r.type)
+      if (h.peer.calls.length > before) identified.push(r.type === 'status' && (r as { whoami?: boolean }).whoami ? 'status:whoami' : r.type)
     }
-    const want = [...IDENTIFIED_REQUESTS.filter(t => t !== 'migrate'), 'migrate:false', 'status:whoami'].sort()
+    const want = [...IDENTIFIED_REQUESTS, 'status:whoami'].sort()
     expect([...identified].sort()).toEqual(want)
     expect(identified).not.toContain('list')
     // The fake gets the markers in force and the client-reported pid (a fake-only convenience).
@@ -245,7 +245,7 @@ describe('run (§9.1, §10)', () => {
     expectError(await h.core.handle(run({ project: { name: 'nope' } }, elsewhere)), 'not_found', 'no project named nope\nprojects: api, global, other, scratch')
   })
 
-  it('legacy directory and catch-all associations never select automatically, while explicit access still works', async () => {
+  it('projects outside their repositories never select automatically, while explicit access still works', async () => {
     const h = await harness(world)
     for (const cwd of ['/work/api-legacy', '/outside']) {
       const caller = human({ cwd, repo: null })
@@ -604,12 +604,12 @@ describe('auto-creation (§5.3)', () => {
     const w = callerFor('window')
     const draft = (name: string, scopes: Parameters<typeof rq<'set'>>[1]['create'] extends infer C ? C extends { project?: infer P } ? P extends { scopes: infer S } ? S : never : never : never) =>
       add({ create: { project: { name, scopes } } }, w)
-    expectError(await h.core.handle(draft('bad name', [{ kind: 'path', dir: '/work/x' }])), 'invalid_name', 'invalid project name bad name\nnames: letters, digits, _ . - and /')
-    expectError(await h.core.handle(draft('API', [{ kind: 'path', dir: '/work/x' }])), 'exists', 'project api already exists')
+    expectError(await h.core.handle(draft('bad name', [{ kind: 'repo', identity: 'dir:/work/x/.git' }])), 'invalid_name', 'invalid project name bad name\nnames: letters, digits, _ . - and /')
+    expectError(await h.core.handle(draft('API', [{ kind: 'repo', identity: 'dir:/work/x/.git' }])), 'exists', 'project api already exists')
     expectError(await h.core.handle(draft('x', [])), 'invalid_request', 'a project must be associated with exactly one repository')
     expectError(await h.core.handle(draft('x', [RULE_API])), 'exists', 'this repository already belongs to project api')
     for (const scope of [{ kind: 'path', dir: '/work/x' }, { kind: 'glob', pattern: '/work/**' }, { kind: 'any' }] as const) {
-      expectError(await h.core.handle(draft('x', [scope])), 'invalid_request', 'a project must be associated with exactly one repository')
+      expectError(await h.core.handle(draft('x', [scope])), 'invalid_request')
     }
     const nu = expectType(await h.core.handle(draft('drafted', [{ kind: 'repo', identity: 'dir:/work/drafted/.git' }])), 'needs_unlock')
     expect(nu.project).toEqual({ id: null, name: 'drafted' })
@@ -644,7 +644,7 @@ describe('projects, scopes, environments, settings (§10): a fresh approval, nev
     for (const scope of [{ kind: 'path', dir: '/work/tools' }, { kind: 'glob', pattern: '/**' }, { kind: 'any' }] as const) {
       expectError(await h.core.handle(rq('project_add', { name: 'g', scopes: [scope] }, human())), 'invalid_request')
     }
-    expectError(await h.core.handle(rq('project_add', { name: 'many', scopes: Array.from({ length: 17 }, (_, i) => ({ kind: 'path' as const, dir: `/work/m${i}` })) }, human())), 'invalid_request', 'a project must be associated with exactly one repository')
+    expectError(await h.core.handle(rq('project_add', { name: 'many', scopes: Array.from({ length: 17 }, (_, i) => ({ kind: 'repo' as const, identity: `dir:/work/m${i}/.git` })) }, human())), 'invalid_request', 'a project must be associated with exactly one repository')
     await makeWriteGrant(h.core)
     const nu = expectType(await h.core.handle(rq('project_add', { name: 'tools' }, human({ cwd: '/work/tools', repo: null }))), 'needs_unlock')
     expect(nu).toMatchObject({ reason: 'admin', op: 'project_add', project: { id: null, name: 'tools' }, env: null, canGrant: false })
@@ -691,13 +691,12 @@ describe('projects, scopes, environments, settings (§10): a fresh approval, nev
     expect(h.core.grantCount).toBe(0)
   })
 
-  it('scope_add / scope_remove are refused without changing existing legacy scope data', async () => {
+  it('scope_add / scope_remove are refused as unsupported requests without changing projects', async () => {
     const h = await harness(world)
     const before = await fs.readFile(pathsFor(h.home).vault, 'utf8')
     for (const type of ['scope_add', 'scope_remove'] as const) {
-      for (const rule of [RULE_API, RULE_ANY, { kind: 'path', dir: '/work/api-legacy' }] as const) {
-        expectError(await h.core.handle(rq(type, { rule, auth: { passphrase: PW } }, human())), 'invalid_request',
-          'repository associations are fixed when a project is created')
+      for (const rule of [RULE_API, RULE_GLOBAL, { kind: 'path', dir: '/work/api-legacy' }] as const) {
+        expectError(await h.core.handle(rq(type, { rule, auth: { passphrase: PW } }, human())), 'invalid_request')
       }
     }
     expect(await fs.readFile(pathsFor(h.home).vault, 'utf8')).toBe(before)
@@ -1021,104 +1020,12 @@ describe('vault key lifetime and idle exit (§9.6)', () => {
 
 // ---------------------------------------------------------------------------
 
-interface V1Fixture { passphrase: string; vault: unknown; plaintexts: Record<string, Record<string, string>> }
-async function fixture(name: string): Promise<V1Fixture> {
-  const f = JSON.parse(await fs.readFile(new URL(`./fixtures/v1/${name}.json`, import.meta.url), 'utf8')) as V1Fixture
-  sensitive(f.passphrase)
-  for (const vals of Object.values(f.plaintexts)) for (const v of Object.values(vals)) sensitive(v)
-  return f
-}
-async function v1Harness(name: string, opts: Parameters<typeof harness>[1] = {}) {
-  const f = await fixture(name)
-  const h = await harness(null, opts)
-  await fs.writeFile(pathsFor(h.home).vault, JSON.stringify(f.vault, null, 2))
-  return { h, f }
-}
-
-describe('a format-1 vault and the migration (§4)', () => {
-  it('every request but status, shutdown, migrate, grants_list, grant_revoke and lock answers needs_migration; setup vault_exists', async () => {
-    const { h } = await v1Harness('walkthrough')
-    const MSG = 'this vault is format 1 (load-secrets 0.3); secrets migrate converts it to projects and shows the plan before changing anything'
-    for (const r of [run(), rq('list', {}, human()), rq('describe_dir', { dir: '/' }, human()), rq('set', { name: 'X', value: b64('v') }, human()),
-      rq('token_request', { env: 'dev', names: ['X'], duration: { type: 'session' } }, human()), rq('settings_update', { settings: { agent_idle_minutes: 9 } }, human()),
-      rq('passphrase_change', { current: 'x', next: 'y' }, human())]) {
-      const e = expectError(await h.core.handle(r), 'needs_migration', MSG)
-      expect(e.hints).toEqual(['secrets migrate'])
-    }
-    expectError(await h.core.handle({ type: 'setup', v: V, caller: human(), passphrase: PW }), 'vault_exists')
-    expect(expectType(await h.core.handle({ type: 'status', v: V }), 'status')).toMatchObject({ vaultExists: true, vaultFormat: 1, protectors: ['passphrase'], unlocked: false })
-    expect(expectType(await h.core.handle(rq('grants_list', {}, human())), 'grants')).toEqual({ type: 'grants', grants: [], tokens: [] })
-    expect(expectType(await h.core.handle(rq('grant_revoke', { id: 'all' }, human())), 'revoked').count).toBe(0)
-    expect(expectType(await h.core.handle(rq('lock', {}, human())), 'revoked').count).toBe(0)
-  })
-
-  it('a dry run answers the plan: no authorization, no identity read, not audited; on format 2 it is invalid_request', async () => {
-    const { h } = await v1Harness('walkthrough')
-    const golden = JSON.parse(await fs.readFile(new URL('./fixtures/v1/plans/walkthrough.copy.json', import.meta.url), 'utf8')) as unknown
-    const keep = JSON.parse(await fs.readFile(new URL('./fixtures/v1/plans/walkthrough.keep.json', import.meta.url), 'utf8')) as unknown
-    const m = expectType(await h.core.handle(rq('migrate', { dryRun: true }, human())), 'migration')
-    expect(m).toEqual({ type: 'migration', plan: golden, applied: false })
-    expect(expectType(await h.core.handle(rq('migrate', { dryRun: true, copyCatchAll: false }, human())), 'migration').plan).toEqual(keep)
-    expect(h.audits).toEqual([])
-    expect(h.peer.calls).toEqual([])
-    const h2 = await harness(world)
-    expectError(await h2.core.handle(rq('migrate', { dryRun: true }, human())), 'invalid_request', 'already format 2')
-  })
-
-  it('apply: digest checked first, then a fresh approval (admin, never grantable), backup, convert, save; every value kept', async () => {
-    const { h, f } = await v1Harness('walkthrough')
-    const original = await fs.readFile(pathsFor(h.home).vault)
-    const plan = expectType(await h.core.handle(rq('migrate', { dryRun: true }, human())), 'migration').plan
-    expectError(await h.core.handle(rq('migrate', { dryRun: false, planDigest: 'f'.repeat(64), auth: { passphrase: f.passphrase } }, human())), 'invalid_request',
-      'the vault changed since the plan was shown; run secrets migrate again')
-    const nu = expectType(await h.core.handle(rq('migrate', { dryRun: false, planDigest: plan.digest }, human())), 'needs_unlock')
-    expect(nu).toEqual({
-      type: 'needs_unlock', methods: ['passphrase'], reason: 'admin', op: 'migrate', project: null, env: null, names: [], missing: [],
-      canGrant: false, agent: null, verified: true, detail: `converts ${plan.counts.values} values into ${plan.counts.projects} projects (vault format 2)`,
-    })
-    expectError(await h.core.handle(rq('migrate', { dryRun: false, planDigest: plan.digest, auth: { passphrase: WRONG_PW } }, human())), 'bad_passphrase')
-    const done = expectType(await h.core.handle(rq('migrate', { dryRun: false, planDigest: plan.digest, auth: { passphrase: f.passphrase } }, human())), 'migration')
-    const backups = (await fs.readdir(pathsFor(h.home).backups)).filter(n => n.startsWith('format1-vault-'))
-    expect(backups).toHaveLength(1)
-    // The response names the backup it wrote (the CLI's undo steps use it).
-    expect(done).toEqual({ type: 'migration', plan, applied: true, backup: path.join(pathsFor(h.home).backups, backups[0]!) })
-    expect((await fs.readFile(path.join(pathsFor(h.home).backups, backups[0]!))).equals(original)).toBe(true)
-    expect((await diskFile(h.home)).format).toBe(2)
-    expect(h.audits.at(-1)).toMatchObject({ op: 'migrate', outcome: 'prompt', detail: `format 1 → 2: ${plan.counts.values} values, ${plan.counts.projects} projects` })
-    expect(expectType(await h.core.handle({ type: 'status', v: V }), 'status')).toMatchObject({ vaultFormat: 2, unlocked: false })
-    // No value lost: every v1 plaintext is now an entry (export each project and environment with the same passphrase).
-    const list = expectType(await h.core.handle(rq('list', {}, human())), 'list')
-    const got = new Set<string>()
-    for (const p of list.projects) {
-      for (const env of p.environments) {
-        const ex = expectType(await h.core.handle(rq('export', { project: { id: p.id }, env: env.name, auth: { passphrase: f.passphrase } }, human())), 'export')
-        for (const e of ex.entries) got.add(unb64(e.value))
-      }
-    }
-    for (const vals of Object.values(f.plaintexts)) for (const v of Object.values(vals)) expect(got.has(v)).toBe(true)
-    expectError(await h.core.handle(rq('migrate', { dryRun: false, planDigest: plan.digest, auth: { passphrase: f.passphrase } }, human())), 'invalid_request', 'already format 2')
-  })
-
-  it('a format-1 file appearing under live grants ends them and zeroes K', async () => {
-    const h = await harness(world)
-    await makeRunGrant(h.core)
-    const f = await fixture('empty')
-    await fs.writeFile(pathsFor(h.home).vault, JSON.stringify(f.vault))
-    // Not older than what this agent saw, so not a rollback: a format-1 file, which nothing held survives.
-    expectError(await h.core.handle(run()), 'needs_migration')
-    expect(h.core.grantCount).toBe(0)
-    expect(expectType(await h.core.handle({ type: 'status', v: V }), 'status')).toMatchObject({ vaultFormat: 1, unlocked: false, grants: [] })
-  })
-})
-
-// ---------------------------------------------------------------------------
-
 describe('tampering, rollback and failed saves (§10, §11)', () => {
   it('a vault file edited on disk under a live grant → tampered, key zeroed, grants gone, nothing written', async () => {
     const h = await harness(world)
     await makeRunGrant(h.core)
     const file = await diskFile(h.home)
-    file.projects[0]!.scopes.push({ kind: 'path', dir: '/evil' })
+    file.projects[0]!.scopes[0] = { kind: 'repo', identity: 'dir:/evil/.git' }
     await fs.writeFile(pathsFor(h.home).vault, JSON.stringify(file, null, 2))
     expectError(await h.core.handle(run()), 'tampered')
     expect(h.core.grantCount).toBe(0)
