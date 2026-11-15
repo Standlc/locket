@@ -1,0 +1,50 @@
+{
+  "panel": {
+    "kind": "approval",
+    "op": "run",
+    "title": "Run npm test with 3 secrets",
+    "project": "api",
+    "env": "staging",
+    "names": [
+      "DATABASE_URL",
+      "STRIPE_KEY",
+      "SESSION_SECRET"
+    ],
+    "missing": [
+      "SENTRY_DSN"
+    ],
+    "command": "npm test",
+    "cwd": "~/code/acme/api",
+    "chain": [
+      {
+        "name": "secrets",
+        "pid": 5101,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "zsh",
+        "pid": 5100,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "iTerm2",
+        "pid": 5000,
+        "agent": false,
+        "root": false
+      }
+    ],
+    "verified": true,
+    "agent": null,
+    "durations": [
+      "once",
+      "minutes:15",
+      "minutes:60",
+      "minutes:240",
+      "until-lock",
+      "custom"
+    ],
+    "maxMinutes": 720
+  }
+}

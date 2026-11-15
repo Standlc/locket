@@ -1,0 +1,61 @@
+{
+  "panel": {
+    "kind": "approval",
+    "op": "run",
+    "title": "Run npm test with 3 secrets",
+    "project": "api",
+    "env": "staging",
+    "names": [
+      "DATABASE_URL",
+      "STRIPE_KEY",
+      "SESSION_SECRET"
+    ],
+    "missing": [
+      "SENTRY_DSN"
+    ],
+    "command": "npm test",
+    "cwd": "~/code/acme/api",
+    "chain": [
+      {
+        "name": "secrets",
+        "pid": 6102,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "zsh",
+        "pid": 6101,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "claude",
+        "pid": 4242,
+        "agent": true,
+        "root": false
+      },
+      {
+        "name": "zsh",
+        "pid": 6000,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "Code Helper",
+        "pid": 2007,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "Code",
+        "pid": 2000,
+        "agent": false,
+        "root": false
+      }
+    ],
+    "verified": true,
+    "agent": "claude (4242)",
+    "durations": [],
+    "maxMinutes": 720
+  }
+}

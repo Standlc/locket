@@ -1,0 +1,50 @@
+{
+  "panel": {
+    "kind": "token",
+    "project": "api",
+    "env": "staging",
+    "names": [
+      "PSQL_URL",
+      "STRIPE_KEY"
+    ],
+    "cwd": "~/code/acme/api",
+    "chain": [
+      {
+        "name": "secrets",
+        "pid": 7101,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "zsh",
+        "pid": 7100,
+        "agent": false,
+        "root": true
+      },
+      {
+        "name": "iTerm2",
+        "pid": 5000,
+        "agent": false,
+        "root": false
+      }
+    ],
+    "root": {
+      "name": "zsh",
+      "pid": 7100,
+      "agent": false,
+      "root": true
+    },
+    "rootPath": "/bin/zsh",
+    "agent": null,
+    "label": null,
+    "durations": [
+      "minutes:15",
+      "minutes:60",
+      "minutes:240",
+      "session",
+      "custom"
+    ],
+    "preselect": "session",
+    "maxMinutes": 43200
+  }
+}

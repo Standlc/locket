@@ -1,0 +1,78 @@
+{
+  "panel": {
+    "kind": "token",
+    "project": "api",
+    "env": "staging",
+    "names": [
+      "DATABASE_URL",
+      "REDIS_URL",
+      "STRIPE_SECRET_KEY",
+      "SESSION_SECRET",
+      "SENTRY_DSN",
+      "OPENAI_API_KEY",
+      "S3_BUCKET",
+      "S3_ACCESS_KEY_ID",
+      "S3_SECRET_ACCESS_KEY",
+      "MAILGUN_API_KEY",
+      "POSTHOG_KEY",
+      "GITHUB_TOKEN"
+    ],
+    "cwd": "~/code/acme/api",
+    "chain": [
+      {
+        "name": "secrets",
+        "pid": 6102,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "zsh",
+        "pid": 6101,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "claude",
+        "pid": 4242,
+        "agent": true,
+        "root": true
+      },
+      {
+        "name": "zsh",
+        "pid": 6000,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "Code Helper",
+        "pid": 2007,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "Code",
+        "pid": 2000,
+        "agent": false,
+        "root": false
+      }
+    ],
+    "root": {
+      "name": "claude",
+      "pid": 4242,
+      "agent": true,
+      "root": true
+    },
+    "rootPath": "/Users/me/.local/share/claude/versions/2.1.319",
+    "agent": "claude (4242)",
+    "label": null,
+    "durations": [
+      "minutes:15",
+      "minutes:60",
+      "minutes:240",
+      "session",
+      "custom"
+    ],
+    "preselect": "minutes:15",
+    "maxMinutes": 43200
+  }
+}

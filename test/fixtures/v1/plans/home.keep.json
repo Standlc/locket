@@ -1,0 +1,82 @@
+{
+  "projects": [
+    {
+      "name": "api",
+      "scopes": [
+        {
+          "kind": "repo",
+          "identity": "github.com/fixture/api"
+        }
+      ],
+      "environments": [
+        {
+          "name": "dev"
+        }
+      ],
+      "default_env": null,
+      "catchAll": false,
+      "entries": [
+        {
+          "env": "dev",
+          "name": "API_KEY",
+          "kind": "value",
+          "source": {
+            "recordId": "b14f3577-756f-4147-8510-c705bf9f55c3",
+            "recordName": "API_KEY",
+            "envKey": "dev"
+          },
+          "via": "own"
+        }
+      ]
+    },
+    {
+      "name": "fixture",
+      "scopes": [
+        {
+          "kind": "path",
+          "dir": "/Users/fixture"
+        }
+      ],
+      "environments": [
+        {
+          "name": "dev"
+        }
+      ],
+      "default_env": null,
+      "catchAll": false,
+      "entries": [
+        {
+          "env": "dev",
+          "name": "HOME_TOKEN",
+          "kind": "value",
+          "source": {
+            "recordId": "4ca25a31-ae79-40f3-8905-593f3253b86d",
+            "recordName": "HOME_TOKEN",
+            "envKey": "dev"
+          },
+          "via": "own"
+        }
+      ]
+    }
+  ],
+  "notes": [
+    {
+      "kind": "path_shadows_repos",
+      "project": "fixture",
+      "dir": "/Users/fixture"
+    },
+    {
+      "kind": "protected_dropped",
+      "envs": [
+        "prod"
+      ]
+    }
+  ],
+  "counts": {
+    "records": 2,
+    "values": 2,
+    "projects": 2,
+    "entries": 2
+  },
+  "digest": "82094613ede19d860bdf0e9e0084dd5d3f7f725b58291c58705eedef7a52eb15"
+}

@@ -1,0 +1,278 @@
+{
+  "about": "shadowed all values (repo project and catch-all), a partly used all, a default whose scope has no records, a glob: record, inject_as on qa, a v1 environment named v1-all, non-default settings, an se protector (software key seTestKey)",
+  "passphrase": "edge: correct horse battery",
+  "records": {
+    "SHADOWED": "048a737b-0d7f-404a-9080-7b8e41d42d70",
+    "PARTIAL": "f9d69a7a-da33-4d40-8233-9bd51eec5183",
+    "SHOP_ONLY": "9665615c-8c09-44a8-808d-196cfe70e9b9",
+    "ANY_SHADOWED": "3432364f-eebf-45df-a08a-6d7f90d12759",
+    "GLOBBED": "ee2a1bba-933f-4fd3-b77b-32304b5a8f19"
+  },
+  "plaintexts": {
+    "048a737b-0d7f-404a-9080-7b8e41d42d70": {
+      "dev": "SHADOWED:dev",
+      "staging": "SHADOWED:staging",
+      "prod": "SHADOWED:prod",
+      "qa": "SHADOWED:qa",
+      "v1-all": "SHADOWED:v1-all",
+      "all": "SHADOWED:all"
+    },
+    "f9d69a7a-da33-4d40-8233-9bd51eec5183": {
+      "dev": "PARTIAL:dev",
+      "all": "PARTIAL:all"
+    },
+    "9665615c-8c09-44a8-808d-196cfe70e9b9": {
+      "staging": "SHOP_ONLY:staging"
+    },
+    "3432364f-eebf-45df-a08a-6d7f90d12759": {
+      "dev": "ANY_SHADOWED:dev",
+      "staging": "ANY_SHADOWED:staging",
+      "prod": "ANY_SHADOWED:prod",
+      "qa": "ANY_SHADOWED:qa",
+      "v1-all": "ANY_SHADOWED:v1-all",
+      "all": "ANY_SHADOWED:all"
+    },
+    "ee2a1bba-933f-4fd3-b77b-32304b5a8f19": {
+      "dev": "GLOBBED:dev"
+    }
+  },
+  "repoAt": {
+    "/Users/fixture/src": null
+  },
+  "seTestKey": "ez84ULmNLhCE7vi8dCnhx8vOBGLQdBayNdMQpcEHyGQ=",
+  "vault": {
+    "format": 1,
+    "id": "c8d1c4e5-7933-4450-8a95-869d830965ed",
+    "created_at": "2026-06-01T09:00:00.000Z",
+    "revision": 1,
+    "protectors": [
+      {
+        "type": "passphrase",
+        "kdf": "scrypt",
+        "N": 1024,
+        "r": 8,
+        "p": 1,
+        "salt": "XF9mQ3n22qINWUKX+oAGhw==",
+        "wrapped": {
+          "nonce": "4YzZBkW76BD7bTct",
+          "ct": "v5w/POc2mA9GbYNQd9BXnqkj9azU6g8qegHvlHFeDJzs3LAreJWNbrB/WU4xc0w3"
+        }
+      },
+      {
+        "type": "se",
+        "key_blob": "RkFLRTE6ez84ULmNLhCE7vi8dCnhx8vOBGLQdBayNdMQpcEHyGQ=",
+        "public_key": "BJwf8eWjo6VAjdA3iwdbe8i7Ai61lNxWW2wDabwsyPclEGJraexlmdS3I1CDm7S0+Ot0x2SFQ1pcdm54Vz1fLO4=",
+        "wrapped": {
+          "ephemeral_pub": "BNfA1qcoupkJV2hTVbOC8uxL2GRyQhGA+O77WcuMHmY0HiUR0EInqu0Sqfu5IWiXNve3RskGEhNxOPpCTc5sCSQ=",
+          "nonce": "vsXMC+avW2SbSVv/",
+          "ct": "Cc5iaLzKaDuq4b/FY9pw+6Z4J9qyn4qqo07MbxynUEQBIdWwRYjFxLvjeuyFuh6S"
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      }
+    ],
+    "identity": {
+      "public_key": "bsF3la4y6P3WAG+YIMeUpHA1ObmyvRcp2NX7j2VHy1M=",
+      "private_key": {
+        "nonce": "2fUJ12/ybyOsCs/k",
+        "ct": "oR2kTRt9kPmSKsPZUfQ6h3WQYtcoyeApzMEEhVS/fXNGrErQ7tQYI/LltbtOow87",
+        "updated_at": "2026-06-01T09:00:00.000Z"
+      }
+    },
+    "environments": [
+      {
+        "name": "dev",
+        "protected": false
+      },
+      {
+        "name": "staging",
+        "protected": false
+      },
+      {
+        "name": "prod",
+        "protected": true
+      },
+      {
+        "name": "qa",
+        "protected": false,
+        "inject_as": "APP_ENV"
+      },
+      {
+        "name": "v1-all",
+        "protected": false
+      }
+    ],
+    "secrets": [
+      {
+        "id": "048a737b-0d7f-404a-9080-7b8e41d42d70",
+        "name": "SHADOWED",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/fixture/shop"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "x1QpCnIdhYXnx5Ja",
+            "ct": "cEHpo9wETErFlO4NeVgNMjVRWPuQLjtuH34nNg==",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "staging": {
+            "nonce": "MRuzZ8ri+P911GcH",
+            "ct": "c4ayu1pMHGpDAxR743bKibUpSvLY6IfGZD/NtjE1Dv0=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "prod": {
+            "nonce": "hed950eWimERvoJX",
+            "ct": "Bsl/PLjNCnz0iiPJfQnG7O761x8l4VkQAhscnCU=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "qa": {
+            "nonce": "+v9gd1jQJGA7jgWn",
+            "ct": "U7luP6ktlnJ2kuQuTh+3/OOxswU0Wv0qZfwb",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "v1-all": {
+            "nonce": "5CN+A8U85WQq9533",
+            "ct": "Vzu6XoyapKPECjXWt9UGNPFuUcHCAXsvOwK/1MnGCQ==",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "all": {
+            "nonce": "vjsNOS8O9+Pwzt55",
+            "ct": "i0zXa7Mnc4U3TPXPo5bCFS9Z610FMGhWl7q5iA==",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "f9d69a7a-da33-4d40-8233-9bd51eec5183",
+        "name": "PARTIAL",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/fixture/shop"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "Ww+byx6Ww4iiYqFm",
+            "ct": "7iJPzdJL0xQtznt+VHIvPQmljqjpeFFigJW2",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "all": {
+            "nonce": "FBx2tOXwvvxpcRtE",
+            "ct": "V5QqteLZduQ68Bkc9js0oB9KaGOLaJbirNHt",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "9665615c-8c09-44a8-808d-196cfe70e9b9",
+        "name": "SHOP_ONLY",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/fixture/shop"
+          }
+        ],
+        "values": {
+          "staging": {
+            "nonce": "BwSA1WzBCpPo0VvI",
+            "ct": "VJrlkSLQgTR/JJzHe5TEKi4kkfGgyUE/MyVNOqHOHnd9",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "3432364f-eebf-45df-a08a-6d7f90d12759",
+        "name": "ANY_SHADOWED",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "any"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "ISEos3A822LpwkK7",
+            "ct": "oTEMs+DKRkWo3/qAV0P+xsV8LWb4GZ4ftVmrLzwraNg=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "staging": {
+            "nonce": "3IRiWUDfIiDc9hua",
+            "ct": "et7QJYIKTGYXmq+NKOGyJgdWcgnyFNjG+5gmSMtb+c9cv3FG",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "prod": {
+            "nonce": "MWyx8Ydy0Ph8ahGC",
+            "ct": "eT6f7w6ss13Y9F0YgHpxCMI2DdopSiCBNQWYyFQzTLK7",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "qa": {
+            "nonce": "4911WrsIlx/ECV5I",
+            "ct": "fXpREKpBAW0xtlWnsY0ihfeVchg6mY37vYNUj2XBUg==",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "v1-all": {
+            "nonce": "Wt11atDANsym26fn",
+            "ct": "n6LcqA2avI66OJf/9RV30B8CvDIy6VvKkKTYdNlRM0sPV6A=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "all": {
+            "nonce": "vITDzyYwwfVdZPuM",
+            "ct": "68DSDikcSrm8dOiMPAbVBgtKnsSFwSGKVdizvRVVR9Y=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "ee2a1bba-933f-4fd3-b77b-32304b5a8f19",
+        "name": "GLOBBED",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "glob",
+            "pattern": "/Users/fixture/src/**/scratch"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "L1q6jiRlpSy5YKzZ",
+            "ct": "Kee59Ew3fMAOV9QChz48Z8Z5s6dW94aV3x2c",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      }
+    ],
+    "defaults": [
+      {
+        "scope": {
+          "kind": "path",
+          "dir": "/Users/fixture/nowhere"
+        },
+        "env": "staging"
+      },
+      {
+        "scope": {
+          "kind": "repo",
+          "identity": "github.com/fixture/shop"
+        },
+        "env": "qa"
+      }
+    ],
+    "settings": {
+      "lock_on_sleep": false,
+      "agent_idle_minutes": 45,
+      "clipboard_clear_seconds": 12
+    },
+    "mac": "YhqcJI8sIvsv0nN+TMkImXaL61qkzuhpWMb1mEYeZuM="
+  }
+}

@@ -1,0 +1,1043 @@
+#!/bin/bash
+# Non-interactive checks for load-secrets-helper, helper protocol 2 (ARCHITECTURE §12, §18 "helper").
+#
+#   ./test.sh [path/to/load-secrets-helper]     (default: native/helper/bin/load-secrets-helper)
+#
+# Never shows a window or panel, never takes focus, never prompts (no Secure Enclave private-key use: se-agree only
+# ever gets a bogus key blob, rejected before any UI, or is refused by the launcher check), never touches the general
+# pasteboard (copy goes to a private named pasteboard). Every process it starts is killed before it exits.
+# Needs node >= 18 and python3 on PATH. Exit status: 0 when every check passed.
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+HELPER="${1:-$HERE/bin/load-secrets-helper}"
+if [ ! -x "$HELPER" ]; then
+  echo "helper not found at $HELPER; run $HERE/build.sh first" >&2
+  exit 2
+fi
+HELPER="$(cd "$(dirname "$HELPER")" && pwd)/$(basename "$HELPER")"
+command -v node >/dev/null || { echo "node is required" >&2; exit 2; }
+command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
+case "$(uname -m)" in
+  arm64) PKG_ARCH=arm64; OTHER_PKG_ARCH=x64 ;;
+  *) PKG_ARCH=x64; OTHER_PKG_ARCH=arm64 ;;
+esac
+
+# Short path: Unix socket paths are limited to 104 bytes.
+TMP="$(mktemp -d /tmp/lshXXXXXX)"
+PB_NAME="com.load-secrets.helper-test.$$.$RANDOM"
+BG_PIDS=()
+cleanup() {
+  for p in "${BG_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
+  printf '{"pasteboard":"%s","release":true}' "$PB_NAME" | "$HELPER" debug-read-pasteboard >/dev/null 2>&1
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+PASS=0
+FAIL=0
+ok() { PASS=$((PASS + 1)); echo "ok   $1"; }
+not_ok() { FAIL=$((FAIL + 1)); echo "FAIL $1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; }
+
+# Runs a node script that prints `ok …` / `FAIL …` lines; counts them. A script that dies without printing its
+# summary line (`# done`) counts as one failure.
+node_checks() {
+  local name="$1"; shift
+  node "$@" 2>&1 | tee "$TMP/$name.out"
+  PASS=$((PASS + $(grep -c '^ok' "$TMP/$name.out")))
+  FAIL=$((FAIL + $(grep -c '^FAIL' "$TMP/$name.out")))
+  if ! grep -q '^# done' "$TMP/$name.out"; then not_ok "$name: the check script did not finish"; fi
+}
+
+# call <subcommand> <request>  → OUT, ERR, CODE
+call() {
+  OUT="$(printf '%s' "$2" | "$HELPER" "$1" 2>"$TMP/stderr")"
+  CODE=$?
+  ERR="$(cat "$TMP/stderr")"
+}
+
+# Evaluates a JS boolean expression over r = JSON.parse(<the one stdout line>).
+# b(s) = Buffer.from(s, 'base64'); canon(s) = s is canonical base64; keys(o) = its keys in order.
+JS_CHECK='
+const [out, expr] = process.argv.slice(1);
+const lines = out.split("\n").filter(Boolean);
+if (lines.length !== 1) { console.error(`expected exactly one stdout line, got ${lines.length}`); process.exit(1); }
+let r;
+try { r = JSON.parse(lines[0]); } catch { console.error("stdout is not JSON"); process.exit(1); }
+const b = s => Buffer.from(s, "base64");
+const canon = s => typeof s === "string" && s.length > 0 && b(s).toString("base64") === s;
+const keys = o => Object.keys(o).join(",");
+process.exit(new Function("r", "b", "canon", "keys", `return (${expr})`)(r, b, canon, keys) ? 0 : 1);
+'
+
+# check <description> <js-expression>: exit 0, one JSON line, expression true, stderr empty.
+check() {
+  if [ "$CODE" -ne 0 ]; then not_ok "$1" "exit $CODE; stdout: $OUT"; return; fi
+  if ! node -e "$JS_CHECK" "$OUT" "$2" 2>"$TMP/check.err"; then
+    not_ok "$1" "stdout: $OUT $(cat "$TMP/check.err")"; return
+  fi
+  if [ -n "$ERR" ]; then not_ok "$1" "unexpected stderr: $ERR"; return; fi
+  ok "$1"
+}
+
+# expect_error <description> <subcommand> <request> <code>
+expect_error() {
+  call "$2" "$3"
+  check "$1 → error $4" "r.type === 'error' && r.code === '$4' && typeof r.message === 'string' && keys(r) === 'type,code,message'"
+}
+
+# wait_exit <pid> <seconds>: waits for a background child, sets WAIT_CODE (124 = still running).
+wait_exit() {
+  local pid="$1" tenths=$(( $2 * 10 )) i=0
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt "$tenths" ]; do sleep 0.1; i=$((i + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then WAIT_CODE=124; return; fi
+  wait "$pid"; WAIT_CODE=$?
+}
+
+# wait_line <file> <seconds>: waits until the file holds a complete line.
+wait_line() {
+  local i=0
+  while [ "$i" -lt $(( $2 * 20 )) ]; do
+    if [ -s "$1" ] && [ "$(tail -c 1 "$1" | od -An -c | tr -d ' ')" = '\n' ]; then return 0; fi
+    sleep 0.05; i=$((i + 1))
+  done
+  return 1
+}
+
+echo "# helper: $HELPER"
+echo "# $(file -b "$HELPER")"
+echo "# sha256 $(shasum -a 256 "$HELPER" | cut -d' ' -f1)"
+
+echo "# version / available"
+call version '{}'
+check "version 0.4.0, protocol 2" "keys(r) === 'type,version,protocol' && r.type === 'version' && r.version === '0.4.0' && r.protocol === 2"
+OUT="$("$HELPER" version </dev/null 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+check "version with empty stdin" "r.type === 'version'"
+call available '{}'
+check "available shape" "keys(r) === 'type,se,biometry,gui' && r.type === 'available' && typeof r.se === 'boolean' && ['touchID','none','other'].includes(r.biometry) && typeof r.gui === 'boolean'"
+SE_AVAILABLE="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).se))' "$OUT")"
+LIVE_GUI="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).gui))' "$OUT")"
+if strings "$HELPER" | grep -A1 'CFBundleShortVersionString' | grep -q '<string>0.4.0</string>'; then
+  ok "the embedded Info.plist says 0.4.0"
+else
+  not_ok "the embedded Info.plist says 0.4.0"
+fi
+
+echo "# GUI session: a locked screen counts as no GUI (debug-session, the decision of available and se-agree)"
+call debug-session '{"session":{"kCGSSessionOnConsoleKey":true,"CGSSessionScreenIsLocked":true}}'
+check "on the console with the screen locked → gui false" "keys(r) === 'type,gui,on_console,screen_locked' && r.type === 'session' && r.gui === false && r.on_console === true && r.screen_locked === true"
+call debug-session '{"session":{"kCGSSessionOnConsoleKey":true,"CGSSessionScreenIsLocked":false}}'
+check "on the console, screen unlocked → gui true" "r.gui === true"
+call debug-session '{"session":{"kCGSSessionOnConsoleKey":true}}'
+check "on the console, no lock key (unlocked) → gui true" "r.gui === true && r.screen_locked === false"
+call debug-session '{"session":{"kCGSSessionOnConsoleKey":false}}'
+check "not on the console → gui false" "r.gui === false"
+call debug-session '{"session":{}}'
+check "an empty session dictionary → gui false" "r.gui === false && r.on_console === false"
+call debug-session '{}'
+check "the live session: gui = on_console and not locked, and available agrees" "r.gui === (r.on_console && !r.screen_locked) && String(r.gui) === '$LIVE_GUI'"
+expect_error "debug-session with a non-boolean value" debug-session '{"session":{"kCGSSessionOnConsoleKey":1}}' bad_request
+
+echo "# sheet errors (debug-classify, the classification se-agree applies)"
+classify() {
+  call debug-classify "{\"domain\":\"$1\",\"code\":$2}"
+  check "$3 → $4" "keys(r) === 'type,result' && r.type === 'classified' && r.result === '$4'"
+}
+classify com.apple.LocalAuthentication -4 "LAError.systemCancel (focus moved, screen locked)" auth_failed
+classify com.apple.LocalAuthentication -2 "LAError.userCancel" cancelled
+classify com.apple.LocalAuthentication -9 "LAError.appCancel (our timeout or SIGTERM)" cancelled
+classify com.apple.LocalAuthentication -1 "LAError.authenticationFailed" auth_failed
+classify com.apple.LocalAuthentication -8 "LAError.biometryLockout" auth_failed
+classify CryptoTokenKit -4 "TKError.canceledByUser" cancelled
+classify NSOSStatusErrorDomain -128 "errSecUserCanceled" cancelled
+classify NSOSStatusErrorDomain -25293 "errSecAuthFailed" auth_failed
+classify SomethingElse 1 "an unrelated error" agreement_failed
+classify_chain() {
+  call debug-classify "$1"
+  check "$2 → $3" "keys(r) === 'type,result' && r.type === 'classified' && r.result === '$3'"
+}
+classify_chain '{"domain":"CryptoTokenKit","code":-4,"underlying":[{"domain":"com.apple.LocalAuthentication","code":-4}]}' \
+  "TKError.canceledByUser wrapping LAError.systemCancel" auth_failed
+classify_chain '{"domain":"NSOSStatusErrorDomain","code":-128,"underlying":[{"domain":"CryptoTokenKit","code":-4,"underlying":[{"domain":"com.apple.LocalAuthentication","code":-4}]}]}' \
+  "errSecUserCanceled ← TKError.canceledByUser ← LAError.systemCancel" auth_failed
+classify_chain '{"domain":"CryptoTokenKit","code":-4,"underlying":[{"domain":"SomethingElse","code":1},{"domain":"com.apple.LocalAuthentication","code":-4}]}' \
+  "systemCancel among several underlying errors" auth_failed
+classify_chain '{"domain":"CryptoTokenKit","code":-4,"underlying":[{"domain":"com.apple.LocalAuthentication","code":-2}]}' \
+  "TKError.canceledByUser wrapping LAError.userCancel" cancelled
+
+echo "# se-create (no prompt: creating a key never uses the private key)"
+SCREEN_LOCKED="$(printf '{}' | "$HELPER" debug-session | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>process.stdout.write(String(JSON.parse(t).screen_locked)))')"
+if [ "$SE_AVAILABLE" = "true" ] && [ "$SCREEN_LOCKED" = "true" ]; then
+  # The key is created kSecAttrAccessibleWhenUnlockedThisDeviceOnly: while the screen is locked the Secure Enclave
+  # refuses (errSecInteractionNotAllowed), without any prompt.
+  call se-create '{}'
+  check "se-create while the screen is locked → se_create_failed (no prompt)" "r.type === 'error' && r.code === 'se_create_failed'"
+elif [ "$SE_AVAILABLE" = "true" ]; then
+  call se-create '{}'
+  check "se-create returns a 65-byte 0x04 public key and a blob" \
+    "keys(r) === 'type,key_blob,public_key' && r.type === 'se_key' && canon(r.public_key) && b(r.public_key).length === 65 && b(r.public_key)[0] === 4 && canon(r.key_blob) && b(r.key_blob).length > 0"
+  SE_PUB="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).public_key)' "$OUT")"
+  if node -e '
+    const crypto = require("node:crypto");
+    const pub = Buffer.from(process.argv[1], "base64");
+    const e = crypto.createECDH("prime256v1"); e.generateKeys();
+    process.exit(e.computeSecret(pub).length === 32 ? 0 : 1);
+  ' "$SE_PUB"; then ok "node createECDH accepts the SE public key"; else not_ok "node createECDH accepts the SE public key"; fi
+else
+  echo "skip se-create: no Secure Enclave on this machine"
+fi
+
+echo "# ECIES byte compatibility with node:crypto (test-agree, docs/m2-design.md §2; its answer is unchanged from protocol 1)"
+cat >"$TMP/ecies.mjs" <<'JS'
+import crypto from "node:crypto";
+import { spawnSync } from "node:child_process";
+const helper = process.argv[2];
+const ok = m => console.log(`ok   ${m}`);
+const fail = (m, d = "") => console.log(`FAIL ${m}${d ? "\n     " + d : ""}`);
+const b64 = b => Buffer.from(b).toString("base64");
+const pad32 = k => Buffer.concat([Buffer.alloc(32 - k.length), k]);
+const N = Buffer.from("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", "hex");
+const key = (pred = () => true) => {
+  for (;;) {
+    const e = crypto.createECDH("prime256v1"); e.generateKeys();
+    const priv = pad32(e.getPrivateKey()), pub = e.getPublicKey();
+    if (pred(priv, pub)) return { e, priv, pub };
+  }
+};
+const agree = (privateKey, peer) => {
+  const p = spawnSync(helper, ["test-agree"], { input: JSON.stringify({ private_key: b64(privateKey), peer_public_key: b64(peer) }) });
+  if (p.status !== 0) throw new Error(`exit ${p.status}`);
+  if (p.stderr.length) throw new Error(`stderr: ${p.stderr}`);
+  const lines = p.stdout.toString().split("\n").filter(Boolean);
+  if (lines.length !== 1) throw new Error(`${lines.length} stdout lines`);
+  const r = JSON.parse(lines[0]);
+  if (r.type !== "shared" || r.choice !== "once" || Object.keys(r).join() !== "type,shared_secret,choice") throw new Error(lines[0]);
+  const s = Buffer.from(r.shared_secret, "base64");
+  if (s.toString("base64") !== r.shared_secret || s.length !== 32) throw new Error(`bad shared_secret ${lines[0]}`);
+  return s;
+};
+const SALT = Buffer.from("load-secrets/se/v1"), AAD = Buffer.from("protector:se");
+const kek = (shared, ephPub, recipientPub) =>
+  Buffer.from(crypto.hkdfSync("sha256", shared, SALT, Buffer.concat([ephPub, recipientPub]), 32));
+const wrap = (shared, ephPub, recipientPub, vaultKey) => {
+  const nonce = crypto.randomBytes(12);
+  const c = crypto.createCipheriv("aes-256-gcm", kek(shared, ephPub, recipientPub), nonce);
+  c.setAAD(AAD);
+  return { nonce, ct: Buffer.concat([c.update(vaultKey), c.final(), c.getAuthTag()]) };
+};
+const unwrap = (shared, ephPub, recipientPub, { nonce, ct }) => {
+  const d = crypto.createDecipheriv("aes-256-gcm", kek(shared, ephPub, recipientPub), nonce);
+  d.setAAD(AAD);
+  d.setAuthTag(ct.subarray(ct.length - 16));
+  return Buffer.concat([d.update(ct.subarray(0, ct.length - 16)), d.final()]);
+};
+const test = (name, fn) => { try { fn() ? ok(name) : fail(name); } catch (e) { fail(name, e.message); } };
+const A = key(), B = key();
+test("node A.computeSecret(B) == helper(B.priv, A.pub)  [node ephemeral → helper recipient]",
+  () => A.e.computeSecret(B.pub).equals(agree(B.priv, A.pub)));
+test("node B.computeSecret(A) == helper(A.priv, B.pub)  [helper ephemeral → node recipient]",
+  () => B.e.computeSecret(A.pub).equals(agree(A.priv, B.pub)));
+test("node wraps (HKDF + AES-256-GCM) to recipient R, helper agrees with R.priv, node unwraps", () => {
+  const R = key(), E = key(), vaultKey = crypto.randomBytes(32);
+  const w = wrap(E.e.computeSecret(R.pub), E.pub, R.pub, vaultKey);
+  return w.ct.length === 48 && unwrap(agree(R.priv, E.pub), E.pub, R.pub, w).equals(vaultKey);
+});
+test("helper agrees as the ephemeral side, node wraps with it, node recipient unwraps", () => {
+  const R = key(), E = key(), vaultKey = crypto.randomBytes(32);
+  const w = wrap(agree(E.priv, R.pub), E.pub, R.pub, vaultKey);
+  return unwrap(R.e.computeSecret(E.pub), E.pub, R.pub, w).equals(vaultKey);
+});
+test("tampered ciphertext is rejected after a helper agreement", () => {
+  const R = key(), E = key();
+  const w = wrap(E.e.computeSecret(R.pub), E.pub, R.pub, crypto.randomBytes(32));
+  w.ct[5] ^= 1;
+  try { unwrap(agree(R.priv, E.pub), E.pub, R.pub, w); return false; } catch { return true; }
+});
+const Z = key(priv => priv[0] === 0);
+test("scalar with a leading zero byte (32-byte padded) agrees like node", () => Z.e.computeSecret(A.pub).equals(agree(Z.priv, A.pub)));
+const X0 = key((priv, pub) => pub[1] === 0);
+test("shared secret whose X starts with 0x00 is still 32 bytes on both sides", () => {
+  const s = A.e.computeSecret(X0.pub);
+  return s.length === 32 && s.equals(agree(A.priv, X0.pub)) && agree(X0.priv, A.pub)[0] === X0.e.computeSecret(A.pub)[0];
+});
+const one = Buffer.alloc(32); one[31] = 1;
+test("scalar 1: shared secret = X of the peer", () => agree(one, B.pub).equals(B.pub.subarray(1, 33)));
+const nMinus1 = Buffer.from(N); nMinus1[31] -= 1;
+test("scalar n-1: shared secret = X of the peer", () => agree(nMinus1, B.pub).equals(B.pub.subarray(1, 33)));
+console.log("# done");
+JS
+node_checks ecies "$TMP/ecies.mjs" "$HELPER"
+
+echo "# watch: lock events (ready, stays up, exits at stdin EOF)"
+mkfifo "$TMP/watch.in"
+"$HELPER" watch <"$TMP/watch.in" >"$TMP/watch.out" 2>"$TMP/watch.err" &
+WATCH_PID=$!
+BG_PIDS+=("$WATCH_PID")
+exec 3>"$TMP/watch.in"
+printf '{}\n' >&3
+if wait_line "$TMP/watch.out" 3; then
+  OUT="$(head -n 1 "$TMP/watch.out")"; CODE=0; ERR=""
+  check "watch writes {type:'ready'} first" "keys(r) === 'type' && r.type === 'ready'"
+else
+  not_ok "watch writes {type:'ready'} first" "no line within 3 s"
+fi
+sleep 0.3
+if kill -0 "$WATCH_PID" 2>/dev/null; then ok "watch keeps running while stdin is open"; else not_ok "watch keeps running while stdin is open"; fi
+exec 3>&-
+wait_exit "$WATCH_PID" 2
+if [ "$WAIT_CODE" -eq 0 ]; then ok "watch exits 0 within 2 s of stdin EOF"; else not_ok "watch exits 0 within 2 s of stdin EOF" "status $WAIT_CODE"; fi
+if [ ! -s "$TMP/watch.err" ]; then ok "watch wrote nothing on stderr"; else not_ok "watch wrote nothing on stderr" "$(cat "$TMP/watch.err")"; fi
+OUT="$(printf '{}' | "$HELPER" watch 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+check "watch with stdin already closed: ready, then exit 0" "r.type === 'ready'"
+if node -e '
+  const { spawn } = require("node:child_process");
+  const p = spawn(process.argv[1], ["watch"], { stdio: ["pipe", "pipe", "pipe"] });
+  let out = "", t0 = 0;
+  const fail = m => { console.error(m); p.kill(); process.exit(1); };
+  const timer = setTimeout(() => fail("timeout: " + JSON.stringify(out)), 4000);
+  p.stdout.on("data", d => {
+    out += d;
+    if (!t0 && out.includes("\n")) {
+      if (JSON.parse(out.split("\n")[0]).type !== "ready") fail("first line " + out);
+      t0 = Date.now();
+      p.stdin.end();
+    }
+  });
+  p.on("exit", code => {
+    clearTimeout(timer);
+    if (code !== 0 || !t0 || Date.now() - t0 > 2000) fail(`exit ${code} after ${Date.now() - t0} ms`);
+    process.exit(0);
+  });
+  p.stdin.write("{}\n");
+' "$HELPER"; then ok "watch under node spawn: ready, stdin.end() → exit 0 within 2 s"; else not_ok "watch under node spawn: ready, stdin.end() → exit 0 within 2 s"; fi
+
+# Shared by the peer and watch_pid scripts: a Unix socket server in this process, a peer call with the accepted
+# socket as fd 3, and a child process whose identity (pid, uniqueid) comes from that call.
+cat >"$TMP/lib.mjs" <<'JS'
+import net from "node:net";
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+export const ok = m => console.log(`ok   ${m}`);
+export const fail = (m, d = "") => console.log(`FAIL ${m}${d ? "\n     " + d : ""}`);
+export const check = (m, cond, d = "") => (cond ? ok(m) : fail(m, d));
+export const sleep = ms => new Promise(r => setTimeout(r, ms));
+export const ITEM_KEYS = "pid,ppid,pidversion,uniqueid,puniqueid,start,uid,name,comm,path,argv0,script,env,markers,link";
+/** Run `helper peer` with `socket` as fd 3; resolves {answer, line, code, stderr}, then resumes the socket. */
+export function peer(helper, socket, markers) {
+  return new Promise(resolve => {
+    const c = spawn(helper, ["peer"], { stdio: ["pipe", "pipe", "pipe", socket] });
+    let out = "", err = "";
+    c.stdout.on("data", d => (out += d));
+    c.stderr.on("data", d => (err += d));
+    c.on("close", code => {
+      if (!socket.destroyed) socket.resume();
+      const line = out.split("\n").filter(Boolean);
+      let answer = null;
+      try { answer = JSON.parse(line[0]); } catch {}
+      resolve({ answer, lines: line.length, code, stderr: err });
+    });
+    c.stdin.end(JSON.stringify({ markers }) + "\n");
+  });
+}
+/** A server on dir/name; `accepted()` resolves with the next accepted socket. */
+export async function server(dir, name = "s") {
+  const sock = path.join(dir, name);
+  const queue = [], waiters = [];
+  const srv = net.createServer({ allowHalfOpen: true }, s => {
+    s.pause();
+    if (waiters.length) waiters.shift()(s); else queue.push(s);
+  });
+  await new Promise(r => srv.listen(sock, r));
+  return { srv, sock, accepted: () => (queue.length ? Promise.resolve(queue.shift()) : new Promise(r => waiters.push(r))) };
+}
+/** A node child that connects to sock, writes a line, then idles (or exits when `exit`). */
+export function client(sock, { exit = false, env = {} } = {}) {
+  const code = `const s=require("net").connect(${JSON.stringify(sock)},()=>{s.write("hi\\n");${exit ? "s.end();process.exit(0)" : ""}});s.on("error",()=>{});setInterval(()=>{},1e9)`;
+  return spawn(process.execPath, ["-e", code], { stdio: "ignore", env: { PATH: process.env.PATH, ...env } });
+}
+JS
+
+echo "# peer: the kernel identity of a socket's peer (fd 3) and its verified chain to launchd"
+cat >"$TMP/peer.mjs" <<'JS'
+import net from "node:net";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { ok, fail, check, sleep, peer, server, client, ITEM_KEYS } from "./lib.mjs";
+const [helper, dir] = process.argv.slice(2);
+const children = [];
+const orphans = [];
+try {
+  // 1. This script connects to its own server: the peer is this process, run by test.sh's bash.
+  const { srv, sock, accepted } = await server(dir);
+  const self = net.connect(sock);
+  await new Promise(r => self.once("connect", r));
+  self.write("hello\n");
+  const s = await accepted();
+  const sent = ["LSH_MARKER=yes", "LSH_ABSENT", "LSH_MARKER=no", "LSH_MARKER"];
+  const { answer: r, lines, code, stderr } = await peer(helper, s, sent);
+  check("peer answers one line, exit 0, nothing on stderr", lines === 1 && code === 0 && stderr === "", `${lines} lines, exit ${code}, ${stderr}`);
+  check("answer keys include native window attestation, false for this Node client", r && Object.keys(r).join() === "type,peer,chain,complete,reason,nativeWindow" && r.nativeWindow === false, JSON.stringify(r)?.slice(0, 200));
+  check("complete, reason null", r.complete === true && r.reason === null, `${r.complete} ${r.reason}`);
+  check("peer (audit token): this process, our euid", r.peer.pid === process.pid && r.peer.euid === process.getuid() && r.peer.ruid === process.getuid()
+    && Object.keys(r.peer).join() === "pid,pidversion,euid,egid,ruid,rgid,auid,asid", JSON.stringify(r.peer));
+  const c = r.chain;
+  check("every chain item has exactly the ProcessInfo keys, in order", c.every(i => Object.keys(i).join() === ITEM_KEYS), Object.keys(c[0]).join());
+  check("chain[0] is this process with the token's pidversion, link peer", c[0].pid === process.pid && c[0].ppid === process.ppid
+    && c[0].pidversion === r.peer.pidversion && c[0].link === "peer");
+  check("chain[0].path is node's real path; argv0 as the parent set it; script is this script",
+    c[0].path === fs.realpathSync(process.execPath) && c[0].argv0 === process.argv0 && c[0].script === process.argv[1],
+    `${c[0].path} ${c[0].argv0} ${c[0].script}`);
+  check("chain[0].start is this process's start time (µs)", Math.abs(c[0].start / 1000 - performance.timeOrigin) < 2000, `${c[0].start} vs ${performance.timeOrigin}`);
+  check("chain[0]: env read, markers = the specs it matches, in the order sent", c[0].env === "read" && JSON.stringify(c[0].markers) === '["LSH_MARKER=yes","LSH_MARKER"]', JSON.stringify(c[0].markers));
+  check("chain[1] is test.sh's shell (our parent), without markers", c[1].pid === process.ppid && c[1].link === "parent" && c[1].markers.length === 0 && ["read", "hidden"].includes(c[1].env)
+    && c[1].script === null, JSON.stringify(c[1]));
+  check("the shell /bin/bash (an Apple platform binary) shows no environment: hidden", c[1].path !== "/bin/bash" || c[1].env === "hidden", c[1].env);
+  let links = true;
+  for (let i = 1; i < c.length; i++) {
+    const child = c[i - 1], parent = c[i];
+    if (parent.link === "parent") links &&= child.ppid === parent.pid && child.puniqueid === parent.uniqueid;
+    else if (parent.link === "adopted") links &&= parent.pid === 1 && child.ppid === 1;
+    else links = false;
+  }
+  check("every link is verified (parent: ppid and puniqueid; adopted: launchd)", links);
+  const last = c[c.length - 1];
+  check("the chain ends at launchd (pid 1, uid 0, environment unreadable, no argv0, no markers)",
+    last.pid === 1 && last.ppid === 0 && last.uid === 0 && last.name === "launchd" && last.env === "unreadable" && last.argv0 === null && last.markers.length === 0,
+    JSON.stringify(last));
+  check("launchd appears once, last", c.filter(i => i.pid === 1).length === 1);
+  check("every string is at most 1024 bytes", c.every(i => ["name", "comm", "path", "argv0", "script"].every(k => i[k] === null || Buffer.byteLength(i[k]) <= 1024)));
+  check("markers only on readable environments", c.every(i => i.markers.length === 0 || i.env === "read"));
+
+  // The socket keeps flowing after the call (resumed): data, end and close still arrive, server.close completes.
+  let received = "";
+  const got = new Promise(res => s.on("data", d => { received += d; if (received.includes("ping")) res(true); }));
+  self.write("ping");
+  check("the accepted socket still receives data after the call (the line sent before it, then ping)",
+    (await Promise.race([got, sleep(2000).then(() => false)])) && received === "hello\nping", JSON.stringify(received));
+  const ended = new Promise(res => s.once("end", () => res(true)));
+  const closed = new Promise(res => s.once("close", () => res(true)));
+  self.end();
+  check("the client's end reaches the server", await Promise.race([ended, sleep(2000).then(() => false)]));
+  s.end();
+  check("the socket closes", await Promise.race([closed, sleep(2000).then(() => false)]));
+  const srvClosed = new Promise(res => srv.close(() => res(true)));
+  check("server.close() completes", await Promise.race([srvClosed, sleep(3000).then(() => false)]));
+
+  // 2. No markers sent: none reported.
+  const b = await server(dir, "s2");
+  const kid = client(b.sock, { env: { LSH_KID: "1" } });
+  children.push(kid);
+  const ks = await b.accepted();
+  const { answer: k } = await peer(helper, ks, []);
+  check("a child client: chain[0] is the child, chain[1] this script, no markers when none were sent",
+    k.complete && k.chain[0].pid === kid.pid && k.chain[1].pid === process.pid && k.chain[1].uniqueid === c[0].uniqueid
+    && k.chain.every(i => i.markers.length === 0), JSON.stringify(k).slice(0, 300));
+  const { answer: k2 } = await peer(helper, ks, ["LSH_KID=1", "LSH_KID"]);
+  check("markers matched on the client only (only the child has LSH_KID)",
+    JSON.stringify(k2.chain[0].markers) === '["LSH_KID=1","LSH_KID"]' && k2.chain.slice(1).every(i => i.markers.length === 0),
+    JSON.stringify(k2.chain.map(i => i.markers)));
+  kid.kill("SIGKILL");
+  await new Promise(r => kid.once("exit", r));
+  ks.destroy();
+
+  // 3. A client that exited before the capture: peer_gone, nothing else.
+  const g = client(b.sock, { exit: true });
+  children.push(g);
+  const gs = await b.accepted();
+  await new Promise(r => (g.exitCode !== null ? r() : g.once("exit", r)));
+  await sleep(100);
+  const { answer: gone, code: gcode } = await peer(helper, gs, []);
+  check("a client that exited before the capture → complete false, peer_gone, no peer, no chain",
+    gcode === 0 && gone.type === "peer" && gone.complete === false && gone.reason === "peer_gone" && gone.peer === null && gone.chain.length === 0,
+    JSON.stringify(gone));
+  gs.destroy();
+
+  // 4. An adopted client (its parent exited after starting it, as for tmux servers and nohup): the chain is the
+  // client and launchd, link adopted (the client's puniqueid still names the exited shell). The shell waits a moment
+  // so that node has exec'd before it exits: an exec after the reparenting would record launchd as the parent.
+  const orphanCode = `require("net").connect(${JSON.stringify(b.sock)},function(){this.write("hi\\n")}).on("error",()=>{});setInterval(()=>{},1e9)`;
+  const sh = spawn("/bin/sh", ["-c", `"$0" -e "$1" </dev/null >/dev/null 2>&1 & echo $!; sleep 0.5`, process.execPath, orphanCode], { stdio: ["ignore", "pipe", "ignore"] });
+  let orphanPid = 0;
+  sh.stdout.on("data", d => (orphanPid = Number(String(d).trim())));
+  await new Promise(r => sh.once("exit", r));
+  orphans.push(orphanPid);
+  const os_ = await b.accepted();
+  await sleep(100);
+  const { answer: adopted } = await peer(helper, os_, []);
+  check("an orphaned client (tmux, nohup): [client, launchd], link adopted, complete",
+    adopted.complete && adopted.chain.length === 2 && adopted.chain[0].pid === orphanPid && adopted.chain[0].ppid === 1
+    && adopted.chain[1].pid === 1 && adopted.chain[1].link === "adopted", JSON.stringify(adopted).slice(0, 300));
+  os_.destroy();
+  await new Promise(r => b.srv.close(r));
+} catch (e) {
+  fail("peer checks threw", e.stack);
+} finally {
+  for (const k of children) try { k.kill("SIGKILL"); } catch {}
+  for (const p of orphans) try { process.kill(p, "SIGKILL"); } catch {}
+}
+console.log("# done");
+JS
+LSH_MARKER=yes node_checks peer "$TMP/peer.mjs" "$HELPER" "$TMP"
+
+# fd 3 that is not a connected AF_UNIX stream socket, made by python3 (dup2 onto fd 3).
+cat >"$TMP/fd3.py" <<'PY'
+import json, os, socket, subprocess, sys
+helper, kind, path = sys.argv[1], sys.argv[2], sys.argv[3]
+keep = None
+if kind == "listening":
+    keep = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); keep.bind(path); keep.listen(1); fd = keep.fileno()
+elif kind == "inet":
+    keep = socket.socket(socket.AF_INET, socket.SOCK_STREAM); fd = keep.fileno()
+elif kind == "dgram":
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM); keep = (a, b); fd = a.fileno()
+elif kind == "file":
+    keep = open(path, "w"); fd = keep.fileno()
+elif kind == "pair":
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM); keep = (a, b); fd = a.fileno()
+os.dup2(fd, 3, inheritable=True)
+r = subprocess.run([helper, "peer"], input=b'{"markers":[]}', capture_output=True, pass_fds=(3,))
+answer = json.loads(r.stdout.decode().splitlines()[0])
+if kind == "pair":
+    answer = {"pid_is_me": answer.get("peer", {}).get("pid") == os.getpid(), "complete": answer.get("complete"),
+              "chain1_is_parent": answer["chain"][1]["pid"] == os.getppid(), "script": answer["chain"][0]["script"]}
+print(json.dumps(answer))
+PY
+fd3() {
+  OUT="$(python3 "$TMP/fd3.py" "$HELPER" "$1" "$TMP/fd3-$1" 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+}
+OUT="$(printf '{"markers":[]}' | "$HELPER" peer 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+check "peer without fd 3 → peer_unavailable, errno EBADF" "r.type === 'error' && r.code === 'peer_unavailable' && r.errno === 9 && keys(r) === 'type,code,errno,message'"
+fd3 file;      check "fd 3 a regular file → peer_unavailable, errno ENOTSOCK" "r.code === 'peer_unavailable' && r.errno === 38"
+fd3 inet;      check "fd 3 an AF_INET socket → peer_unavailable" "r.code === 'peer_unavailable' && r.errno === 47"
+fd3 dgram;     check "fd 3 an AF_UNIX datagram socket → peer_unavailable" "r.code === 'peer_unavailable' && r.errno === 41"
+fd3 listening; check "fd 3 a listening socket → peer_unavailable" "r.code === 'peer_unavailable' && r.errno === 22"
+fd3 pair;      check "fd 3 a socketpair made by python3: the peer is the python process, chain[1] its parent" "r.pid_is_me && r.complete === true && r.chain1_is_parent && r.script.endsWith('fd3.py')"
+expect_error "peer without markers" peer '{}' bad_request
+expect_error "peer markers not a list" peer '{"markers":"AI_AGENT"}' bad_request
+expect_error "peer 33 marker specs" peer "{\"markers\":[$(for i in $(seq 1 33); do printf '"M%s",' "$i"; done | sed 's/,$//')]}" bad_request
+expect_error "peer marker spec starting with a digit" peer '{"markers":["1AI"]}' bad_request
+expect_error "peer marker spec with a space in the name" peer '{"markers":["AI AGENT"]}' bad_request
+expect_error "peer marker spec with a control character in the value" peer '{"markers":["AI=a\u0001"]}' bad_request
+expect_error "peer marker spec over 256 bytes" peer "{\"markers\":[\"M=$(head -c 255 /dev/zero | tr '\0' v)\"]}" bad_request
+expect_error "peer empty marker spec" peer '{"markers":[""]}' bad_request
+
+echo "# watch: session-root exits (watch_pid / unwatch_pid / proc_exit)"
+cat >"$TMP/watchpid.mjs" <<'JS'
+import { spawn } from "node:child_process";
+import { ok, fail, check, sleep, peer, server, client } from "./lib.mjs";
+const [helper, dir] = process.argv.slice(2);
+const children = [];
+let w;
+try {
+  const b = await server(dir, "w");
+  const identity = async kid => {
+    const s = await b.accepted();
+    const { answer } = await peer(helper, s, []);
+    s.destroy();
+    return { pid: answer.chain[0].pid, uniqueid: answer.chain[0].uniqueid };
+  };
+  const live = client(b.sock); children.push(live);
+  const L = await identity(live);
+  check("the live child's identity came from peer", L.pid === live.pid);
+  const brief = client(b.sock); children.push(brief);
+  const B = await identity(brief);
+  brief.kill("SIGKILL");
+  await new Promise(r => (brief.exitCode !== null || brief.signalCode !== null ? r() : brief.once("exit", r)));
+  await sleep(50);
+
+  w = spawn(helper, ["watch"], { stdio: ["pipe", "pipe", "pipe"] });
+  const events = [];
+  let buf = "", stderr = "";
+  let readyAt = 0;
+  w.stdout.on("data", d => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      const o = JSON.parse(line);
+      if (o.type === "ready") readyAt = Date.now(); else events.push({ ...o, raw: line, at: Date.now() });
+    }
+  });
+  w.stderr.on("data", d => (stderr += d));
+  const exited = new Promise(r => w.once("exit", (code, sig) => r({ code, sig })));
+  // The request and a first watch_pid in one write, before ready: the line after {} is not lost.
+  w.stdin.write("{}\n" + JSON.stringify({ op: "watch_pid", id: "early", pid: B.pid, uniqueid: B.uniqueid }) + "\n");
+  const until = async (pred, ms = 3000) => { const t = Date.now() + ms; while (!pred() && Date.now() < t) await sleep(10); return pred(); };
+  check("watch: ready", await until(() => readyAt > 0));
+  const send = o => w.stdin.write((typeof o === "string" ? o : JSON.stringify(o)) + "\n");
+  send({ op: "watch_pid", id: "a1", pid: L.pid, uniqueid: L.uniqueid });
+  send({ op: "watch_pid", id: "a2", pid: L.pid, uniqueid: L.uniqueid });
+  send({ op: "watch_pid", id: "wrong", pid: L.pid, uniqueid: L.uniqueid + 1 });
+  send({ op: "watch_pid", id: "gone", pid: B.pid, uniqueid: B.uniqueid });
+  send({ op: "watch_pid", id: "un", pid: L.pid, uniqueid: L.uniqueid });
+  send({ op: "unwatch_pid", id: "un" });
+  send("not json");
+  send({ op: "watch_pid", id: "bad id", pid: L.pid, uniqueid: L.uniqueid });
+  send({ op: "watch_pid", id: "x".repeat(65), pid: L.pid, uniqueid: L.uniqueid });
+  send({ op: "watch_pid", id: "nopid", uniqueid: L.uniqueid });
+  send({ op: "watch_pid", id: "badpid", pid: 0, uniqueid: L.uniqueid });
+  send({ op: "watch_pid", id: "float", pid: L.pid + 0.5, uniqueid: L.uniqueid });
+  send({ op: "frobnicate", id: "f1", pid: L.pid, uniqueid: L.uniqueid });
+  await until(() => events.length >= 3);
+  await sleep(300);
+  const ids = events.map(e => `${e.id}:${e.why}`);
+  check("a pid already gone (with the uniqueid it had) → gone at once, also when sent with the request", ids.includes("early:gone") && ids.includes("gone:gone"), ids.join(" "));
+  check("a live pid under another uniqueid (a reused pid) → gone at once", ids.includes("wrong:gone"), ids.join(" "));
+  check("nothing else fired before the kill (live watches, unwatched and malformed lines)", events.length === 3, ids.join(" "));
+  check("proc_exit lines: exactly type, event, id, why", events.every(e => Object.keys(JSON.parse(e.raw)).join() === "type,event,id,why" && e.type === "event" && e.event === "proc_exit"));
+  const killedAt = Date.now();
+  live.kill("SIGKILL");
+  await until(() => events.length >= 5);
+  await sleep(300);
+  const after = events.slice(3).map(e => `${e.id}:${e.why}`).sort();
+  check("killing the watched child → proc_exit exit for each of its ids, once", JSON.stringify(after) === '["a1:exit","a2:exit"]', after.join(" "));
+  check("proc_exit arrives within 1 s of the kill", events.slice(3).every(e => e.at - killedAt < 1000), String(events.slice(3).map(e => e.at - killedAt)));
+  send({ op: "watch_pid", id: "a1", pid: L.pid, uniqueid: L.uniqueid });
+  await until(() => events.length >= 6);
+  check("watching it again afterwards → gone", events[5] && events[5].id === "a1" && events[5].why === "gone", JSON.stringify(events[5]));
+  w.stdin.end();
+  const ex = await Promise.race([exited, sleep(2000).then(() => null)]);
+  check("watch exits 0 at stdin EOF, nothing on stderr", ex && ex.code === 0 && stderr === "", `${JSON.stringify(ex)} ${stderr}`);
+  await new Promise(r => b.srv.close(r));
+} catch (e) {
+  fail("watch_pid checks threw", e.stack);
+} finally {
+  for (const k of children) try { k.kill("SIGKILL"); } catch {}
+  try { w?.kill("SIGKILL"); } catch {}
+}
+console.log("# done");
+JS
+node_checks watchpid "$TMP/watchpid.mjs" "$HELPER" "$TMP"
+
+echo "# launcher check (se-agree and launcher-check): only the load-secrets agent of the helper's own installation"
+# layout <dir> <helper-dir> <entry-dir>: a copy of the helper in <helper-dir> and the agent stand-in at <entry-dir>/main.js
+# (it runs LSH_HELPER LSH_SUB with LSH_REQ_FILE on stdin and prints the answer).
+cat >"$TMP/main.js" <<'JS'
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const input = process.env.LSH_REQ_FILE ? fs.readFileSync(process.env.LSH_REQ_FILE) : "{}";
+// LSH_VIA_SHELL: through a shell that stays the helper's parent (a compound command, so it does not exec the helper).
+const via = process.env.LSH_VIA_SHELL ? ["/bin/sh", ["-c", '"$0" "$1"; status=$?; exit $status', process.env.LSH_HELPER, process.env.LSH_SUB]] : [process.env.LSH_HELPER, [process.env.LSH_SUB]];
+const r = spawnSync(via[0], via[1], { input });
+process.stdout.write(r.stdout);
+process.stderr.write(r.stderr);
+JS
+make_layout() {
+  mkdir -p "$2" "$3"
+  cp "$HELPER" "$2/load-secrets-helper"
+  cp "$TMP/main.js" "$3/main.js"
+}
+L="$TMP/l"
+make_layout "$L" "$L/repo/native/helper/bin" "$L/repo/dist/agent"
+mkdir -p "$L/repo/src/agent" "$L/repo/node_modules/tsx/dist"
+cp "$TMP/main.js" "$L/repo/src/agent/main.ts"
+cp "$TMP/main.js" "$L/repo/dist/agent/other.js"
+printf 'export {}\n' >"$L/repo/node_modules/tsx/dist/loader.mjs"
+printf 'export {}\n' >"$L/evil-loader.mjs"
+make_layout "$L" "$L/pkg/node_modules/@load-secrets/darwin-$PKG_ARCH/bin" "$L/pkg/dist/agent"
+mkdir -p "$L/pkg/src/agent" && cp "$TMP/main.js" "$L/pkg/src/agent/main.ts"
+make_layout "$L" "$L/prefix/node_modules/@load-secrets/darwin-$PKG_ARCH/bin" "$L/prefix/node_modules/load-secrets/dist/agent"
+make_layout "$L" "$L/wrongarch/node_modules/@load-secrets/darwin-$OTHER_PKG_ARCH/bin" "$L/wrongarch/dist/agent"
+make_layout "$L" "$L/nowhere/bin" "$L/nowhere/dist/agent"
+mkdir -p "$L/linked/native/helper/bin" "$L/linked/dist/agent"
+ln -s "$L/repo/native/helper/bin/load-secrets-helper" "$L/linked/native/helper/bin/load-secrets-helper"
+cp "$TMP/main.js" "$L/linked/dist/agent/main.js"
+ln -s "$L/repo/dist/agent/main.js" "$L/entry-link.js"
+DEV="$L/repo/native/helper/bin/load-secrets-helper"
+
+# agent <helper> <sub> <request-file|-> <env assignments…> -- <node args…>  → OUT, ERR, CODE (a clean environment).
+agent() {
+  local helper="$1" sub="$2" req="$3"; shift 3
+  local envs=()
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
+  shift
+  OUT="$(env -i PATH="$PATH" HOME="$HOME" LSH_HELPER="$helper" LSH_SUB="$sub" LSH_REQ_FILE="${req#-}" "${envs[@]+"${envs[@]}"}" node "$@" 2>"$TMP/stderr")"
+  CODE=$?
+  ERR="$(cat "$TMP/stderr")"
+}
+accepted() { check "$1 → accepted" "keys(r) === 'type,ok,why' && r.type === 'launcher' && r.ok === true && r.why === null"; }
+refused() { check "$1 → refused" "keys(r) === 'type,ok,why' && r.type === 'launcher' && r.ok === false && typeof r.why === 'string' && r.why.length > 0"; }
+
+call launcher-check '{}'
+refused "launcher-check run from bash"
+agent "$DEV" launcher-check - -- "$L/repo/dist/agent/main.js";             accepted "dev build: node <repo>/dist/agent/main.js"
+agent "$DEV" launcher-check - -- --import "file://$L/repo/node_modules/tsx/dist/loader.mjs" "$L/repo/src/agent/main.ts"
+accepted "dev build: node --import file://<repo>/node_modules/tsx/dist/loader.mjs <repo>/src/agent/main.ts"
+agent "$DEV" launcher-check - -- --import "$L/repo/node_modules/tsx/dist/loader.mjs" "$L/repo/src/agent/main.ts"
+accepted "dev build: the loader as a path"
+agent "$L/pkg/node_modules/@load-secrets/darwin-$PKG_ARCH/bin/load-secrets-helper" launcher-check - -- "$L/pkg/dist/agent/main.js"
+accepted "package: <root>/node_modules/@load-secrets/darwin-$PKG_ARCH/bin → <root>/dist/agent/main.js"
+agent "$L/prefix/node_modules/@load-secrets/darwin-$PKG_ARCH/bin/load-secrets-helper" launcher-check - -- "$L/prefix/node_modules/load-secrets/dist/agent/main.js"
+accepted "hoisted: <prefix>/node_modules/@load-secrets/… → <prefix>/node_modules/load-secrets/dist/agent/main.js"
+agent "$DEV" launcher-check - -- "$L/entry-link.js";                       accepted "the entry through a symlink (its realpath is the agent entry)"
+agent "$DEV" launcher-check - NODE_OPTIONS=--no-warnings -- "$L/repo/dist/agent/main.js";  refused "NODE_OPTIONS set in the agent's environment"
+agent "$DEV" launcher-check - NODE_OPTIONS= -- "$L/repo/dist/agent/main.js";               refused "NODE_OPTIONS set, even empty"
+agent "$DEV" launcher-check - DYLD_INSERT_LIBRARIES= -- "$L/repo/dist/agent/main.js";      refused "a DYLD_ variable in the agent's environment"
+agent "$DEV" launcher-check - -- "$L/repo/dist/agent/main.js" extra;       refused "an extra argument after the entry"
+agent "$DEV" launcher-check - -- --no-warnings "$L/repo/dist/agent/main.js"; refused "a node flag before the entry"
+agent "$DEV" launcher-check - -- "$L/repo/dist/agent/other.js";            refused "another script next to the entry"
+agent "$DEV" launcher-check - -- "$L/pkg/dist/agent/main.js";              refused "another installation's agent entry"
+cd "$L/repo" && agent "$DEV" launcher-check - -- dist/agent/main.js;     cd "$HERE"; refused "a relative entry"
+agent "$DEV" launcher-check - -- --import "$L/evil-loader.mjs" "$L/repo/src/agent/main.ts"; refused "a loader other than the repo's tsx"
+agent "$DEV" launcher-check - -- --require "$L/repo/node_modules/tsx/dist/loader.mjs" "$L/repo/src/agent/main.ts"; refused "--require instead of --import"
+agent "$DEV" launcher-check - -- "$L/repo/src/agent/main.ts";              refused "the .ts entry without the loader"
+agent "$L/pkg/node_modules/@load-secrets/darwin-$PKG_ARCH/bin/load-secrets-helper" launcher-check - -- --import "$L/repo/node_modules/tsx/dist/loader.mjs" "$L/pkg/src/agent/main.ts"
+refused "the .ts form for a package install (dev build only)"
+agent "$L/wrongarch/node_modules/@load-secrets/darwin-$OTHER_PKG_ARCH/bin/load-secrets-helper" launcher-check - -- "$L/wrongarch/dist/agent/main.js"
+refused "a helper in the other arch's package directory"
+agent "$L/nowhere/bin/load-secrets-helper" launcher-check - -- "$L/nowhere/dist/agent/main.js"; refused "a helper outside any installation layout"
+agent "$L/linked/native/helper/bin/load-secrets-helper" launcher-check - -- "$L/linked/dist/agent/main.js"
+refused "a symlinked helper: the entry is derived from its real path, not the link"
+agent "$DEV" launcher-check - LSH_VIA_SHELL=1 -- "$L/repo/dist/agent/main.js"; refused "started by a shell the agent ran (the parent is not the agent)"
+
+printf 'not json at all' >"$TMP/garbage.req"
+OUT="$("$HELPER" se-agree <"$TMP/garbage.req" 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+check "se-agree from bash → untrusted_launcher, before the request is even read" "r.type === 'error' && r.code === 'untrusted_launcher' && keys(r) === 'type,code,message'"
+
+echo "# se-agree from an accepted launcher: validation, then a bogus key blob rejected before any UI"
+cat >"$TMP/requests.mjs" <<'JS'
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+const [dir, fixtures] = process.argv.slice(2);
+const e = crypto.createECDH("prime256v1"); e.generateKeys();
+const pub = e.getPublicKey().toString("base64");
+const blob = crypto.randomBytes(300).toString("base64");
+const approval = JSON.parse(fs.readFileSync(path.join(fixtures, "approval-run.json"), "utf8")).panel;
+const token = JSON.parse(fs.readFileSync(path.join(fixtures, "token-agent.json"), "utf8")).panel;
+const base = { key_blob: blob, peer_public_key: pub, reason: "unlock 3 secrets from api [staging] for npm test", timeout_s: 60 };
+const windowAuth = { pid: process.pid, pidversion: 0, uniqueid: 0, start: 0 };
+const directPanel = { ...approval, op: 'window_session', durations: [], agent: null, verified: true };
+const out = {
+  "approval": { ...base, panel: approval },
+  "token": { ...base, panel: token },
+  "no-panel": { ...base },
+  "bad-kind": { ...base, panel: { ...approval, kind: "other" } },
+  "v1-panel": { ...base, panel: { command: "npm test", where: "this repo", cwd: "~", env: "dev", protected: false, op: "run", names: ["A"], missing: [], choices: ["once"] } },
+  "approval-bad-duration": { ...base, panel: { ...approval, durations: ["once", "minutes:480"] } },
+  "token-short-chain": { ...base, panel: { ...token, chain: token.chain.slice(0, 1) } },
+  "bad-blob-base64": { ...base, key_blob: "%%%", panel: approval },
+  "empty-reason": { ...base, reason: "", panel: approval },
+  "long-reason": { ...base, reason: "r".repeat(121), panel: approval },
+  "bad-timeout": { ...base, timeout_s: -1, panel: approval },
+  "window-forged": { ...base, panel: directPanel, window_auth: windowAuth },
+  "window-wrong-op": { ...base, panel: { ...directPanel, op: 'set' }, window_auth: windowAuth },
+  "window-token": { ...base, panel: token, window_auth: windowAuth },
+  "window-bad-tuple": { ...base, panel: directPanel, window_auth: { ...windowAuth, pid: '123' } },
+};
+for (const [k, v] of Object.entries(out)) fs.writeFileSync(path.join(dir, `agree-${k}.json`), JSON.stringify(v));
+JS
+node "$TMP/requests.mjs" "$TMP" "$HERE/snapshots"
+agree() { agent "$DEV" se-agree "$TMP/agree-$1.json" -- "$L/repo/dist/agent/main.js"; }
+agree_error() { agree "$1"; check "se-agree ($2) → error $3" "r.type === 'error' && r.code === '$3' && keys(r) === 'type,code,message'"; }
+agree_error no-panel "no panel: required in protocol 2" bad_request
+agree_error bad-kind "panel.kind other" bad_request
+agree_error v1-panel "a protocol-1 panel" bad_request
+agree_error approval-bad-duration "the v1 duration minutes:480" bad_request
+agree_error token-short-chain "a token panel with a one-item chain" bad_request
+agree_error bad-blob-base64 "key_blob not base64" bad_base64
+agree_error empty-reason "empty reason" bad_request
+agree_error long-reason "reason over 120 characters" bad_request
+agree_error bad-timeout "negative timeout_s" bad_request
+agree_error window-forged "forged window process tuple" untrusted_launcher
+agree_error window-wrong-op "direct authentication for a write" untrusted_launcher
+agree_error window-token "direct authentication for a token" untrusted_launcher
+agree_error window-bad-tuple "non-numeric window process identity" bad_request
+if [ "$SE_AVAILABLE" = "true" ] && [ "$LIVE_GUI" = "true" ]; then
+  agree_error approval "a valid approval panel, a bogus key blob: rejected before any UI" bad_key_blob
+  agree_error token "a valid token panel, a bogus key blob: rejected before any UI" bad_key_blob
+elif [ "$SE_AVAILABLE" = "true" ]; then
+  agree_error approval "a valid approval panel without a usable GUI session: before any UI" no_gui
+  agree_error token "a valid token panel without a usable GUI session: before any UI" no_gui
+else
+  agree_error approval "a valid approval panel, no Secure Enclave" se_unavailable
+fi
+
+echo "# panels: validation (debug-decision and se-agree share it), decisions, snapshots"
+cat >"$TMP/panels.mjs" <<'JS'
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+const [helper, fixtures] = process.argv.slice(2);
+const ok = m => console.log(`ok   ${m}`);
+const fail = (m, d = "") => console.log(`FAIL ${m}${d ? "\n     " + d : ""}`);
+const load = n => JSON.parse(fs.readFileSync(path.join(fixtures, `${n}.json`), "utf8")).panel;
+const A = load("approval-run");
+const T = load("token-agent");
+const run = (sub, req) => {
+  const p = spawnSync(helper, [sub], { input: JSON.stringify(req) });
+  const lines = p.stdout.toString().split("\n").filter(Boolean);
+  if (p.status !== 0 || lines.length !== 1 || p.stderr.length) return { bad: `exit ${p.status}, ${lines.length} lines, stderr ${p.stderr}` };
+  return JSON.parse(lines[0]);
+};
+const decide = (panel, state) => run("debug-decision", state === undefined ? { panel } : { panel, state });
+const without = (o, k) => { const c = { ...o }; delete c[k]; return c; };
+const s = n => "x".repeat(n);
+const items = n => Array.from({ length: n }, (_, i) => `N${i}`);
+const chain = n => Array.from({ length: n }, (_, i) => ({ name: `p${i}`, pid: 100 + i, agent: false, root: false }));
+
+// --- validation: each case must be refused (bad_request) or accepted
+const refusedCases = [
+  ...["kind", "op", "title", "project", "env", "names", "missing", "command", "cwd", "chain", "verified", "agent", "durations", "maxMinutes"]
+    .map(k => [`approval without \`${k}\``, without(A, k)]),
+  ["approval op empty", { ...A, op: "" }], ["approval op 65 characters", { ...A, op: s(65) }],
+  ["approval title empty", { ...A, title: "" }], ["approval title 257 characters", { ...A, title: s(257) }],
+  ["approval project empty", { ...A, project: "" }], ["approval project 257 characters", { ...A, project: s(257) }],
+  ["approval env 257 characters", { ...A, env: s(257) }], ["approval env a number", { ...A, env: 7 }],
+  ["approval 257 names", { ...A, names: items(257) }], ["approval an empty name", { ...A, names: ["A", ""] }],
+  ["approval a 1025-character name", { ...A, names: [s(1025)] }], ["approval 257 missing", { ...A, missing: items(257) }],
+  ["approval command 16385 characters", { ...A, command: s(16385) }], ["approval cwd 4097 characters", { ...A, cwd: s(4097) }],
+  ["approval detail 1025 characters", { ...A, detail: s(1025) }], ["approval detail a number", { ...A, detail: 7 }],
+  ["approval 33 chain items", { ...A, chain: chain(33) }], ["approval verified with an empty chain", { ...A, chain: [] }],
+  ["approval chain pid 0", { ...A, chain: [{ name: "a", pid: 0, agent: false, root: false }] }],
+  ["approval chain pid 100000", { ...A, chain: [{ name: "a", pid: 100000, agent: false, root: false }] }],
+  ["approval chain pid 1.5", { ...A, chain: [{ name: "a", pid: 1.5, agent: false, root: false }] }],
+  ["approval chain name empty", { ...A, chain: [{ name: "", pid: 5, agent: false, root: false }] }],
+  ["approval chain name 257 characters", { ...A, chain: [{ name: s(257), pid: 5, agent: false, root: false }] }],
+  ["approval chain item without root", { ...A, chain: [{ name: "a", pid: 5, agent: false }] }],
+  ["approval chain agent not a boolean", { ...A, chain: [{ name: "a", pid: 5, agent: 1, root: false }] }],
+  ["approval whyUnverified 1025 characters", { ...A, verified: false, chain: [], whyUnverified: s(1025) }],
+  ["approval agent empty", { ...A, agent: "" }], ["approval agent 257 characters", { ...A, agent: s(257) }],
+  ["approval unknown duration", { ...A, durations: ["once", "forever"] }], ["approval duplicate duration", { ...A, durations: ["once", "once"] }],
+  ["approval v1 duration minutes:480", { ...A, durations: ["minutes:480"] }], ["approval session is a token option", { ...A, durations: ["session"] }],
+  ["approval maxMinutes 719", { ...A, maxMinutes: 719 }], ["approval maxMinutes 721", { ...A, maxMinutes: 721 }],
+  ["approval maxMinutes a string", { ...A, maxMinutes: "720" }], ["approval verified a string", { ...A, verified: "yes" }],
+  ["panel kind unknown", { ...A, kind: "grant" }], ["panel not an object", "panel"], ["panel null", null],
+  ...["project", "env", "names", "cwd", "chain", "root", "rootPath", "agent", "label", "durations", "preselect", "maxMinutes"]
+    .map(k => [`token without \`${k}\``, without(T, k)]),
+  ["token project empty", { ...T, project: "" }], ["token project null", { ...T, project: null }], ["token env 257 characters", { ...T, env: s(257) }],
+  ["token no names", { ...T, names: [] }], ["token 257 names", { ...T, names: items(257) }], ["token a name twice", { ...T, names: ["A", "A"] }],
+  ["token a one-item chain", { ...T, chain: chain(1) }], ["token 33 chain items", { ...T, chain: chain(33) }],
+  ["token root pid 0", { ...T, root: { ...T.root, pid: 0 } }], ["token root without agent", { ...T, root: without(T.root, "agent") }],
+  ["token rootPath empty", { ...T, rootPath: "" }], ["token rootPath 4097 characters", { ...T, rootPath: s(4097) }],
+  ["token agent empty", { ...T, agent: "" }], ["token label 257 characters", { ...T, label: s(257) }],
+  ["token four durations", { ...T, durations: T.durations.slice(0, 4) }], ["token durations with once", { ...T, durations: ["once", ...T.durations.slice(1)] }],
+  ["token durations with a duplicate", { ...T, durations: [...T.durations, "session"] }],
+  ["token preselect once", { ...T, preselect: "once" }], ["token preselect until-lock", { ...T, preselect: "until-lock" }],
+  ["token preselect custom without customMinutes", { ...T, preselect: "custom" }],
+  ["token customMinutes 0", { ...T, preselect: "custom", customMinutes: 0 }], ["token customMinutes 43201", { ...T, preselect: "custom", customMinutes: 43201 }],
+  ["token customMinutes out of range even when not preselected", { ...T, customMinutes: 50000 }],
+  ["token maxMinutes 720", { ...T, maxMinutes: 720 }],
+];
+for (const [name, panel] of refusedCases) {
+  const r = decide(panel);
+  if (r.type === "error" && r.code === "bad_request" && Object.keys(r).join() === "type,code,message") ok(`${name} → bad_request`);
+  else fail(`${name} → bad_request`, JSON.stringify(r).slice(0, 200));
+}
+const acceptedCases = [
+  ["the approval fixture", A], ["the token fixture", T],
+  ["approval without detail / whyUnverified (optional)", A], ["approval detail null", { ...A, detail: null }],
+  ["approval project and env null", { ...A, project: null, env: null }], ["approval unverified with an empty chain", { ...A, verified: false, chain: [] }],
+  ["approval no durations", { ...A, durations: [] }], ["approval 256 names, 32 chain items", { ...A, names: items(256), chain: chain(32) }],
+  ["approval unknown keys ignored", { ...A, extra: { nested: true } }], ["approval durations in another order", { ...A, durations: [...A.durations].reverse() }],
+  ["approval strings at their limits", { ...A, op: s(64), title: s(256), project: s(256), env: s(256), command: s(16384), cwd: s(4096), detail: s(1024), agent: s(256) }],
+  ["token agent, label and rootPath null", { ...T, agent: null, label: null, rootPath: null }], ["token label empty", { ...T, label: "" }],
+  ["token durations in another order", { ...T, durations: [...T.durations].reverse() }],
+  ["token preselect custom with customMinutes 43200", { ...T, preselect: "custom", customMinutes: 43200 }],
+  ["token 256 names", { ...T, names: items(256) }],
+];
+for (const [name, panel] of acceptedCases) {
+  const r = decide(panel);
+  if (r.type === "decision" && Object.keys(r).join() === "type,enabled,decision") ok(`${name} → accepted`);
+  else fail(`${name} → accepted`, JSON.stringify(r).slice(0, 200));
+}
+
+// --- decisions (what Approve / Allow sends; null = the button is disabled)
+const D = (name, panel, state, expected) => {
+  const r = decide(panel, state);
+  const got = r.type === "decision" ? JSON.stringify(r.decision) : JSON.stringify(r);
+  const enabled = r.type === "decision" && r.enabled === (expected !== null);
+  if (got === JSON.stringify(expected) && enabled) ok(`decision: ${name}`);
+  else fail(`decision: ${name}`, `got ${got}`);
+};
+const appr = choice => ({ kind: "approval", choice });
+const mins = minutes => ({ type: "minutes", minutes });
+D("approval initial state: Once", A, undefined, appr({ type: "once" }));
+D("approval 15 minutes", A, { duration: "minutes:15" }, appr(mins(15)));
+D("approval 1 hour", A, { duration: "minutes:60" }, appr(mins(60)));
+D("approval 4 hours", A, { duration: "minutes:240" }, appr(mins(240)));
+D("approval until the screen locks", A, { duration: "until-lock" }, appr({ type: "until-lock" }));
+D("approval Custom… starts at 30 minutes", A, { duration: "custom" }, appr(mins(30)));
+D("approval Custom… 90 minutes", A, { duration: "custom", custom_value: "90", custom_unit: "minutes" }, appr(mins(90)));
+D("approval Custom… 12 hours = 720", A, { duration: "custom", custom_value: "12", custom_unit: "hours" }, appr(mins(720)));
+D("approval Custom… 720 minutes", A, { duration: "custom", custom_value: "720", custom_unit: "minutes" }, appr(mins(720)));
+D("approval Custom… 13 hours: disabled", A, { duration: "custom", custom_value: "13", custom_unit: "hours" }, null);
+D("approval Custom… 721 minutes: disabled", A, { duration: "custom", custom_value: "721" }, null);
+D("approval Custom… 0: disabled", A, { duration: "custom", custom_value: "0" }, null);
+D("approval Custom… empty: disabled", A, { duration: "custom", custom_value: "" }, null);
+D("approval Custom… 1.5: disabled", A, { duration: "custom", custom_value: "1.5", custom_unit: "hours" }, null);
+D("approval Custom… -5: disabled", A, { duration: "custom", custom_value: "-5" }, null);
+D("approval Custom… text: disabled", A, { duration: "custom", custom_value: "ten" }, null);
+D("approval Custom… 7 digits: disabled", A, { duration: "custom", custom_value: "0000090" }, null);
+D("approval Custom… ' 45 ' (spaces trimmed)", A, { duration: "custom", custom_value: " 45 " }, appr(mins(45)));
+D("approval a Custom… value is ignored for a preset", A, { duration: "minutes:15", custom_value: "ten" }, appr(mins(15)));
+const noLock = { ...A, durations: ["once", "minutes:15", "minutes:60", "minutes:240", "custom"] };
+D("approval without until-lock: still Once by default", noLock, undefined, appr({ type: "once" }));
+D("unverified approval offered durations anyway: Once only", { ...A, verified: false, chain: [] }, undefined, appr({ type: "once" }));
+D("agent approval offered durations anyway: Once only", { ...A, agent: "claude (4242)" }, undefined, appr({ type: "once" }));
+D("approval with no durations: Once", { ...A, durations: [] }, undefined, appr({ type: "once" }));
+const tok = (names, duration) => ({ kind: "token", names, duration });
+const T3 = { ...T, names: ["PSQL_URL", "STRIPE_KEY", "SENTRY_DSN"] };
+D("token initial state: every name, the preselected 1 hour", T3, undefined, tok(["PSQL_URL", "STRIPE_KEY", "SENTRY_DSN"], mins(60)));
+D("token one name unticked (panel order kept)", T3, { unticked: ["STRIPE_KEY"] }, tok(["PSQL_URL", "SENTRY_DSN"], mins(60)));
+D("token every name unticked: Allow disabled", T3, { unticked: ["PSQL_URL", "STRIPE_KEY", "SENTRY_DSN"] }, null);
+D("token 15 minutes", T3, { duration: "minutes:15" }, tok(T3.names, mins(15)));
+D("token 4 hours", T3, { duration: "minutes:240" }, tok(T3.names, mins(240)));
+D("token until this session exits", T3, { duration: "session" }, tok(T3.names, { type: "session" }));
+D("token Custom… 3 days = 4320", T3, { duration: "custom", custom_value: "3", custom_unit: "days" }, tok(T3.names, mins(4320)));
+D("token Custom… 30 days = 43200", T3, { duration: "custom", custom_value: "30", custom_unit: "days" }, tok(T3.names, mins(43200)));
+D("token Custom… 720 hours = 43200", T3, { duration: "custom", custom_value: "720", custom_unit: "hours" }, tok(T3.names, mins(43200)));
+D("token Custom… 31 days: disabled", T3, { duration: "custom", custom_value: "31", custom_unit: "days" }, null);
+D("token Custom… 721 hours: disabled", T3, { duration: "custom", custom_value: "721", custom_unit: "hours" }, null);
+D("token Custom… 43201 minutes: disabled", T3, { duration: "custom", custom_value: "43201", custom_unit: "minutes" }, null);
+D("token Custom… starts from the preselected 1 hour", T3, { duration: "custom" }, tok(T3.names, mins(60)));
+D("token preselected custom 4320 (shown as 3 days)", { ...T3, preselect: "custom", customMinutes: 4320 }, undefined, tok(T3.names, mins(4320)));
+D("token preselected custom 90 minutes", { ...T3, preselect: "custom", customMinutes: 90 }, undefined, tok(T3.names, mins(90)));
+D("token preselected session", { ...T3, preselect: "session" }, undefined, tok(T3.names, { type: "session" }));
+D("token preselected 15 minutes", { ...T3, preselect: "minutes:15" }, undefined, tok(T3.names, mins(15)));
+const odd = { ...T, names: ["A‮B", "C←D", "E".repeat(1024)] };
+D("token decision names are the strings sent, whatever the display shows", odd, undefined, tok(odd.names, mins(60)));
+const refusedStates = [
+  ["a duration the approval panel does not offer", noLock, { duration: "until-lock" }],
+  ["a token option on an approval panel", A, { duration: "session" }],
+  ["an approval option on a token panel", T, { duration: "once" }],
+  ["days on an approval panel", A, { duration: "custom", custom_unit: "days" }],
+  ["unticking on an approval panel", A, { unticked: ["DATABASE_URL"] }],
+  ["unticking a name the token panel does not have", T, { unticked: ["NOPE"] }],
+  ["any duration on an unverified approval panel", { ...A, verified: false, chain: [] }, { duration: "minutes:15" }],
+];
+for (const [name, panel, state] of refusedStates) {
+  const r = decide(panel, state);
+  if (r.type === "error" && r.code === "bad_request") ok(`state refused: ${name}`);
+  else fail(`state refused: ${name}`, JSON.stringify(r).slice(0, 200));
+}
+console.log("# done");
+JS
+node_checks panels "$TMP/panels.mjs" "$HELPER" "$HERE/snapshots"
+
+echo "# panel-snapshot of every fixture, offscreen (both panels; unverified, agent, marker-free, custom, many names)"
+for fixture in "$HERE"/snapshots/*.json; do
+  base="$(basename "$fixture" .json)"
+  for appearance in light dark; do
+    REQ="$(node -e 'const fs=require("fs");const [f,out,a]=process.argv.slice(1);process.stdout.write(JSON.stringify({...JSON.parse(fs.readFileSync(f,"utf8")),out,appearance:a}))' "$fixture" "$TMP/$base-$appearance.png" "$appearance")"
+    call panel-snapshot "$REQ"
+    check "panel-snapshot $base ($appearance)" "r.type === 'snapshot' && r.width === 1000 && r.height > 300 && require('fs').readFileSync(r.out).subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))"
+  done
+done
+expect_error "panel-snapshot relative out path" panel-snapshot "{\"panel\":$(node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).panel))' "$HERE/snapshots/approval-run.json"),\"out\":\"x.png\"}" bad_request
+expect_error "panel-snapshot with an invalid panel" panel-snapshot "{\"panel\":{\"kind\":\"token\"},\"out\":\"$TMP/x.png\"}" bad_request
+expect_error "panel-snapshot appearance sepia" panel-snapshot "{\"panel\":$(node -e 'process.stdout.write(JSON.stringify(require(process.argv[1]).panel))' "$HERE/snapshots/approval-run.json"),\"out\":\"$TMP/x.png\",\"appearance\":\"sepia\"}" bad_request
+
+echo "# copy (private pasteboard $PB_NAME, never the general one)"
+pb_read() {
+  OUT="$(printf '{"pasteboard":"%s"}' "$PB_NAME" | "$HELPER" debug-read-pasteboard 2>"$TMP/stderr")"; CODE=$?
+  ERR="$(cat "$TMP/stderr")"
+}
+b64() { printf '%s' "$1" | base64; }
+copy_bg() {
+  printf '{"value":"%s","clear_after_s":%s,"pasteboard":"%s"}' "$(b64 "$1")" "$2" "$PB_NAME" \
+    | "$HELPER" copy >"$TMP/$3.out" 2>"$TMP/$3.err" &
+  COPY_PID=$!
+  BG_PIDS+=("$COPY_PID")
+}
+V1="s3cret-one-$RANDOM-é"
+copy_bg "$V1" 1 copy1
+if wait_line "$TMP/copy1.out" 2; then
+  OUT="$(cat "$TMP/copy1.out")"; CODE=0; ERR=""
+  check "copy answers {type:'ok'} immediately" "keys(r) === 'type' && r.type === 'ok'"
+else
+  not_ok "copy answers {type:'ok'} immediately" "no line within 2 s"
+fi
+pb_read
+check "copy wrote the value with the concealed and transient types" \
+  "b(r.value).toString() === $(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' "$V1") && ['public.utf8-plain-text','org.nspasteboard.ConcealedType','org.nspasteboard.TransientType'].every(t => r.types.includes(t))"
+wait_exit "$COPY_PID" 4
+if [ "$WAIT_CODE" -eq 0 ]; then ok "copy exits 0 after clear_after_s"; else not_ok "copy exits 0 after clear_after_s" "status $WAIT_CODE"; fi
+pb_read
+check "copy cleared the pasteboard after ~1 s" "r.value === null && r.types.length === 0"
+if [ ! -s "$TMP/copy1.err" ]; then ok "copy wrote nothing on stderr"; else not_ok "copy wrote nothing on stderr" "$(cat "$TMP/copy1.err")"; fi
+if strings "$HELPER" | grep -q 'prepareForNewContentsWithOptions:' && ! strings "$HELPER" | grep -q 'declareTypes:owner:'; then
+  ok "copy writes with prepareForNewContents(with: .currentHostOnly) (no Universal Clipboard)"
+else
+  not_ok "copy writes with prepareForNewContents(with: .currentHostOnly) (no Universal Clipboard)"
+fi
+V2="second-$RANDOM"; V3="third-$RANDOM"
+copy_bg "$V2" 1 copy2; PID2=$COPY_PID
+wait_line "$TMP/copy2.out" 2
+copy_bg "$V3" 3 copy3; PID3=$COPY_PID
+wait_line "$TMP/copy3.out" 2
+wait_exit "$PID2" 4
+pb_read
+check "copy does not clear when the pasteboard changed since its write" "b(r.value).toString() === '$V3'"
+wait_exit "$PID3" 5
+pb_read
+check "the later copy still clears its own value" "r.value === null"
+
+echo "# malformed input → {type:'error'}, exit 0"
+B65="$(node -e 'const c=require("crypto").createECDH("prime256v1");c.generateKeys();process.stdout.write(c.getPublicKey().toString("base64"))')"
+K32="$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64"))')"
+OUT="$("$HELPER" bogus </dev/null 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+check "unknown subcommand → error unknown_subcommand" "r.type === 'error' && r.code === 'unknown_subcommand'"
+OUT="$("$HELPER" </dev/null 2>/dev/null)"; CODE=$?; ERR=""
+check "no subcommand → error usage" "r.type === 'error' && r.code === 'usage'"
+OUT="$("$HELPER" version extra </dev/null 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+check "extra argument → error usage" "r.type === 'error' && r.code === 'usage'"
+OUT="$("$HELPER" se-agree extra </dev/null 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+check "se-agree with an extra argument → error usage (before the launcher check)" "r.type === 'error' && r.code === 'usage'"
+expect_error "invalid JSON" version 'not json' bad_request
+expect_error "truncated JSON" test-agree '{"private_key":' bad_request
+expect_error "JSON array instead of object" version '[]' bad_request
+expect_error "JSON string instead of object" available '"x"' bad_request
+expect_error "oversized request" version "{\"pad\":\"$(head -c 1100000 /dev/zero | tr '\0' a)\"}" request_too_large
+expect_error "test-agree missing field" test-agree "{\"private_key\":\"$K32\"}" bad_request
+expect_error "test-agree wrong type" test-agree "{\"private_key\":32,\"peer_public_key\":\"$B65\"}" bad_request
+expect_error "test-agree bad base64" test-agree "{\"private_key\":\"not*base64\",\"peer_public_key\":\"$B65\"}" bad_base64
+expect_error "test-agree base64 with whitespace" test-agree "{\"private_key\":\"${K32:0:20} ${K32:20}\",\"peer_public_key\":\"$B65\"}" bad_base64
+# Force a URL-only character: random base64 may contain neither + nor /, making a conversion a no-op.
+# Check each field separately so rejecting the private key cannot hide a permissive peer-key decoder.
+expect_error "test-agree private key base64url alphabet" test-agree "{\"private_key\":\"_${K32:1}\",\"peer_public_key\":\"$B65\"}" bad_base64
+expect_error "test-agree peer key base64url alphabet" test-agree "{\"private_key\":\"$K32\",\"peer_public_key\":\"-${B65:1}\"}" bad_base64
+expect_error "test-agree non-canonical base64 (non-zero pad bits)" test-agree "{\"private_key\":\"QR==\",\"peer_public_key\":\"$B65\"}" bad_base64
+expect_error "test-agree 31-byte scalar" test-agree "{\"private_key\":\"$(head -c 31 /dev/urandom | base64)\",\"peer_public_key\":\"$B65\"}" bad_length
+expect_error "test-agree 33-byte scalar" test-agree "{\"private_key\":\"$(head -c 33 /dev/urandom | base64)\",\"peer_public_key\":\"$B65\"}" bad_length
+expect_error "test-agree zero scalar" test-agree "{\"private_key\":\"$(head -c 32 /dev/zero | base64)\",\"peer_public_key\":\"$B65\"}" bad_private_key
+expect_error "test-agree scalar = n" test-agree "{\"private_key\":\"$(node -e 'process.stdout.write(Buffer.from("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551","hex").toString("base64"))')\",\"peer_public_key\":\"$B65\"}" bad_private_key
+expect_error "test-agree 64-byte peer key" test-agree "{\"private_key\":\"$K32\",\"peer_public_key\":\"$(head -c 64 /dev/urandom | base64)\"}" bad_length
+expect_error "test-agree 33-byte compressed peer key" test-agree "{\"private_key\":\"$K32\",\"peer_public_key\":\"$(node -e 'const c=require("crypto").createECDH("prime256v1");c.generateKeys();process.stdout.write(c.getPublicKey(null,"compressed").toString("base64"))')\"}" bad_length
+expect_error "test-agree 65-byte peer key not starting 0x04" test-agree "{\"private_key\":\"$K32\",\"peer_public_key\":\"$(node -e 'const b=Buffer.from(process.argv[1],"base64");b[0]=5;process.stdout.write(b.toString("base64"))' "$B65")\"}" bad_public_key
+expect_error "test-agree peer point not on the curve" test-agree "{\"private_key\":\"$K32\",\"peer_public_key\":\"$(node -e 'const b=Buffer.from(process.argv[1],"base64");b[64]^=1;process.stdout.write(b.toString("base64"))' "$B65")\"}" bad_public_key
+SECRET_VALUE="do-not-leak-$RANDOM"
+expect_error "copy bad base64 (pasteboard untouched)" copy "{\"value\":\"$SECRET_VALUE!\",\"clear_after_s\":1,\"pasteboard\":\"$PB_NAME\"}" bad_base64
+if printf '%s' "$OUT$ERR" | grep -q "$SECRET_VALUE"; then not_ok "copy error does not echo the value"; else ok "copy error does not echo the value"; fi
+expect_error "copy non-UTF-8 value" copy "{\"value\":\"/w==\",\"clear_after_s\":1,\"pasteboard\":\"$PB_NAME\"}" bad_utf8
+expect_error "copy clear_after_s 0" copy "{\"value\":\"eA==\",\"clear_after_s\":0,\"pasteboard\":\"$PB_NAME\"}" bad_request
+expect_error "copy refuses a system pasteboard name" copy '{"value":"eA==","clear_after_s":1,"pasteboard":"Apple CFPasteboard general"}' bad_request
+expect_error "debug-read-pasteboard requires a name" debug-read-pasteboard '{}' bad_request
+
+X86="$HERE/.build/x86_64/load-secrets-helper"
+if [ "$HELPER" = "$HERE/bin/load-secrets-helper" ] && [ -x "$X86" ] && [ "$(uname -m)" = arm64 ] && arch -x86_64 /usr/bin/true 2>/dev/null; then
+  echo "# x86_64 build under Rosetta"
+  OUT="$(printf '{}' | arch -x86_64 "$X86" version 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+  check "x86_64 version" "r.type === 'version' && r.version === '0.4.0' && r.protocol === 2"
+  OUT="$(printf '{"private_key":"%s","peer_public_key":"%s"}' "$(node -e 'const o=Buffer.alloc(32);o[31]=1;process.stdout.write(o.toString("base64"))')" "$B65" | arch -x86_64 "$X86" test-agree 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+  check "x86_64 test-agree (scalar 1 → X of peer)" "b(r.shared_secret).equals(b('$B65').subarray(1, 33))"
+  OUT="$(python3 "$TMP/fd3.py" "$X86" pair "$TMP/x" 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+  check "x86_64 peer: the same struct layout under Rosetta (complete chain)" "r.pid_is_me && r.complete === true && r.chain1_is_parent"
+  mkdir -p "$L/x64/node_modules/@load-secrets/darwin-x64/bin" "$L/x64/dist/agent"
+  cp "$X86" "$L/x64/node_modules/@load-secrets/darwin-x64/bin/load-secrets-helper"
+  cp "$TMP/main.js" "$L/x64/dist/agent/main.js"
+  agent "$L/x64/node_modules/@load-secrets/darwin-x64/bin/load-secrets-helper" launcher-check - -- "$L/x64/dist/agent/main.js"
+  accepted "x86_64 launcher check in a darwin-x64 package layout"
+  mkdir -p "$L/x64b/node_modules/@load-secrets/darwin-arm64/bin" "$L/x64b/dist/agent"
+  cp "$X86" "$L/x64b/node_modules/@load-secrets/darwin-arm64/bin/load-secrets-helper"
+  cp "$TMP/main.js" "$L/x64b/dist/agent/main.js"
+  agent "$L/x64b/node_modules/@load-secrets/darwin-arm64/bin/load-secrets-helper" launcher-check - -- "$L/x64b/dist/agent/main.js"
+  refused "x86_64 helper in the darwin-arm64 package directory"
+fi
+
+echo
+echo "# $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

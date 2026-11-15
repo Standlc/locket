@@ -1,0 +1,108 @@
+{
+  "about": "a record added from the home directory /Users/fixture (no repo there: path:/Users/fixture) next to a repo record",
+  "passphrase": "home: correct horse battery",
+  "records": {
+    "HOME_TOKEN": "4ca25a31-ae79-40f3-8905-593f3253b86d",
+    "API_KEY": "b14f3577-756f-4147-8510-c705bf9f55c3"
+  },
+  "plaintexts": {
+    "4ca25a31-ae79-40f3-8905-593f3253b86d": {
+      "dev": "HOME_TOKEN:dev-0123456789"
+    },
+    "b14f3577-756f-4147-8510-c705bf9f55c3": {
+      "dev": "API_KEY:dev-0123456789"
+    }
+  },
+  "repoAt": {
+    "/Users/fixture": null
+  },
+  "vault": {
+    "format": 1,
+    "id": "327113d9-2077-4265-85ac-ba6222547dd5",
+    "created_at": "2026-06-01T09:00:00.000Z",
+    "revision": 1,
+    "protectors": [
+      {
+        "type": "passphrase",
+        "kdf": "scrypt",
+        "N": 1024,
+        "r": 8,
+        "p": 1,
+        "salt": "KHwhLXMe3O/Gy3rb2gK3NQ==",
+        "wrapped": {
+          "nonce": "LHWKjCSjy8lwOTVp",
+          "ct": "DxEEyGfniMZeM5dd3jsreBVFNLXWkY7fnAGX7KQ3lUZt1SBFpe3m4J7PxOdQrt1m"
+        }
+      }
+    ],
+    "identity": {
+      "public_key": "+puOcM3xIX7yCrS5N6UDxAXfbZ0x4rlgy90o6pEXuHI=",
+      "private_key": {
+        "nonce": "vJIa4520P0oNTm7y",
+        "ct": "qXizayspJX6l2KV3T/HQyGKrHIt3hDDIEHq//VhmMuFAp0/VJE6K011sz3tsCKLB",
+        "updated_at": "2026-06-01T09:00:00.000Z"
+      }
+    },
+    "environments": [
+      {
+        "name": "dev",
+        "protected": false
+      },
+      {
+        "name": "staging",
+        "protected": false
+      },
+      {
+        "name": "prod",
+        "protected": true
+      }
+    ],
+    "secrets": [
+      {
+        "id": "4ca25a31-ae79-40f3-8905-593f3253b86d",
+        "name": "HOME_TOKEN",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "path",
+            "dir": "/Users/fixture"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "ielbTYFlOJCfmx9L",
+            "ct": "y1jhjuB2kM1L7DsMocujFVdqvGpV6v9LReldWYkbX9RESmb+cD2UKkI=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "b14f3577-756f-4147-8510-c705bf9f55c3",
+        "name": "API_KEY",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/fixture/api"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "OfRzssDscKe+0K9o",
+            "ct": "4WIl4+3z1e6ShPVlwH+IiBdCSZ945luKaWsMafUJymDF0Du40GY=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      }
+    ],
+    "defaults": [],
+    "settings": {
+      "lock_on_sleep": true,
+      "agent_idle_minutes": 30,
+      "clipboard_clear_seconds": 30
+    },
+    "mac": "M/o25yF1ItRIl7dUjJ2hF9XngiII6JNFJ5ziWBFEnhE="
+  }
+}

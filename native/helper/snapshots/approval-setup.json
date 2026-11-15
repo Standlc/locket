@@ -1,0 +1,37 @@
+{
+  "panel": {
+    "kind": "approval",
+    "op": "setup",
+    "title": "Confirm Touch ID",
+    "project": null,
+    "env": null,
+    "names": [],
+    "missing": [],
+    "command": "secrets setup",
+    "cwd": "~/code/acme/api",
+    "chain": [
+      {
+        "name": "secrets",
+        "pid": 5101,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "zsh",
+        "pid": 5100,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "iTerm2",
+        "pid": 5000,
+        "agent": false,
+        "root": false
+      }
+    ],
+    "verified": true,
+    "agent": null,
+    "durations": [],
+    "maxMinutes": 720
+  }
+}

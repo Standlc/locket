@@ -1,0 +1,484 @@
+{
+  "projects": [
+    {
+      "name": "global",
+      "scopes": [
+        {
+          "kind": "any"
+        }
+      ],
+      "environments": [
+        {
+          "name": "dev"
+        },
+        {
+          "name": "staging"
+        },
+        {
+          "name": "prod"
+        },
+        {
+          "name": "qa",
+          "inject_as": "APP_ENV"
+        },
+        {
+          "name": "v1-all"
+        },
+        {
+          "name": "v1-all-2"
+        }
+      ],
+      "default_env": null,
+      "catchAll": true,
+      "entries": [
+        {
+          "env": "dev",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "dev"
+          },
+          "via": "own"
+        },
+        {
+          "env": "staging",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "staging"
+          },
+          "via": "own"
+        },
+        {
+          "env": "prod",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "prod"
+          },
+          "via": "own"
+        },
+        {
+          "env": "qa",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "qa"
+          },
+          "via": "own"
+        },
+        {
+          "env": "v1-all",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "v1-all"
+          },
+          "via": "own"
+        },
+        {
+          "env": "v1-all-2",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "all"
+          },
+          "via": "shadowed_all"
+        }
+      ]
+    },
+    {
+      "name": "shop",
+      "scopes": [
+        {
+          "kind": "repo",
+          "identity": "github.com/fixture/shop"
+        }
+      ],
+      "environments": [
+        {
+          "name": "dev"
+        },
+        {
+          "name": "staging"
+        },
+        {
+          "name": "prod"
+        },
+        {
+          "name": "qa",
+          "inject_as": "APP_ENV"
+        },
+        {
+          "name": "v1-all"
+        },
+        {
+          "name": "v1-all-2"
+        }
+      ],
+      "default_env": "qa",
+      "catchAll": false,
+      "entries": [
+        {
+          "env": "dev",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "dev"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "dev",
+          "name": "PARTIAL",
+          "kind": "value",
+          "source": {
+            "recordId": "f9d69a7a-da33-4d40-8233-9bd51eec5183",
+            "recordName": "PARTIAL",
+            "envKey": "dev"
+          },
+          "via": "own"
+        },
+        {
+          "env": "dev",
+          "name": "SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "048a737b-0d7f-404a-9080-7b8e41d42d70",
+            "recordName": "SHADOWED",
+            "envKey": "dev"
+          },
+          "via": "own"
+        },
+        {
+          "env": "staging",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "staging"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "staging",
+          "name": "PARTIAL",
+          "kind": "value",
+          "source": {
+            "recordId": "f9d69a7a-da33-4d40-8233-9bd51eec5183",
+            "recordName": "PARTIAL",
+            "envKey": "all"
+          },
+          "via": "all"
+        },
+        {
+          "env": "staging",
+          "name": "SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "048a737b-0d7f-404a-9080-7b8e41d42d70",
+            "recordName": "SHADOWED",
+            "envKey": "staging"
+          },
+          "via": "own"
+        },
+        {
+          "env": "staging",
+          "name": "SHOP_ONLY",
+          "kind": "value",
+          "source": {
+            "recordId": "9665615c-8c09-44a8-808d-196cfe70e9b9",
+            "recordName": "SHOP_ONLY",
+            "envKey": "staging"
+          },
+          "via": "own"
+        },
+        {
+          "env": "prod",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "prod"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "prod",
+          "name": "PARTIAL",
+          "kind": "value",
+          "source": {
+            "recordId": "f9d69a7a-da33-4d40-8233-9bd51eec5183",
+            "recordName": "PARTIAL",
+            "envKey": "all"
+          },
+          "via": "all"
+        },
+        {
+          "env": "prod",
+          "name": "SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "048a737b-0d7f-404a-9080-7b8e41d42d70",
+            "recordName": "SHADOWED",
+            "envKey": "prod"
+          },
+          "via": "own"
+        },
+        {
+          "env": "qa",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "qa"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "qa",
+          "name": "PARTIAL",
+          "kind": "value",
+          "source": {
+            "recordId": "f9d69a7a-da33-4d40-8233-9bd51eec5183",
+            "recordName": "PARTIAL",
+            "envKey": "all"
+          },
+          "via": "all"
+        },
+        {
+          "env": "qa",
+          "name": "SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "048a737b-0d7f-404a-9080-7b8e41d42d70",
+            "recordName": "SHADOWED",
+            "envKey": "qa"
+          },
+          "via": "own"
+        },
+        {
+          "env": "v1-all",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "v1-all"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "v1-all",
+          "name": "PARTIAL",
+          "kind": "value",
+          "source": {
+            "recordId": "f9d69a7a-da33-4d40-8233-9bd51eec5183",
+            "recordName": "PARTIAL",
+            "envKey": "all"
+          },
+          "via": "all"
+        },
+        {
+          "env": "v1-all",
+          "name": "SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "048a737b-0d7f-404a-9080-7b8e41d42d70",
+            "recordName": "SHADOWED",
+            "envKey": "v1-all"
+          },
+          "via": "own"
+        },
+        {
+          "env": "v1-all-2",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "all"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "v1-all-2",
+          "name": "SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "048a737b-0d7f-404a-9080-7b8e41d42d70",
+            "recordName": "SHADOWED",
+            "envKey": "all"
+          },
+          "via": "shadowed_all"
+        }
+      ]
+    },
+    {
+      "name": "src",
+      "scopes": [
+        {
+          "kind": "glob",
+          "pattern": "/Users/fixture/src/**/scratch"
+        }
+      ],
+      "environments": [
+        {
+          "name": "dev"
+        },
+        {
+          "name": "staging"
+        },
+        {
+          "name": "prod"
+        },
+        {
+          "name": "qa",
+          "inject_as": "APP_ENV"
+        },
+        {
+          "name": "v1-all"
+        },
+        {
+          "name": "v1-all-2"
+        }
+      ],
+      "default_env": null,
+      "catchAll": false,
+      "entries": [
+        {
+          "env": "dev",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "dev"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "dev",
+          "name": "GLOBBED",
+          "kind": "value",
+          "source": {
+            "recordId": "ee2a1bba-933f-4fd3-b77b-32304b5a8f19",
+            "recordName": "GLOBBED",
+            "envKey": "dev"
+          },
+          "via": "own"
+        },
+        {
+          "env": "staging",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "staging"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "prod",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "prod"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "qa",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "qa"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "v1-all",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "v1-all"
+          },
+          "via": "catch_all_copy"
+        },
+        {
+          "env": "v1-all-2",
+          "name": "ANY_SHADOWED",
+          "kind": "value",
+          "source": {
+            "recordId": "3432364f-eebf-45df-a08a-6d7f90d12759",
+            "recordName": "ANY_SHADOWED",
+            "envKey": "all"
+          },
+          "via": "catch_all_copy"
+        }
+      ]
+    }
+  ],
+  "notes": [
+    {
+      "kind": "default_dropped",
+      "scope": {
+        "kind": "path",
+        "dir": "/Users/fixture/nowhere"
+      },
+      "env": "staging"
+    },
+    {
+      "kind": "path_shadows_repos",
+      "project": "src",
+      "dir": "/Users/fixture/src"
+    },
+    {
+      "kind": "protected_dropped",
+      "envs": [
+        "prod"
+      ]
+    },
+    {
+      "kind": "shadowed_all",
+      "project": "global",
+      "name": "ANY_SHADOWED"
+    },
+    {
+      "kind": "shadowed_all",
+      "project": "shop",
+      "name": "SHADOWED"
+    }
+  ],
+  "counts": {
+    "records": 5,
+    "values": 16,
+    "projects": 3,
+    "entries": 31
+  },
+  "digest": "fa5ff6b8bad2471afb8d369ed21002d61e58def02bee8f22ae090c476dbe7e10"
+}

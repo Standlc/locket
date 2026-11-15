@@ -1,0 +1,33 @@
+import Foundation
+
+/// JSON lines on stdout (results the scripts parse), diagnostics on stderr.
+enum Log {
+    static func json(_ object: Any) -> String {
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]),
+              let text = String(data: data, encoding: .utf8)
+        else { return "\"<unserialisable \(type(of: object))>\"" }
+        return text
+    }
+
+    static func line(_ object: [String: Any]) {
+        FileHandle.standardOutput.write((json(object) + "\n").data(using: .utf8)!)
+    }
+
+    static func event(_ name: String, _ fields: [String: Any] = [:]) {
+        var o = fields
+        o["event"] = name
+        line(o)
+    }
+
+    static func diag(_ text: String) {
+        FileHandle.standardError.write(("ls-window-spike: " + text + "\n").data(using: .utf8)!)
+    }
+
+    /// JSON-safe copy of whatever WebKit handed back (NSNumber, NSString, NSDictionary, NSArray, NSNull).
+    static func plain(_ value: Any?) -> Any {
+        guard let value else { return NSNull() }
+        if JSONSerialization.isValidJSONObject([value]) { return value }
+        return String(describing: value)
+    }
+}

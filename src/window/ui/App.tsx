@@ -1,0 +1,453 @@
+/**
+ * The window UI (ARCHITECTURE §15.4): one window for the whole vault. State comes from the agent through the native
+ * bridge (`status`, `list`, `grants_list`, polled every 2 s while visible and after every operation); the page keeps
+ * only what the user is doing (selection, drafts, open forms), including a newly typed secret until its form closes.
+ * Saved values, passphrases and tokens stay native; bridge replies carry metadata only.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type {
+  BridgeCall, BridgeEvent, BridgeReply, GrantView, ProjectSummary, StatusResponse, TokenView, WindowRequestBody,
+  WindowResponse,
+  WindowSessionState,
+} from '../../protocol.js'
+import type { EntryKind, ScopeRule, WindowSelection } from '../../types.js'
+import type { Bridge } from './bridge.js'
+import { sameRule } from './format.js'
+import { Sidebar } from './Sidebar.js'
+import { Button } from '@/components/ui/button'
+import { FolderPlus, Plus, Terminal } from 'lucide-react'
+import { ProjectPane, type PaneProject } from './ProjectPane.js'
+import { NewProject } from './NewProject.js'
+import { Sessions } from './Sessions.js'
+import { AgentDown, LockedScreen, MigrationNotice, SetupScreen, Starting } from './Screens.js'
+import { ApprovalOverlay, AppNotice, type Notice } from './Parts.js'
+import { FeedbackProvider } from './feedback.js'
+import { TooltipProvider } from '@/components/ui/tooltip'
+
+export const DRAFT_KEY = '__draft__'
+
+export interface DraftProject {
+  name: string
+  scope: ScopeRule
+}
+
+export type View =
+  | { kind: 'project'; id: string }
+  | { kind: 'draft' }
+  | { kind: 'sessions' }
+  | { kind: 'none' }
+
+export interface AppProps {
+  bridge: Bridge
+  /** Poll interval in ms; 0 turns polling off (tests drive refreshes through operations). */
+  pollMs?: number
+  now?: () => number
+}
+
+/** What a value save names: an existing project, or the draft created together with its first secret. */
+export interface SaveTarget {
+  projectId: string | null
+  env: string
+  createEnv: boolean
+}
+
+export interface Actions {
+  reveal(projectId: string, env: string, name: string, anchor: DOMRect): void
+  copy(projectId: string, env: string, name: string): void
+  saveValue(t: SaveTarget, entry: { name: string; kind: EntryKind; notes?: string; replace: boolean; value: string }): Promise<boolean>
+  request(body: WindowRequestBody): Promise<WindowResponse | null>
+  chooseFolder(): Promise<Extract<WindowResponse, { type: 'dir' }> | null>
+}
+
+function errorNotice(r: Extract<BridgeReply, { ok: false }>): Notice | null {
+  if ('cancelled' in r) return null
+  return { tone: 'error', text: r.error.message, hints: r.error.hints ?? [] }
+}
+
+function useLatest<T>(v: T): { readonly current: T } {
+  const ref = useRef(v)
+  ref.current = v
+  return ref
+}
+
+export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.JSX.Element {
+  const [status, setStatus] = useState<StatusResponse | null>(null)
+  const [projects, setProjects] = useState<ProjectSummary[] | null>(null)
+  const [sessions, setSessions] = useState<{ grants: GrantView[]; tokens: TokenView[] } | null>(null)
+  const [agentDown, setAgentDown] = useState<Notice | null>(null)
+  const [view, setView] = useState<View>({ kind: 'none' })
+  const [newProjectOpen, setNewProjectOpen] = useState(false)
+  const [draft, setDraft] = useState<DraftProject | null>(null)
+  const [tabs, setTabs] = useState<Record<string, string>>({})
+  const [waiting, setWaiting] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [windowSession, setWindowSession] = useState<WindowSessionState | null>(null)
+  const initialUnlockAttempted = useRef(false)
+
+  /** A selection from the host (launch, or a second `secrets`) waiting for the projects to be known. */
+  const [pendingSel, setPendingSel] = useState<WindowSelection | null>(null)
+  const [readyDone, setReadyDone] = useState(false)
+
+  const viewRef = useLatest(view)
+  const busyRef = useRef(false)
+  /** Bumped by every operation: a poll that started before it is stale and dropped. */
+  const epoch = useRef(0)
+
+  const req = useCallback((body: WindowRequestBody) => bridge.call({ call: 'request', body }), [bridge])
+
+  // ---------------------------------------------------------------------------------------------- data from the agent
+
+  const refresh = useCallback(async (): Promise<void> => {
+    const mine = epoch.current
+    const st = await req({ type: 'status' })
+    if (mine !== epoch.current) return
+    if (!st.ok) {
+      if (!('cancelled' in st) && st.error.code === 'agent_unavailable') setAgentDown(errorNotice(st))
+      setWindowSession(null)
+      setLoaded(true)
+      return
+    }
+    if (st.response?.type !== 'status') return
+    const s = st.response
+    setAgentDown(null)
+    setStatus(s)
+    if (s.vaultExists && s.vaultFormat === 2) {
+      const session = await bridge.call({ call: 'window_session', action: 'status' })
+      if (mine !== epoch.current) return
+      if (session.ok && session.session !== undefined) setWindowSession(session.session)
+      else {
+        setWindowSession({ unlocked: false, available: false, expiresAt: null,
+          reason: !session.ok && !('cancelled' in session) ? session.error.message : 'Unable to check this app’s authentication.' })
+      }
+      const l = await req({ type: 'list' })
+      if (mine !== epoch.current) return
+      if (l.ok && l.response?.type === 'list') setProjects(l.response.projects)
+      if (viewRef.current.kind === 'sessions') {
+        const g = await req({ type: 'grants_list' })
+        if (mine === epoch.current && g.ok && g.response?.type === 'grants') setSessions({ grants: g.response.grants, tokens: g.response.tokens })
+      }
+    } else {
+      setProjects(null)
+      setWindowSession(null)
+    }
+    setLoaded(true)
+  }, [bridge, req, viewRef])
+
+  // ---------------------------------------------------------------------------------------------- selection
+
+  /** The user picked something: remembered for the next launch (window.json), and any old notice goes away. */
+  const select = useCallback((v: View): void => {
+    setView(v)
+    setNotice(null)
+    if (v.kind === 'project') void bridge.call({ call: 'remember_selection', projectId: v.id })
+  }, [bridge])
+
+  // Applies a pending selection once the projects are known; keeps the view on a project that exists.
+  useEffect(() => {
+    if (projects === null) return
+    if (pendingSel !== null) {
+      setPendingSel(null)
+      const sel = pendingSel
+      if (sel.kind === 'create') {
+        const existing = projects.find(p => p.scopes.some(r => sameRule(r, sel.scope)))
+        if (existing !== undefined) {
+          setView({ kind: 'project', id: existing.id })
+        } else {
+          setDraft({ name: sel.name, scope: sel.scope })
+          setView({ kind: 'draft' })
+        }
+        return
+      }
+      if (sel.kind === 'project' && projects.some(p => p.id === sel.projectId)) {
+        setView({ kind: 'project', id: sel.projectId })
+        return
+      }
+      // `last` (or a project that is gone): stay on a project that exists, else the first one.
+      if (view.kind === 'project' && projects.some(p => p.id === view.id)) return
+      const first = projects[0]
+      setView(first !== undefined ? { kind: 'project', id: first.id } : { kind: 'none' })
+      return
+    }
+    if (!readyDone) return
+    // A selected project that went away (removed in a terminal), or nothing selected yet: the first project.
+    if ((view.kind === 'project' && !projects.some(p => p.id === view.id)) || view.kind === 'none') {
+      const first = projects[0]
+      const next: View = first !== undefined ? { kind: 'project', id: first.id } : { kind: 'none' }
+      if (next.kind !== view.kind || (next.kind === 'project' && view.kind === 'project' && next.id !== view.id)) setView(next)
+    }
+  }, [projects, pendingSel, readyDone, view])
+
+  // ---------------------------------------------------------------------------------------------- bridge events, polling
+
+  useEffect(() => {
+    const off = bridge.subscribe((e: BridgeEvent) => {
+      if (e.event === 'select') setPendingSel(e.selection)
+      else if (e.event === 'approval') setWaiting(e.state === 'waiting')
+      else if (e.event === 'copy_result') setNotice(e.reply.ok ? null : errorNotice(e.reply))
+      else if (e.event === 'window_session') {
+        epoch.current++
+        setWindowSession(e.session)
+        if (!e.session.unlocked) {
+          initialUnlockAttempted.current = true
+          setNewProjectOpen(false)
+        }
+      }
+      else if (e.event === 'agent') {
+        if (e.state === 'up') {
+          setAgentDown(null)
+          void refresh()
+        } else setWindowSession(null)
+      }
+    })
+    let live = true
+    void (async () => {
+      const r = await bridge.call({ call: 'ready' })
+      if (!live) return
+      setPendingSel(r.ok && r.selection !== undefined ? r.selection : { kind: 'last' })
+      setReadyDone(true)
+      await refresh()
+    })()
+    return () => {
+      live = false
+      off()
+    }
+  }, [bridge, refresh])
+
+  // Polls only while the window is visible (the agent then never idles out under an open window); refreshes at once
+  // when it becomes visible again.
+  useEffect(() => {
+    if (pollMs <= 0) return
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (busyRef.current) return
+      void refresh()
+    }, pollMs)
+    const onVisible = (): void => { if (document.visibilityState === 'visible' && !busyRef.current) void refresh() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [pollMs, refresh])
+
+  useEffect(() => {
+    if (view.kind === 'sessions') void refresh()
+  }, [view.kind, refresh])
+
+  // ---------------------------------------------------------------------------------------------- operations
+
+  /** One operation at a time; every reply is followed by a refresh. */
+  const act = useCallback(async (call: BridgeCall): Promise<BridgeReply | null> => {
+    if (busyRef.current) return null
+    busyRef.current = true
+    setBusy(true)
+    setNotice(null)
+    epoch.current++
+    try {
+      const r = await bridge.call(call)
+      if (!r.ok) {
+        const n = errorNotice(r)
+        if (n !== null) setNotice(n)
+      }
+      return r
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+      setWaiting(false)
+      void refresh()
+    }
+  }, [bridge, refresh])
+
+  const unlockWindow = useCallback(async (): Promise<void> => {
+    const mine = epoch.current + 1
+    const reply = await act({ call: 'window_session', action: 'unlock' })
+    if (mine === epoch.current && reply?.ok && reply.session !== undefined) setWindowSession(reply.session)
+  }, [act])
+
+  useEffect(() => {
+    if (!loaded || status?.vaultFormat !== 2 || !windowSession) return
+    // One prompt on launch. Cancellation and later locks leave an explicit Unlock action.
+    if (windowSession.unlocked) initialUnlockAttempted.current = true
+    else if (windowSession.available && !initialUnlockAttempted.current && !busyRef.current) {
+      initialUnlockAttempted.current = true
+      void unlockWindow()
+    }
+  }, [loaded, status?.vaultFormat, windowSession, unlockWindow])
+
+  /** Apply successful changes directly; only failed operations produce a notification. */
+  const absorb = useCallback((res: WindowResponse | undefined): void => {
+    if (res === undefined) return
+    if (res.type === 'project') {
+      const p = res.project
+      setProjects(cur => (cur === null ? [p] : cur.some(x => x.id === p.id) ? cur.map(x => (x.id === p.id ? p : x)) : [...cur, p]))
+    }
+  }, [])
+
+  const actions: Actions = useMemo(() => ({
+    reveal(projectId, env, name, anchor) {
+      void act({ call: 'reveal', projectId, env, name, anchor: { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height } })
+    },
+    copy(projectId, env, name) {
+      void act({ call: 'copy', projectId, env, name })
+    },
+    async saveValue(t, entry) {
+      const project = t.projectId !== null
+        ? { id: t.projectId }
+        : draft !== null ? { create: { name: draft.name, scopes: [draft.scope] } } : null
+      if (project === null) return false
+      const call: BridgeCall = { call: 'set_value', project, env: t.env, name: entry.name, kind: entry.kind, replace: entry.replace, value: entry.value }
+      if (t.createEnv) call.createEnv = true
+      if (entry.notes !== undefined) call.notes = entry.notes
+      const r = await act(call)
+      if (r === null || !r.ok) return false
+      const res = r.response
+      absorb(res)
+      if (res?.type === 'project') {
+        const id = res.project.id
+        setTabs(cur => ({ ...cur, [id]: t.env }))
+        if (t.projectId === null) {
+          setDraft(null)
+          select({ kind: 'project', id })
+        }
+      }
+      return true
+    },
+    async request(body) {
+      const r = await act({ call: 'request', body })
+      if (r === null || !r.ok) return null
+      absorb(r.response)
+      return r.response ?? null
+    },
+    async chooseFolder() {
+      const r = await act({ call: 'choose_folder' })
+      if (r === null || !r.ok || r.response?.type !== 'dir') return null
+      return r.response
+    },
+  }), [act, absorb, draft, select])
+
+  // ---------------------------------------------------------------------------------------------- what to show
+
+  const list = projects ?? []
+  const sessionCount = (status?.grants.length ?? 0) + (status?.tokens.length ?? 0)
+
+  let main: React.JSX.Element
+  if (!loaded) {
+    main = <Starting />
+  } else if (agentDown !== null && status === null) {
+    main = <AgentDown notice={agentDown} />
+  } else if (status !== null && !status.vaultExists) {
+    main = (
+      <SetupScreen
+        busy={busy}
+        onSetup={async () => {
+          await act({ call: 'setup' })
+        }}
+      />
+    )
+  } else if (status !== null && status.vaultFormat === 1) {
+    main = <MigrationNotice />
+  } else if (windowSession === null) {
+    main = agentDown !== null ? <AgentDown notice={agentDown} /> : <Starting />
+  } else if (!windowSession.unlocked) {
+    main = <LockedScreen busy={busy} available={windowSession.available} reason={windowSession.reason}
+      onUnlock={() => { initialUnlockAttempted.current = true; void unlockWindow() }} onRetry={() => { void refresh() }} />
+  } else if (view.kind === 'sessions') {
+    main = (
+      <Sessions
+        grants={sessions?.grants ?? status?.grants ?? []}
+        tokens={sessions?.tokens ?? status?.tokens ?? []}
+        now={now()}
+        busy={busy}
+        onRevoke={id => { void actions.request({ type: 'grant_revoke', id }) }}
+        onLock={() => { void actions.request({ type: 'lock' }) }}
+      />
+    )
+  } else {
+    let pane: PaneProject | null = null
+    if (view.kind === 'draft' && draft !== null) {
+      pane = { key: DRAFT_KEY, id: null, name: draft.name, scopes: [draft.scope], environments: [{ name: 'prod' }], default_env: null, entries: [] }
+    } else if (view.kind === 'project') {
+      const p = list.find(x => x.id === view.id)
+      if (p !== undefined) pane = { key: p.id, id: p.id, name: p.name, scopes: p.scopes, environments: p.environments, default_env: p.default_env, entries: p.entries }
+    }
+    main = pane === null
+      ? <EmptyVault onNew={() => setNewProjectOpen(true)} />
+      : (
+        <ProjectPane
+          key={pane.key}
+          project={pane}
+          projects={list}
+          tab={tabs[pane.key] ?? null}
+          busy={busy}
+          actions={actions}
+          onTab={(env) => setTabs(cur => ({ ...cur, [pane.key]: env }))}
+          onRenameDraft={(name) => setDraft(d => (d === null ? d : { ...d, name }))}
+          onDiscardDraft={() => {
+            setDraft(null)
+            setView(list[0] !== undefined ? { kind: 'project', id: list[0].id } : { kind: 'none' })
+          }}
+          onCreated={(id, env) => {
+            if (pane.id === null) setDraft(null)
+            if (env !== undefined) setTabs(cur => ({ ...cur, [id]: env }))
+            select({ kind: 'project', id })
+          }}
+        />
+      )
+  }
+
+  const showChrome = loaded && status !== null && status.vaultExists && status.vaultFormat === 2 && windowSession?.unlocked === true
+  return (
+    <TooltipProvider delayDuration={450} skipDelayDuration={150}>
+    <FeedbackProvider notice={notice} onDismiss={() => setNotice(null)}>
+    <div className={`app${showChrome ? '' : ' bare'}`} data-testid="app" aria-busy={busy}>
+      {showChrome && (
+        <Sidebar
+          projects={list}
+          draft={draft}
+          view={view}
+          sessionCount={sessionCount}
+          onSelect={(id) => select({ kind: 'project', id })}
+          onDraft={() => setView({ kind: 'draft' })}
+          onNew={() => setNewProjectOpen(true)}
+          onSessions={() => setView({ kind: 'sessions' })}
+        />
+      )}
+      <main className="main" data-view={view.kind}>
+        {agentDown !== null && showChrome && <AgentDown notice={agentDown} inline />}
+        {main}
+        <AppNotice />
+      </main>
+      {showChrome && newProjectOpen && (
+        <NewProject
+          projects={list}
+          busy={busy}
+          actions={actions}
+          onCancel={() => setNewProjectOpen(false)}
+          onCreated={(id) => {
+            setTabs(cur => ({ ...cur, [id]: 'prod' }))
+            select({ kind: 'project', id })
+            setNewProjectOpen(false)
+          }}
+        />
+      )}
+      {waiting && <ApprovalOverlay />}
+    </div>
+    </FeedbackProvider>
+    </TooltipProvider>
+  )
+}
+
+function EmptyVault({ onNew }: { onNew: () => void }): React.JSX.Element {
+  const cli = typeof location !== 'undefined' && location.hostname === '127.0.0.1' ? 'npm run dev:cli --' : 'secrets'
+  return (
+    <section className="empty-state" data-testid="empty-vault">
+      <div className="empty-illustration" aria-hidden="true"><FolderPlus /></div>
+      <h2>No projects yet</h2>
+      <p>Create a project to organise your secrets by environment.</p>
+      <Button type="button" onClick={e => { e.currentTarget.focus(); onNew() }} aria-haspopup="dialog"><Plus aria-hidden="true" />New project</Button>
+      <div className="empty-cli"><Terminal aria-hidden="true" /><span>Or add your first secret from a terminal:<code>{cli} add NAME --env dev</code></span></div>
+    </section>
+  )
+}

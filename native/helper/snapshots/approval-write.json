@@ -1,0 +1,46 @@
+{
+  "panel": {
+    "kind": "approval",
+    "op": "set",
+    "title": "Add PSQL_URL",
+    "project": "api",
+    "env": "staging",
+    "names": [
+      "PSQL_URL"
+    ],
+    "missing": [],
+    "command": "secrets add PSQL_URL --env staging",
+    "cwd": "~/code/acme/api",
+    "chain": [
+      {
+        "name": "secrets",
+        "pid": 5101,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "zsh",
+        "pid": 5100,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "iTerm2",
+        "pid": 5000,
+        "agent": false,
+        "root": false
+      }
+    ],
+    "verified": true,
+    "agent": null,
+    "durations": [
+      "once",
+      "minutes:15",
+      "minutes:60",
+      "minutes:240",
+      "custom"
+    ],
+    "maxMinutes": 720,
+    "detail": "a write grant covers adding, editing, removing and renaming secrets in api [staging]"
+  }
+}

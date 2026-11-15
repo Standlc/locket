@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test double for load-secrets-helper: see fake-helper.mjs. Spawned with helperEnv(), so `node` comes from PATH.
+exec node "$(dirname "$0")/fake-helper.mjs" "$@"

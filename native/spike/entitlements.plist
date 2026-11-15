@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  SAMPLE ONLY. Replace TEAMID_PLACEHOLDER with your real 10-character Apple
+  Developer Team ID before signing with a Developer ID certificate:
+
+    CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+    ENTITLEMENTS=entitlements.plist ./build.sh
+
+  These two entitlements are what the data-protection keychain
+  (kSecUseDataProtectionKeychain) checks for; without them SecItemAdd returns
+  -34018 errSecMissingEntitlement. Both are team-id-prefixed and are only
+  honoured when the signature chains to Apple (Developer ID / App Store).
+  With an ad-hoc signature they are either ignored or cause the process to be
+  killed by AMFI; see README.md for what was observed.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.application-identifier</key>
+  <string>TEAMID_PLACEHOLDER.com.load-secrets.spike</string>
+  <key>keychain-access-groups</key>
+  <array>
+    <string>TEAMID_PLACEHOLDER.com.load-secrets.spike</string>
+  </array>
+</dict>
+</plist>

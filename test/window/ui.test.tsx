@@ -1,0 +1,1343 @@
+// @vitest-environment jsdom
+/**
+ * The window UI (src/window/ui) under jsdom with a fake bridge: selection, the draft project and draft tab flows,
+ * + New project with choose_folder, tabs and entries, Sessions, setup, the migration notice, the agent being down,
+ * error and cancelled replies, the approval overlay, and that saved vault values and authentication secrets never
+ * reach the DOM or replies. New user-entered drafts cross to native only on Save.
+ */
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import type {
+  BridgeCall, BridgeEvent, BridgeReply, GrantView, ProjectSummary, StatusResponse, TokenView, WindowRequestBody,
+} from '../../src/protocol.js'
+import type { WindowSelection } from '../../src/types.js'
+import { App } from '../../src/window/ui/App.js'
+import type { Bridge } from '../../src/window/ui/bridge.js'
+
+const NOW = Date.parse('2026-11-08T10:00:00.000Z')
+const API = '11111111-1111-4111-8111-111111111111'
+const BILLING = '22222222-2222-4222-8222-222222222222'
+const GLOBAL = '44444444-4444-4444-8444-444444444444'
+/** What the fake native side holds and must never hand to the page. */
+const FAKE_VALUE = 'postgres://app:FAKE-VALUE-7f3a9c@db.internal/api'
+const DRAFT_VALUE = 'typed-new-secret-exactly'
+const PASSPHRASE = 'correct horse battery staple (test)'
+const TOKEN = 'lst_FAKETOKENfaketokenFAKETOKENfaketokenFAKE0'
+const SECRETS = [FAKE_VALUE, Buffer.from(FAKE_VALUE).toString('base64'), PASSPHRASE, TOKEN]
+
+let seq = 0
+const entry = (env: string, name: string, masking: 'masked' | 'too_short' = 'masked', notes?: string) => ({
+  id: `e${++seq}`, env, name, kind: 'value' as const, created_at: '', updated_at: '', masking,
+  ...(notes !== undefined ? { notes } : {}),
+})
+
+function world(): ProjectSummary[] {
+  return [
+    { id: API, name: 'api', scopes: [{ kind: 'repo', identity: 'github.com/acme/api' }], environments: [{ name: 'prod' }, { name: 'staging' }],
+      default_env: 'staging', created_at: '', matchesCaller: false,
+      entries: [entry('prod', 'PSQL_URL', 'masked', 'primary database'), entry('prod', 'TLS_CERT'), entry('staging', 'PSQL_URL'), entry('staging', 'PIN', 'too_short')] },
+    { id: BILLING, name: 'billing', scopes: [{ kind: 'repo', identity: 'github.com/acme/billing' }], environments: [{ name: 'prod' }],
+      default_env: null, created_at: '', matchesCaller: false, entries: [entry('prod', 'INVOICE_KEY')] },
+    { id: GLOBAL, name: 'global', scopes: [{ kind: 'any' }], environments: [{ name: 'prod' }], default_env: null, created_at: '', matchesCaller: true,
+      entries: [entry('prod', 'OPENAI_API_KEY')] },
+  ]
+}
+
+const GRANT: GrantView = { id: 'g-1', kind: 'run', project: { id: API, name: 'api' }, env: 'staging', names: ['PSQL_URL'], until: 'time',
+  created_at: NOW, expires_at: NOW + 3_600_000, requester: 'secrets ← zsh ← iTerm2' }
+const TOKEN_VIEW: TokenView = { id: 't-1', project: { id: API, name: 'api' }, env: 'staging', names: ['PSQL_URL'], requested: ['PSQL_URL', 'STRIPE_KEY'],
+  label: 'claude: fix tests', root: { pid: 4242, name: 'claude', path: '/Users/me/.local/share/claude/versions/2.1.319' }, agent: 'claude (4242)',
+  until: 'session', created_at: NOW, expires_at: null }
+
+function status(over: Partial<StatusResponse> = {}): StatusResponse {
+  return {
+    type: 'status', version: 2, vaultExists: true, vaultFormat: 2, unlocked: false, grants: [GRANT], tokens: [TOKEN_VIEW], pid: 1,
+    settings: { lock_on_sleep: true, agent_idle_minutes: 30, clipboard_clear_seconds: 30, agent_executables: [], agent_env_markers: [] },
+    protectors: ['passphrase'], helper: null, watch: 'unavailable', startedFrom: 'gui', peerIdentity: 'none', ...over,
+  }
+}
+
+type Handler = (c: BridgeCall) => BridgeReply | undefined
+
+/**
+ * A fake host. Native-only work (reveal, the passphrase sheet, setup) "happens" here with the fake
+ * secrets above, exactly as the real host keeps them: only metadata goes back to the page.
+ */
+class FakeBridge implements Bridge {
+  calls: BridgeCall[] = []
+  replies: BridgeReply[] = []
+  events: BridgeEvent[] = []
+  projects = world()
+  status = status()
+  selection: WindowSelection = { kind: 'project', projectId: API }
+  handlers: Handler[] = []
+  nativeSaw: string[] = []
+  private sink: ((e: BridgeEvent) => void) | null = null
+
+  subscribe(fn: (e: BridgeEvent) => void): () => void {
+    this.sink = fn
+    return () => { this.sink = null }
+  }
+
+  emit(e: BridgeEvent): void {
+    this.events.push(e)
+    act(() => { this.sink?.(e) })
+  }
+
+  async call(c: BridgeCall): Promise<BridgeReply> {
+    this.calls.push(structuredClone(c))
+    const r = this.answer(c)
+    this.replies.push(structuredClone(r))
+    return r
+  }
+
+  requests(type: string): WindowRequestBody[] {
+    return this.calls.filter((c): c is Extract<BridgeCall, { call: 'request' }> => c.call === 'request' && c.body.type === type).map(c => c.body)
+  }
+
+  of<K extends BridgeCall['call']>(k: K): Extract<BridgeCall, { call: K }>[] {
+    return this.calls.filter(c => c.call === k) as Extract<BridgeCall, { call: K }>[]
+  }
+
+  private project(p: ProjectSummary): BridgeReply {
+    return { ok: true, response: { type: 'project', project: p } }
+  }
+
+  private answer(c: BridgeCall): BridgeReply {
+    for (const h of this.handlers) {
+      const r = h(c)
+      if (r !== undefined) return r
+    }
+    switch (c.call) {
+      case 'ready': return { ok: true, selection: this.selection }
+      case 'window_session': return { ok: true, session: { unlocked: true, available: true, expiresAt: null } }
+      case 'remember_selection': return { ok: true }
+      case 'reveal':
+        this.nativeSaw.push(FAKE_VALUE)          // shown in the native popover
+        return { ok: true }
+      case 'copy':
+        return { ok: true, response: { type: 'copied', project: { id: c.projectId, name: 'api' }, env: c.env, name: c.name, clearsInSeconds: 30 }, clearsInSeconds: 30 }
+      case 'setup':
+        this.nativeSaw.push(PASSPHRASE)
+        this.status = status({ grants: [], tokens: [] })
+        this.projects = []
+        return { ok: true, response: { type: 'setup', touch_id: 'unavailable' } }
+      case 'choose_folder':
+        return { ok: true, response: { type: 'dir', dir: '/Users/me/src/newthing', repo: { identity: 'github.com/acme/newthing', commonDir: '/Users/me/src/newthing/.git', root: '/Users/me/src/newthing' },
+          suggestion: { name: 'newthing', scope: { kind: 'repo', identity: 'github.com/acme/newthing' } }, resolved: { kind: 'none', create: null } } }
+      case 'set_value': {
+        this.nativeSaw.push(c.value)
+        let p: ProjectSummary | undefined
+        if ('id' in c.project) {
+          const id = c.project.id
+          p = this.projects.find(x => x.id === id)
+        } else {
+          p = { id: `new-${++seq}`, name: c.project.create.name, scopes: c.project.create.scopes, environments: [{ name: 'prod' }], default_env: null,
+                created_at: '', matchesCaller: false, entries: [] }
+          this.projects.push(p)
+        }
+        if (p === undefined) return { ok: false, error: { code: 'not_found', message: 'no such project', hints: [] } }
+        if (c.createEnv && !p.environments.some(e => e.name === c.env)) p.environments.push({ name: c.env })
+        p.entries.push(entry(c.env, c.name))
+        return this.project(p)
+      }
+      case 'request': {
+        const b = c.body
+        switch (b.type) {
+          case 'status': return { ok: true, response: this.status }
+          case 'list': return { ok: true, response: { type: 'list', projects: this.projects, resolved: { kind: 'none', create: null } } }
+          case 'grants_list': return { ok: true, response: { type: 'grants', grants: this.status.grants, tokens: this.status.tokens } }
+          case 'grant_revoke':
+            this.status = { ...this.status, grants: this.status.grants.filter(g => g.id !== b.id), tokens: this.status.tokens.filter(t => t.id !== b.id) }
+            return { ok: true, response: { type: 'revoked', count: 1 } }
+          case 'lock': {
+            const n = this.status.grants.length + this.status.tokens.length
+            this.status = { ...this.status, grants: [], tokens: [] }
+            return { ok: true, response: { type: 'revoked', count: n } }
+          }
+          case 'project_add': {
+            const p: ProjectSummary = { id: `new-${++seq}`, name: b.name, scopes: b.scopes ?? [], environments: [{ name: 'prod' }], default_env: null,
+                                        created_at: '', matchesCaller: false, entries: [] }
+            this.projects.push(p)
+            return this.project(p)
+          }
+          case 'env_add': {
+            const ref = b.project
+            let p = this.projects.find(x => ref !== undefined && 'id' in ref && x.id === ref.id)
+            const create = b.create?.project
+            if (p === undefined && typeof create === 'object') {
+              p = { id: `new-${++seq}`, name: create.name, scopes: create.scopes, environments: [{ name: 'prod' }], default_env: null,
+                created_at: '', matchesCaller: false, entries: [] }
+              this.projects.push(p)
+            }
+            if (p === undefined) return { ok: false, error: { code: 'not_found', message: 'no such project', hints: [] } }
+            p.environments.push({ name: b.name })
+            return this.project(p)
+          }
+          case 'env_default': {
+            const ref = b.project
+            const p = this.projects.find(x => ref !== undefined && 'id' in ref && x.id === ref.id)!
+            p.default_env = b.env
+            return this.project(p)
+          }
+          case 'env_remove': {
+            const ref = b.project
+            const p = this.projects.find(x => ref !== undefined && 'id' in ref && x.id === ref.id)!
+            p.environments = p.environments.filter(e => e.name !== b.name)
+            p.entries = p.entries.filter(e => e.env !== b.name)
+            if (p.default_env === b.name) p.default_env = null
+            return this.project(p)
+          }
+          case 'env_rename': {
+            const ref = b.project
+            const p = this.projects.find(x => ref !== undefined && 'id' in ref && x.id === ref.id)!
+            const environment = p.environments.find(e => e.name === b.from)!
+            environment.name = b.to
+            for (const e of p.entries) if (e.env === b.from) e.env = b.to
+            if (p.default_env === b.from) p.default_env = b.to
+            return this.project(p)
+          }
+          case 'remove': {
+            const ref = b.project
+            const p = this.projects.find(x => ref !== undefined && 'id' in ref && x.id === ref.id)!
+            p.entries = p.entries.filter(e => !(e.env === b.env && e.name === b.name))
+            return this.project(p)
+          }
+          default: {
+            const ref = 'project' in b ? b.project : undefined
+            const p = this.projects.find(x => ref !== undefined && 'id' in ref && x.id === ref.id)
+            return p ? this.project(p) : { ok: true, response: { type: 'ok' } }
+          }
+        }
+      }
+    }
+  }
+}
+
+function setup(over: (b: FakeBridge) => void = () => undefined): FakeBridge {
+  const b = new FakeBridge()
+  over(b)
+  render(<App bridge={b} pollMs={0} now={() => NOW} />)
+  return b
+}
+
+async function submitAddedSecret(): Promise<void> {
+  const input = screen.getByTestId('add-value') as HTMLInputElement
+  if (!input.value) fireEvent.change(input, { target: { value: DRAFT_VALUE } })
+  const save = screen.getByRole('button', { name: 'Save secret', exact: true }) as HTMLButtonElement
+  await waitFor(() => expect(save.disabled).toBe(false))
+  fireEvent.click(save)
+}
+
+function noSecrets(b: FakeBridge): void {
+  const dom = document.documentElement.outerHTML
+  for (const s of SECRETS) {
+    expect(dom).not.toContain(s)
+    expect(JSON.stringify(b.replies)).not.toContain(s)
+    expect(JSON.stringify(b.events)).not.toContain(s)
+    expect(JSON.stringify(b.calls)).not.toContain(s)
+  }
+  // Only explicitly entered drafts may be sent as a value, and only on the dedicated save call.
+  for (const call of b.calls) {
+    const outbound = call.call === 'set_value' ? { ...call, value: undefined } : call
+    expect(JSON.stringify(outbound)).not.toMatch(/"(value|values|passphrase|auth|grant|caller|token)":/)
+  }
+}
+
+const header = (): string | null => screen.queryByTestId('project-name')?.textContent ?? null
+
+// jsdom does not implement layout scrolling; Radix scrolls the focused menu/select item into view.
+beforeAll(() => { HTMLElement.prototype.scrollIntoView ??= () => undefined })
+afterEach(() => cleanup())
+
+describe('selection', () => {
+  it('opens on the project the host selected, with its default environment', async () => {
+    const b = setup(x => { x.selection = { kind: 'project', projectId: BILLING } })
+    await waitFor(() => expect(header()).toBe('billing'))
+    expect(b.of('ready')).toHaveLength(1)
+    b.emit({ event: 'select', selection: { kind: 'project', projectId: API } })
+    await waitFor(() => expect(header()).toBe('api'))
+    expect(screen.getByRole('tab', { name: 'staging', selected: true })).toBeTruthy()
+    expect(screen.getByTestId('default-env').textContent).toBe('staging')
+  })
+
+  it('explains the default environment badge on keyboard focus without adding a verbose header label', async () => {
+    setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    const badge = screen.getByTestId('default-env')
+    expect(badge.textContent).toBe('staging')
+    act(() => badge.focus())
+    const tooltip = await screen.findByRole('tooltip')
+    expect(tooltip.textContent).toBe('Default environment for secrets run')
+    expect(badge.getAttribute('aria-describedby')).toBe(tooltip.id)
+    fireEvent.keyDown(badge, { key: 'Escape' })
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(document.activeElement).toBe(badge)
+  })
+
+  it('keeps unset default guidance in the compact badge tooltip', async () => {
+    setup(x => {
+      x.selection = { kind: 'project', projectId: BILLING }
+      x.projects.find(p => p.id === BILLING)!.environments.push({ name: 'staging' })
+    })
+    await waitFor(() => expect(header()).toBe('billing'))
+    const badge = screen.getByTestId('default-env')
+    expect(badge.textContent).toBe('No default')
+    act(() => badge.focus())
+    expect((await screen.findByRole('tooltip')).textContent).toBe('No default environment. Choose one in Settings or pass --env to secrets run.')
+  })
+
+  it.each([null, 'prod'])('hides default labels and settings for a sole environment (summary default: %s)', async defaultEnv => {
+    setup(x => {
+      x.selection = { kind: 'project', projectId: BILLING }
+      x.projects.find(p => p.id === BILLING)!.default_env = defaultEnv
+    })
+    await waitFor(() => expect(header()).toBe('billing'))
+    expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
+    expect(screen.queryByTestId('default-env')).toBeNull()
+    expect(document.querySelector('.tab-default')).toBeNull()
+    fireEvent.click(screen.getByTestId('project-settings'))
+    const settings = screen.getByRole('dialog', { name: 'billing settings' })
+    expect(within(settings).queryByRole('combobox', { name: 'Default environment' })).toBeNull()
+    expect(within(settings).queryByText('Default environment')).toBeNull()
+    expect(within(settings).queryByText('Default', { exact: true })).toBeNull()
+    expect(within(settings).getByText('prod', { selector: '.settings-summary .mono' })).toBeTruthy()
+  })
+
+  it('shows default controls when a second environment is added and hides them when only one remains', async () => {
+    const b = setup(x => { x.selection = { kind: 'project', projectId: BILLING } })
+    await waitFor(() => expect(header()).toBe('billing'))
+    expect(screen.queryByTestId('default-env')).toBeNull()
+    fireEvent.click(screen.getByTestId('add-env'))
+    fireEvent.change(screen.getByTestId('new-env-input'), { target: { value: 'preview' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add', exact: true }))
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'preview', selected: true })).toBeTruthy())
+    expect(screen.getByTestId('default-env').textContent).toBe('No default')
+    fireEvent.click(screen.getByTestId('project-settings'))
+    const settings = screen.getByRole('dialog', { name: 'billing settings' })
+    expect(within(settings).getByRole('combobox', { name: 'Default environment' })).toBeTruthy()
+    const summary = within(settings).getByText('preview', { selector: '.settings-summary .mono' }).closest('summary')!
+    fireEvent.click(summary)
+    fireEvent.click(within(summary.closest('details')!).getByRole('button', { name: 'Remove', exact: true }))
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Remove preview?' })).getByRole('button', { name: 'Remove', exact: true }))
+    await waitFor(() => expect(within(settings).queryByRole('combobox', { name: 'Default environment' })).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(within(settings).getByRole('button', { name: 'Done', exact: true })))
+    expect(b.requests('env_remove')).toEqual([{ type: 'env_remove', project: { id: BILLING }, name: 'preview', deleteEntries: false }])
+    fireEvent.click(within(settings).getByRole('button', { name: 'Done', exact: true }))
+    expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
+    expect(screen.queryByTestId('default-env')).toBeNull()
+    expect(document.querySelector('.tab-default')).toBeNull()
+  })
+
+  it('`last` without a remembered project shows the first one; a click remembers it', async () => {
+    const b = setup(x => { x.selection = { kind: 'last' } })
+    await waitFor(() => expect(header()).toBe('api'))
+    const sidebar = screen.getByRole('complementary')
+    expect(within(sidebar).queryByRole('searchbox')).toBeNull()
+    expect(within(sidebar).queryByText('Load Secrets')).toBeNull()
+    expect(within(sidebar).getByText('Projects', { exact: true })).toBeTruthy()
+    expect(sidebar.querySelector('[data-project] svg')).toBeNull()
+    fireEvent.click(screen.getByText('billing'))
+    await waitFor(() => expect(header()).toBe('billing'))
+    expect(b.of('remember_selection')).toEqual([{ call: 'remember_selection', projectId: BILLING }])
+  })
+
+
+})
+
+describe('the draft project of a repo without one', () => {
+  it('shows the draft name and unsaved state without repository text; nothing is sent before a save', async () => {
+    const b = setup(x => { x.selection = { kind: 'create', name: 'web', scope: { kind: 'repo', identity: 'github.com/acme/web' } } })
+    await waitFor(() => expect(within(screen.getByTestId('draft-entry')).getByText('web')).toBeTruthy())
+    expect((screen.getByTestId('draft-name') as HTMLInputElement).value).toBe('web')
+    expect(within(screen.getByTestId('project-pane')).queryByTitle('github.com/acme/web')).toBeNull()
+    expect(screen.getByTestId('project-pane').querySelector('.meta')?.textContent).toBe('')
+    expect(document.querySelector('.draft-notes')).toBeNull()
+    expect(within(screen.getByTestId('draft-entry')).getByText('Draft')).toBeTruthy()
+    const empty = within(screen.getByTestId('empty-tab'))
+    expect(empty.getByText('This project hasn’t been saved yet. Add a secret to create it.')).toBeTruthy()
+    expect(empty.getByRole('button', { name: 'Add secret' })).toBe(screen.getByTestId('add-secret'))
+    expect(empty.getByRole('button', { name: 'Create project' })).toBeTruthy()
+    expect(empty.getByRole('button', { name: 'Discard' })).toBeTruthy()
+    expect(b.calls.filter(c => c.call !== 'ready' && !(c.call === 'window_session' && c.action === 'status') && !(c.call === 'request' && ['status', 'list'].includes(c.body.type)))).toEqual([])
+  })
+
+  it('adding an environment creates the suggested project and environment atomically before any secret is saved', async () => {
+    const b = setup(x => { x.selection = { kind: 'create', name: 'web', scope: { kind: 'repo', identity: 'github.com/acme/web' } } })
+    await waitFor(() => screen.getByTestId('draft-name'))
+    fireEvent.change(screen.getByTestId('draft-name'), { target: { value: 'web-app' } })
+    fireEvent.click(screen.getByTestId('add-env'))
+    fireEvent.change(screen.getByTestId('new-env-input'), { target: { value: 'staging' } })
+    fireEvent.submit(screen.getByTestId('new-env-input').closest('form')!)
+    await waitFor(() => expect(header()).toBe('web-app'))
+    const created = b.projects.find(p => p.name === 'web-app')!
+    expect(b.requests('env_add')).toEqual([{ type: 'env_add', name: 'staging', create: { project: {
+      name: 'web-app', scopes: [{ kind: 'repo', identity: 'github.com/acme/web' }],
+    } } }])
+    expect(b.requests('project_add')).toEqual([])
+    expect(b.of('set_value')).toEqual([])
+    expect(created.environments).toEqual([{ name: 'prod' }, { name: 'staging' }])
+    expect(created.entries).toEqual([])
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'staging', selected: true })))
+    fireEvent.click(screen.getByTestId('add-secret'))
+    fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'DATABASE_URL' } })
+    fireEvent.change(screen.getByTestId('add-notes'), { target: { value: 'main db' } })
+    await submitAddedSecret()
+    await waitFor(() => expect(document.querySelector('[data-entry="DATABASE_URL"]')).toBeTruthy())
+    expect(b.of('set_value')).toEqual([{
+      call: 'set_value', project: { id: created.id },
+      env: 'staging', name: 'DATABASE_URL', kind: 'value', replace: false, notes: 'main db', value: DRAFT_VALUE,
+    }])
+    expect(screen.queryByTestId('draft-entry')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'staging', selected: true })).toBeTruthy()
+    expect(screen.queryByTestId('notice')).toBeNull()
+    noSecrets(b)
+  })
+
+  it('Create project sends project_add with the scope; an invalid or taken name blocks it', async () => {
+    const b = setup(x => { x.selection = { kind: 'create', name: 'web', scope: { kind: 'repo', identity: 'github.com/acme/web' } } })
+    await waitFor(() => screen.getByTestId('draft-name'))
+    fireEvent.change(screen.getByTestId('draft-name'), { target: { value: 'API' } })
+    const error = screen.getByText('A project named API already exists')
+    expect(screen.getByTestId('draft-name').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByTestId('draft-name').getAttribute('aria-describedby')).toBe(error.id)
+    expect(error.id).not.toBe('')
+    expect((screen.getByTestId('create-empty-project') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByTestId('draft-name'), { target: { value: 'web' } })
+    fireEvent.click(screen.getByTestId('create-empty-project'))
+    await waitFor(() => expect(header()).toBe('web'))
+    expect(b.requests('project_add')).toEqual([{ type: 'project_add', name: 'web', scopes: [{ kind: 'repo', identity: 'github.com/acme/web' }] }])
+  })
+
+  it('a CLI-suggested project still supports creating it together with its first secret', async () => {
+    const b = setup(x => { x.selection = { kind: 'create', name: 'web', scope: { kind: 'repo', identity: 'github.com/acme/web' } } })
+    await screen.findByTestId('draft-name')
+    fireEvent.click(screen.getByTestId('add-secret'))
+    fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'API_KEY' } })
+    await submitAddedSecret()
+    await waitFor(() => expect(header()).toBe('web'))
+    expect(b.of('set_value')).toEqual([{ call: 'set_value', project: { create: {
+      name: 'web', scopes: [{ kind: 'repo', identity: 'github.com/acme/web' }],
+    } }, env: 'prod', name: 'API_KEY', kind: 'value', replace: false, value: DRAFT_VALUE }])
+    expect(b.requests('project_add')).toEqual([])
+    expect(screen.queryByTestId('draft-entry')).toBeNull()
+    noSecrets(b)
+  })
+})
+
+describe('environments and entries', () => {
+  it('environment tabs use roving focus with Arrow keys, Home and End', async () => {
+    setup(x => { x.projects.find(p => p.id === API)!.environments.push({ name: 'dev' }) })
+    await waitFor(() => expect(header()).toBe('api'))
+    const tab = (name: string): HTMLButtonElement => screen.getByRole('tab', { name }) as HTMLButtonElement
+    const check = (name: string): void => {
+      const selected = screen.getByRole('tab', { name, selected: true })
+      expect(document.activeElement).toBe(selected)
+      expect((selected as HTMLButtonElement).tabIndex).toBe(0)
+      expect(screen.getAllByRole('tab').filter(t => t.tabIndex === 0)).toEqual([selected])
+      const panel = screen.getByRole('tabpanel', { name })
+      expect(selected.getAttribute('aria-controls')).toBe(panel.id)
+      expect(panel.getAttribute('aria-labelledby')).toBe(selected.id)
+    }
+    tab('staging').focus()
+    check('staging')
+    fireEvent.keyDown(tab('staging'), { key: 'ArrowRight' })
+    check('dev')
+    fireEvent.keyDown(tab('dev'), { key: 'ArrowRight' })
+    check('prod')
+    fireEvent.keyDown(tab('prod'), { key: 'ArrowLeft' })
+    check('dev')
+    fireEvent.keyDown(tab('dev'), { key: 'Home' })
+    check('prod')
+    fireEvent.keyDown(tab('prod'), { key: 'End' })
+    check('dev')
+  })
+
+  it('Add saves an environment immediately and later secrets use that existing environment', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('add-env'))
+    fireEvent.change(screen.getByTestId('new-env-input'), { target: { value: 'dev' } })
+    fireEvent.submit(screen.getByTestId('new-env-input').closest('form')!)
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'dev', selected: true })).toBeTruthy())
+    expect(screen.queryByTestId('draft-tab')).toBeNull()
+    expect(screen.queryByTestId('create-empty-env')).toBeNull()
+    expect(b.requests('env_add')).toEqual([{ type: 'env_add', project: { id: API }, name: 'dev' }])
+    fireEvent.click(screen.getByTestId('add-secret'))
+    fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'SENTRY_DSN' } })
+    await submitAddedSecret()
+    await waitFor(() => expect(b.of('set_value')).toHaveLength(1))
+    expect(b.of('set_value')[0]).toMatchObject({ project: { id: API }, env: 'dev', name: 'SENTRY_DSN', replace: false })
+    expect(b.of('set_value')[0]).not.toHaveProperty('createEnv')
+
+    fireEvent.click(screen.getByTestId('add-env'))
+    fireEvent.change(screen.getByTestId('new-env-input'), { target: { value: 'qa' } })
+    fireEvent.submit(screen.getByTestId('new-env-input').closest('form')!)
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'qa', selected: true })).toBeTruthy())
+    expect(b.requests('env_add')).toEqual([
+      { type: 'env_add', project: { id: API }, name: 'dev' },
+      { type: 'env_add', project: { id: API }, name: 'qa' },
+    ])
+  })
+
+  it('environment creation explains invalid names and restores focus on cancel or submit', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('add-env'))
+    expect(screen.getByRole('dialog', { name: 'Add an environment' })).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByTestId('new-env-input'))
+    fireEvent.change(screen.getByTestId('new-env-input'), { target: { value: 'All' } })
+    const error = screen.getByText(/Lowercase letters/)
+    expect(screen.getByTestId('new-env-input').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByTestId('new-env-input').getAttribute('aria-describedby')?.split(' ')).toContain(error.id)
+    expect(error.id).not.toBe('')
+    fireEvent.change(screen.getByTestId('new-env-input'), { target: { value: 'all' } })
+    expect(screen.getByText('“all” is reserved')).toBeTruthy()
+    expect(b.requests('env_add')).toEqual([])
+    fireEvent.keyDown(screen.getByTestId('new-env-input'), { key: 'Escape' })
+    expect(screen.queryByTestId('new-env-input')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('add-env')))
+    fireEvent.click(screen.getByTestId('add-env'))
+    expect((screen.getByTestId('new-env-input') as HTMLInputElement).value).toBe('')
+    fireEvent.change(screen.getByTestId('new-env-input'), { target: { value: 'dev' } })
+    fireEvent.submit(screen.getByTestId('new-env-input').closest('form')!)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'dev', selected: true })))
+    expect(screen.queryByTestId('new-env-input')).toBeNull()
+    expect(b.requests('env_add')).toEqual([{ type: 'env_add', project: { id: API }, name: 'dev' }])
+  })
+
+  it.each([false, true])('failed environment creation retains the modal and name for retry (CLI draft: %s)', async cliDraft => {
+    const b = setup(x => {
+      if (cliDraft) x.selection = { kind: 'create', name: 'web', scope: { kind: 'repo', identity: 'github.com/acme/web' } }
+    })
+    let fail = true
+    b.handlers.push(c => c.call === 'request' && c.body.type === 'env_add' && fail
+      ? { ok: false, error: { code: 'invalid_request', message: 'Environment could not be created.', hints: [] } } : undefined)
+    await screen.findByTestId('project-pane')
+    fireEvent.click(screen.getByTestId('add-env'))
+    fireEvent.change(screen.getByTestId('new-env-input'), { target: { value: 'qa' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add', exact: true }))
+    const dialog = screen.getByRole('dialog', { name: 'Add an environment' })
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('Environment could not be created.'))
+    expect((within(dialog).getByTestId('new-env-input') as HTMLInputElement).value).toBe('qa')
+    expect(b.projects.every(p => p.environments.every(env => env.name !== 'qa'))).toBe(true)
+    expect(b.projects.some(p => p.name === 'web')).toBe(false)
+    fail = false
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add', exact: true }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add an environment' })).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'qa', selected: true })))
+    expect(header()).toBe(cliDraft ? 'web' : 'api')
+    expect(b.requests('env_add')).toHaveLength(2)
+    expect(b.requests('project_add')).toEqual([])
+    expect(b.of('set_value')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('adding an environment elsewhere preserves an unrelated CLI project suggestion', async () => {
+    const b = setup(x => { x.selection = { kind: 'create', name: 'web', scope: { kind: 'repo', identity: 'github.com/acme/web' } } })
+    await screen.findByTestId('draft-entry')
+    fireEvent.click(within(screen.getByRole('complementary')).getByText('api'))
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('add-env'))
+    fireEvent.change(screen.getByTestId('new-env-input'), { target: { value: 'qa' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add', exact: true }))
+    await screen.findByRole('tab', { name: 'qa', selected: true })
+    expect(within(screen.getByTestId('draft-entry')).getByText('web')).toBeTruthy()
+    expect(b.projects.some(p => p.name === 'web')).toBe(false)
+  })
+
+  it.each(['Cancel', 'Escape'] as const)('Add environment %s discards its name and restores its trigger from any field', async dismissal => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    const trigger = screen.getByTestId('add-env')
+    screen.getByTestId('sessions-entry').focus()
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Add an environment' })
+    const form = within(dialog)
+    fireEvent.change(form.getByTestId('new-env-input'), { target: { value: 'discarded' } })
+    form.getByRole('button', { name: 'Add', exact: true }).focus()
+    if (dismissal === 'Cancel') fireEvent.click(form.getByRole('button', { name: 'Cancel' }))
+    else fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('tab', { name: 'discarded' })).toBeNull()
+    expect(screen.getByRole('tab', { name: 'staging', selected: true })).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    fireEvent.click(trigger)
+    expect((screen.getByTestId('new-env-input') as HTMLInputElement).value).toBe('')
+    expect(b.requests('env_add')).toEqual([])
+  })
+
+  it.each([
+    { id: 'project-settings', title: 'api settings', close: 'Done' },
+    { id: 'add-secret', title: 'Add a secret', close: 'Cancel' },
+  ])('$title returns to its pointer trigger rather than a previously focused navigation button', async ({ id, title, close }) => {
+    setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    const trigger = screen.getByTestId(id)
+    screen.getByTestId('sessions-entry').focus()
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: title })
+    fireEvent.click(within(dialog).getByRole('button', { name: close }))
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+  })
+
+  it('shows masked secret rows with one accessible Copy action and a hover label; Reveal and Copy go native with metadata only', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    const shortEntry = document.querySelector('[data-entry="PIN"]') as HTMLElement
+    expect(within(shortEntry).getByText('Short value · output masking unavailable')).toBeTruthy()
+    expect(within(shortEntry).getByTitle('Shorter than 8 bytes: secrets run cannot mask it in output')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
+    const secretRow = document.querySelector('[data-entry="TLS_CERT"]') as HTMLElement
+    expect(within(secretRow).queryByText('File')).toBeNull()
+    const copyButton = within(secretRow).getByRole('button', { name: 'Copy TLS_CERT', exact: true })
+    const mask = copyButton.querySelector('.entry-copy-mask')!
+    const label = copyButton.querySelector('.entry-copy-label')!
+    expect(mask.textContent).toBe('••••••••')
+    expect(label.textContent).toBe('Click to copy')
+    expect(mask.getAttribute('aria-hidden')).toBe('true')
+    expect(label.getAttribute('aria-hidden')).toBe('true')
+    expect(within(secretRow).getAllByRole('button')).toHaveLength(3)
+    expect(screen.queryByLabelText('hidden value')).toBeNull()
+    expect(document.querySelector('.entry-icon, .entries-heading, .table-footer')).toBeNull()
+    expect(screen.queryByText('Reveal and copy always ask for approval')).toBeNull()
+    fireEvent.click(document.querySelector('[data-reveal="PSQL_URL"]')!)
+    await waitFor(() => expect(b.of('reveal')).toHaveLength(1))
+    expect(b.of('reveal')[0]).toEqual({ call: 'reveal', projectId: API, env: 'prod', name: 'PSQL_URL', anchor: { x: 0, y: 0, width: 0, height: 0 } })
+    fireEvent.click(copyButton)
+    await waitFor(() => expect(screen.getByTestId('app').getAttribute('aria-busy')).toBe('false'))
+    expect(b.of('copy')).toEqual([{ call: 'copy', projectId: API, env: 'prod', name: 'TLS_CERT' }])
+    expect(screen.queryByTestId('notice')).toBeNull()
+    noSecrets(b)
+  })
+
+  it('reports native reveal-popover copy failures, keeps success and cancellation quiet, and never repeats the native operation', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    b.emit({ event: 'copy_result', name: 'PSQL_URL', reply: { ok: true, clearsInSeconds: 15 } })
+    expect(screen.queryByTestId('notice')).toBeNull()
+    b.emit({ event: 'copy_result', name: 'PSQL_URL', reply: { ok: false, cancelled: true } })
+    expect(screen.queryByTestId('notice')).toBeNull()
+    b.emit({ event: 'copy_result', name: 'PSQL_URL', reply: { ok: false,
+      error: { code: 'denied', message: 'Copy was not authorized.', hints: ['Try again to authenticate.'] } } })
+    const error = await screen.findByRole('alert')
+    expect(error.textContent).toContain('Copy was not authorized.')
+    expect(error.textContent).toContain('Try again to authenticate.')
+    expect(b.of('copy')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('Edit… changes the value through the native sheet (replace) or the notes through update_entry; Remove… confirms first', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
+    fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit…' }))
+    fireEvent.change(screen.getByTestId('edit-notes'), { target: { value: '' } })
+    fireEvent.click(screen.getByTestId('edit-save'))
+    await waitFor(() => expect(b.requests('update_entry')).toEqual([{ type: 'update_entry', project: { id: API }, env: 'prod', name: 'PSQL_URL', notes: null }]))
+
+    fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit…' }))
+    fireEvent.click(screen.getByTestId('edit-change-value'))
+    fireEvent.change(screen.getByTestId('edit-value'), { target: { value: DRAFT_VALUE } })
+    fireEvent.click(screen.getByTestId('edit-save'))
+    await waitFor(() => expect(b.of('set_value')).toHaveLength(1))
+    expect(b.of('set_value')[0]).toMatchObject({ project: { id: API }, env: 'prod', name: 'PSQL_URL', replace: true })
+
+    fireEvent.keyDown(document.querySelector('[data-more="TLS_CERT"]')!, { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove…' }))
+    expect(b.requests('remove')).toEqual([])
+    const confirmation = screen.getByRole('alertdialog')
+    expect(document.activeElement).toBe(within(confirmation).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(b.requests('remove')).toEqual([{ type: 'remove', project: { id: API }, env: 'prod', name: 'TLS_CERT' }]))
+    await waitFor(() => expect(document.querySelector('[data-entry="TLS_CERT"]')).toBeNull())
+    noSecrets(b)
+  })
+
+  it('an existing name is refused in the add form; an error reply shows its message and hints; a cancelled one shows nothing', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('add-secret'))
+    fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'PSQL_URL' } })
+    const error = screen.getByText('PSQL_URL already exists in staging; use Edit to change it')
+    expect(screen.getByTestId('add-name').getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByTestId('add-name').getAttribute('aria-describedby')).toBe(error.id)
+    expect(error.id).not.toBe('')
+    expect((screen.getByTestId('add-enter-value') as HTMLButtonElement).disabled).toBe(true)
+
+    b.handlers.push(c => (c.call === 'set_value' ? { ok: false, cancelled: true } : undefined))
+    fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'NEW_ONE' } })
+    fireEvent.change(screen.getByTestId('add-notes'), { target: { value: 'Keep this draft' } })
+    await submitAddedSecret()
+    await waitFor(() => expect(b.of('set_value')).toHaveLength(1))
+    expect(screen.queryByTestId('notice')).toBeNull()
+    expect(screen.getByTestId('add-form')).toBeTruthy()             // still open: nothing was saved
+
+    b.handlers.unshift(c => (c.call === 'set_value'
+      ? { ok: false, error: { code: 'denied', message: 'the approval was denied in the panel', hints: ['secrets add NEW_ONE --env staging  # try again'] } }
+      : undefined))
+    await submitAddedSecret()
+    await waitFor(() => expect(screen.getByTestId('notice').textContent).toContain('the approval was denied in the panel'))
+    const retained = screen.getByRole('dialog', { name: 'Add a secret' })
+    expect(within(retained).getByRole('alert').textContent).toContain('the approval was denied in the panel')
+    expect((within(retained).getByTestId('add-name') as HTMLInputElement).value).toBe('NEW_ONE')
+    expect((within(retained).getByTestId('add-notes') as HTMLInputElement).value).toBe('Keep this draft')
+    expect(screen.getByText('secrets add NEW_ONE --env staging')).toBeTruthy()
+    expect(screen.getByTestId('notice').getAttribute('role')).toBe('alert')
+    expect((screen.getByTestId('add-value') as HTMLInputElement).value).toBe(DRAFT_VALUE)
+    expect(b.of('set_value').map(call => call.value)).toEqual([DRAFT_VALUE, DRAFT_VALUE])
+    b.handlers.length = 0
+    await submitAddedSecret()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    noSecrets(b)
+  })
+
+  it('adds a secret with a normal password input and sends its exact draft only on Save', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('add-secret'))
+    const dialog = screen.getByRole('dialog', { name: 'Add a secret' })
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'INLINE_SECRET' } })
+    fireEvent.change(screen.getByTestId('add-notes'), { target: { value: 'Password input' } })
+    const input = screen.getByLabelText('Value') as HTMLInputElement
+    expect(input.type).toBe('password')
+    expect((screen.getByRole('button', { name: 'Save secret' }) as HTMLButtonElement).disabled).toBe(true)
+    const draft = '  typed:秘密 value  '
+    fireEvent.change(input, { target: { value: draft } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Show value' }))
+    expect(input.type).toBe('text')
+    expect(input.value).toBe(draft)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hide value' }))
+    expect(input.type).toBe('password')
+    expect(b.of('set_value')).toEqual([])
+    fireEvent.submit(screen.getByTestId('add-form'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('set_value')).toEqual([{ call: 'set_value', project: { id: API }, env: 'staging', name: 'INLINE_SECRET', kind: 'value',
+      replace: false, notes: 'Password input', value: draft }])
+    expect(document.documentElement.outerHTML).not.toContain(draft)
+    expect(JSON.stringify(b.replies)).not.toContain(draft)
+    noSecrets(b)
+  })
+
+  it('keeps app events subscribed while editing and clears the draft on cancellation or lock', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    const trigger = screen.getByTestId('add-secret')
+    fireEvent.click(trigger)
+    fireEvent.change(screen.getByTestId('add-value'), { target: { value: DRAFT_VALUE } })
+    b.emit({ event: 'approval', state: 'waiting' })
+    expect(screen.getByTestId('approval')).toBeTruthy()
+    b.emit({ event: 'approval', state: 'done' })
+    expect(screen.queryByTestId('approval')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    fireEvent.click(trigger)
+    expect((screen.getByTestId('add-value') as HTMLInputElement).value).toBe('')
+    fireEvent.change(screen.getByTestId('add-value'), { target: { value: DRAFT_VALUE } })
+    b.emit({ event: 'window_session', session: { available: true, unlocked: false, expiresAt: null } })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.documentElement.outerHTML).not.toContain(DRAFT_VALUE)
+    expect(b.of('set_value')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('Copy to uses an accessible destination select and resets overwrite consent when the destination changes', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    const openCopy = () => {
+      fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy to…' }))
+    }
+    const chooseDestination = async (label: string) => {
+      const trigger = screen.getByRole('combobox', { name: 'Destination' })
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+      const option = await screen.findByRole('option', { name: label })
+      act(() => option.focus())
+      fireEvent.keyDown(option, { key: 'Enter' })
+      await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+      expect(trigger.textContent).toBe(label)
+    }
+    openCopy()
+    const copyButton = () => screen.getByRole('button', { name: 'Copy secret' }) as HTMLButtonElement
+    const overwrite = () => screen.getByRole('checkbox', { name: 'Replace the PSQL_URL that is already there' }) as HTMLInputElement
+    expect(copyButton().disabled).toBe(true)
+    fireEvent.click(overwrite())
+    expect(copyButton().disabled).toBe(false)
+    await chooseDestination('billing [prod]')
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(copyButton().disabled).toBe(false)
+    await chooseDestination('api [prod]')
+    expect(overwrite().checked).toBe(false)
+    expect(copyButton().disabled).toBe(true)
+    expect(b.requests('copy_value')).toEqual([])
+    await chooseDestination('billing [prod]')
+    fireEvent.click(copyButton())
+    await waitFor(() => expect(b.requests('copy_value')).toEqual([
+      { type: 'copy_value', project: { id: API }, name: 'PSQL_URL', from: 'staging', to: 'prod', toProject: { id: BILLING } },
+    ]))
+    openCopy()
+    fireEvent.click(overwrite())
+    fireEvent.click(copyButton())
+    await waitFor(() => expect(b.requests('copy_value')[1]).toEqual({ type: 'copy_value', project: { id: API }, name: 'PSQL_URL', from: 'staging', to: 'prod', replace: true }))
+    noSecrets(b)
+  })
+
+  it.each([
+    { menu: 'Edit…', title: 'Edit secret', request: 'update_entry', input: 'edit-notes', value: 'Retained notes', submit: 'Save changes' },
+    { menu: 'Rename…', title: 'Rename secret', request: 'rename', input: 'rename-to', value: 'RENAMED_URL', submit: 'Rename' },
+  ])('$title retains its draft after cancelled or denied approval and closes on successful retry', async ({ menu, title, request, input, value, submit }) => {
+    const b = setup()
+    let outcome: 'cancelled' | 'denied' | 'success' = 'cancelled'
+    b.handlers.push(c => c.call === 'request' && c.body.type === request
+      ? outcome === 'cancelled' ? { ok: false, cancelled: true }
+        : outcome === 'denied' ? { ok: false, error: { code: 'denied', message: 'Approval denied; your draft is still here.', hints: [] } } : undefined
+      : undefined)
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('menuitem', { name: menu }))
+    fireEvent.change(screen.getByTestId(input), { target: { value } })
+    const save = screen.getByRole('button', { name: submit }) as HTMLButtonElement
+    fireEvent.click(save)
+    await waitFor(() => expect(save.disabled).toBe(false))
+    expect(b.requests(request)).toHaveLength(1)
+    expect((screen.getByTestId(input) as HTMLInputElement).value).toBe(value)
+    expect(screen.getByRole('dialog', { name: title })).toBeTruthy()
+    outcome = 'denied'
+    fireEvent.click(save)
+    const dialog = screen.getByRole('dialog', { name: title })
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('Approval denied'))
+    expect((within(dialog).getByTestId(input) as HTMLInputElement).value).toBe(value)
+    outcome = 'success'
+    fireEvent.click(save)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).toBeNull())
+    expect(b.requests(request)).toHaveLength(3)
+    noSecrets(b)
+  })
+
+  it('keeps edited notes and the password draft when saving is cancelled, then closes after a successful retry', async () => {
+    const b = setup()
+    let cancelled = true
+    b.handlers.push(c => c.call === 'set_value' && cancelled ? { ok: false, cancelled: true } : undefined)
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit…' }))
+    fireEvent.change(screen.getByTestId('edit-notes'), { target: { value: 'Keep these edited notes' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change value…' }))
+    fireEvent.change(screen.getByTestId('edit-value'), { target: { value: DRAFT_VALUE } })
+    const change = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement
+    fireEvent.click(change)
+    await waitFor(() => expect(change.disabled).toBe(false))
+    expect(b.of('set_value')).toHaveLength(1)
+    const retained = screen.getByRole('dialog', { name: 'Edit secret' })
+    expect((within(retained).getByTestId('edit-notes') as HTMLTextAreaElement).value).toBe('Keep these edited notes')
+    expect(within(retained).queryByRole('radiogroup', { name: 'Secret type' })).toBeNull()
+    expect(within(retained).queryByRole('alert')).toBeNull()
+    cancelled = false
+    fireEvent.click(change)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit secret' })).toBeNull())
+    expect(b.of('set_value')[1]).toMatchObject({ name: 'PSQL_URL', kind: 'value', notes: 'Keep these edited notes', replace: true })
+    noSecrets(b)
+  })
+})
+
+describe('+ New project', () => {
+  it.each(['Cancel', 'Escape'] as const)('%s closes the dialog without changing the current project and returns to its trigger', async dismissal => {
+    const b = setup(x => { x.selection = { kind: 'project', projectId: BILLING } })
+    await waitFor(() => expect(header()).toBe('billing'))
+    const pane = screen.getByTestId('project-pane')
+    const trigger = screen.getByTestId('new-project')
+    screen.getByRole('tab', { name: 'prod' }).focus()
+    // Safari pointer clicks do not automatically focus the clicked button.
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'New project' })
+    expect(pane.closest('[aria-hidden="true"]')).not.toBeNull()
+    expect(dialog.getAttribute('aria-describedby')).toBeNull()
+    expect(document.activeElement).toBe(within(dialog).getByTestId('choose-folder'))
+    expect(screen.getByTestId('project-pane')).toBe(pane)
+    expect(header()).toBe('billing')
+    expect(b.of('remember_selection')).toEqual([])
+    if (dismissal === 'Cancel') fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    else fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'New project' })).toBeNull()
+    expect(screen.getByTestId('project-pane')).toBe(pane)
+    expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(b.requests('project_add')).toEqual([])
+    expect(b.of('set_value')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('keeps Sessions mounted behind the dialog and returns to it on cancel', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('sessions-entry'))
+    const sessions = await screen.findByTestId('sessions')
+    const trigger = screen.getByTestId('new-project')
+    screen.getByTestId('lock').focus()
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'New project' })
+    expect(screen.getByTestId('sessions')).toBe(sessions)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: 'New project' })).toBeNull()
+    expect(screen.getByTestId('sessions')).toBe(sessions)
+    expect(screen.getByRole('heading', { name: 'Sessions' })).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(b.of('remember_selection')).toEqual([])
+    expect(b.requests('project_add')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('opens from the empty-vault action and restores that trigger after closing', async () => {
+    const b = setup(x => { x.projects = []; x.selection = { kind: 'last' } })
+    const empty = await screen.findByTestId('empty-vault')
+    const trigger = within(empty).getByRole('button', { name: 'New project' })
+    screen.getByTestId('sessions-entry').focus()
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'New project' })
+    expect(screen.getByTestId('empty-vault')).toBe(empty)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close dialog' }))
+    expect(screen.queryByRole('dialog', { name: 'New project' })).toBeNull()
+    expect(screen.getByTestId('empty-vault')).toBe(empty)
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(b.requests('project_add')).toEqual([])
+  })
+
+  it('discards a cancelled name and folder when reopened', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    const trigger = screen.getByTestId('new-project')
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByTestId('choose-folder'))
+    await waitFor(() => expect((screen.getByTestId('new-name') as HTMLInputElement).value).toBe('newthing'))
+    fireEvent.change(screen.getByTestId('new-name'), { target: { value: 'discarded-project' } })
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'New project' })).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    fireEvent.click(trigger)
+    const reopened = screen.getByRole('dialog', { name: 'New project' })
+    expect((within(reopened).getByTestId('new-name') as HTMLInputElement).value).toBe('')
+    expect(within(reopened).getByTestId('chosen-dir').textContent).toBe('No folder chosen')
+    expect(within(reopened).queryAllByRole('radio')).toEqual([])
+    expect((within(reopened).getByRole('button', { name: 'Create project' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(b.of('choose_folder')).toHaveLength(1)
+    expect(b.requests('project_add')).toEqual([])
+    expect(b.of('set_value')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('chooses a folder, creates an empty project immediately, and selects its prod environment', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('new-project'))
+    fireEvent.click(screen.getByTestId('choose-folder'))
+    await waitFor(() => expect(screen.getByTestId('chosen-dir').textContent).toBe('/Users/me/src/newthing'))
+    expect((screen.getByTestId('new-name') as HTMLInputElement).value).toBe('newthing')
+    fireEvent.change(screen.getByTestId('new-name'), { target: { value: 'API' } })
+    const nameError = screen.getByTestId('new-name').getAttribute('aria-describedby')!
+    expect(screen.getByTestId('new-name').getAttribute('aria-invalid')).toBe('true')
+    expect(document.getElementById(nameError)?.textContent).toBe('A project named API already exists')
+    expect((screen.getByTestId('new-continue') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByTestId('new-name'), { target: { value: 'newthing' } })
+    expect(screen.queryAllByRole('radio')).toEqual([])
+    expect(screen.queryByText('Where to use these secrets')).toBeNull()
+    fireEvent.click(screen.getByTestId('new-continue'))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New project' })).toBeNull())
+    expect(screen.queryByTestId('new-project-form')).toBeNull()
+    await waitFor(() => expect(header()).toBe('newthing'))
+    const created = b.projects.find(p => p.name === 'newthing')!
+    expect(created.environments).toEqual([{ name: 'prod' }])
+    expect(created.entries).toEqual([])
+    expect(screen.getByTestId('project-pane').dataset['draft']).toBeUndefined()
+    expect(screen.queryByTestId('draft-entry')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
+    expect(b.requests('project_add')).toEqual([{ type: 'project_add', name: 'newthing', scopes: [{ kind: 'repo', identity: 'github.com/acme/newthing' }] }])
+    expect(b.of('remember_selection').at(-1)).toEqual({ call: 'remember_selection', projectId: created.id })
+    expect(b.of('set_value')).toEqual([])
+    fireEvent.click(screen.getByTestId('add-secret'))
+    fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'KEY' } })
+    await submitAddedSecret()
+    await waitFor(() => expect(b.of('set_value')).toHaveLength(1))
+    expect(b.of('set_value')[0]).toEqual({ call: 'set_value', project: { id: created.id },
+      env: 'prod', name: 'KEY', kind: 'value', replace: false, value: DRAFT_VALUE })
+    expect(b.of('choose_folder')).toHaveLength(1)
+    noSecrets(b)
+  })
+
+  it('requires a chosen folder even when a project name is entered', async () => {
+    const b = setup(x => { x.projects = []; x.selection = { kind: 'last' } })
+    await screen.findByTestId('empty-vault')
+    fireEvent.click(screen.getByTestId('new-project'))
+    fireEvent.change(screen.getByTestId('new-name'), { target: { value: 'unattached' } })
+    expect((screen.getByTestId('new-continue') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryAllByRole('radio')).toEqual([])
+    fireEvent.submit(screen.getByTestId('new-project-form'))
+    expect(b.requests('project_add')).toEqual([])
+  })
+
+  it.each(['repository', 'legacy-path', 'legacy-null'] as const)('creates a project before Git is initialized with a %s folder response', async response => {
+    const b = setup()
+    b.handlers.push(c => c.call === 'choose_folder' ? { ok: true, response: {
+      type: 'dir', dir: '/Users/me/src/not-yet-git', repo: null,
+      suggestion: response === 'legacy-null' ? null : { name: 'not-yet-git', scope: response === 'legacy-path'
+        ? { kind: 'path', dir: '/Users/me/src/not-yet-git' }
+        : { kind: 'repo', identity: 'dir:/Users/me/src/not-yet-git/.git' } },
+      resolved: response === 'repository' ? { kind: 'none', create: null }
+        : { kind: 'project', projectId: GLOBAL, rule: { kind: 'any' }, create: null },
+    } } : undefined)
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('new-project'))
+    fireEvent.click(screen.getByTestId('choose-folder'))
+    await waitFor(() => expect(screen.getByTestId('chosen-dir').textContent).toBe('/Users/me/src/not-yet-git'))
+    if (response === 'legacy-null') fireEvent.change(screen.getByTestId('new-name'), { target: { value: 'not-yet-git' } })
+    expect((screen.getByTestId('new-name') as HTMLInputElement).value).toBe('not-yet-git')
+    expect(screen.queryAllByRole('radio')).toEqual([])
+    fireEvent.click(screen.getByTestId('new-continue'))
+    await waitFor(() => expect(header()).toBe('not-yet-git'))
+    expect(b.requests('project_add')).toEqual([{ type: 'project_add', name: 'not-yet-git', scopes: [{ kind: 'repo', identity: 'dir:/Users/me/src/not-yet-git/.git' }] }])
+    expect(screen.getByTestId('project-pane').querySelector('.meta')?.textContent).toBe('')
+    expect(screen.getByTestId('project-pane').querySelector('.scope-label')).toBeNull()
+  })
+
+  it.each(['resolved', 'identity', 'common-dir'] as const)('blocks a repository already used by another project through %s', async match => {
+    const b = setup(x => {
+      if (match === 'common-dir') x.projects.find(p => p.id === API)!.scopes = [{ kind: 'repo', identity: 'dir:/Users/me/src/api/.git' }]
+    })
+    b.handlers.push(c => c.call === 'choose_folder' ? { ok: true, response: {
+      type: 'dir', dir: '/Users/me/worktrees/api-feature',
+      repo: { identity: match === 'identity' ? 'github.com/acme/api' : 'dir:/Users/me/src/api/.git', commonDir: '/Users/me/src/api/.git', root: '/Users/me/worktrees/api-feature' },
+      suggestion: { name: 'api-feature', scope: { kind: 'repo', identity: 'dir:/Users/me/src/api/.git' } },
+      resolved: match === 'resolved' ? { kind: 'project', projectId: API, rule: { kind: 'repo', identity: 'github.com/acme/api' }, create: null } : { kind: 'none', create: null },
+    } } : undefined)
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('new-project'))
+    fireEvent.click(screen.getByTestId('choose-folder'))
+    await screen.findByText('This repository already belongs to api.')
+    expect((screen.getByTestId('new-continue') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('new-project-form'))
+    expect(b.requests('project_add')).toEqual([])
+  })
+
+  it('a cancelled folder chooser changes nothing', async () => {
+    const b = setup()
+    b.handlers.push(c => (c.call === 'choose_folder' ? { ok: false, cancelled: true } : undefined))
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('new-project'))
+    fireEvent.click(screen.getByTestId('choose-folder'))
+    await waitFor(() => expect(b.of('choose_folder')).toHaveLength(1))
+    expect(screen.getByTestId('chosen-dir').textContent).toBe('No folder chosen')
+    expect(screen.queryByTestId('notice')).toBeNull()
+  })
+
+  it.each(['error', 'cancelled'] as const)('retains the new project form on %s and creates only after a successful retry', async failure => {
+    const b = setup()
+    let fail = true
+    b.handlers.push(c => c.call === 'request' && c.body.type === 'project_add' && fail
+      ? failure === 'cancelled' ? { ok: false, cancelled: true }
+        : { ok: false, error: { code: 'invalid_request', message: 'Project creation failed.', hints: [] } }
+      : undefined)
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('new-project'))
+    fireEvent.click(screen.getByTestId('choose-folder'))
+    await waitFor(() => expect((screen.getByTestId('new-name') as HTMLInputElement).value).toBe('newthing'))
+    fireEvent.change(screen.getByTestId('new-name'), { target: { value: 'my-new-project' } })
+    const dialog = screen.getByRole('dialog', { name: 'New project' })
+    const create = within(dialog).getByRole('button', { name: 'Create project' }) as HTMLButtonElement
+    fireEvent.click(create)
+    await waitFor(() => expect(create.disabled).toBe(false))
+    expect(b.requests('project_add')).toHaveLength(1)
+    expect(screen.getByRole('dialog', { name: 'New project' })).toBe(dialog)
+    expect((within(dialog).getByTestId('new-name') as HTMLInputElement).value).toBe('my-new-project')
+    expect(within(dialog).queryAllByRole('radio')).toEqual([])
+    expect(within(dialog).getByTestId('chosen-dir').textContent).toBe('/Users/me/src/newthing')
+    expect(header()).toBe('api')
+    expect(b.projects.some(p => p.name === 'my-new-project')).toBe(false)
+    if (failure === 'error') expect((await within(dialog).findByRole('alert')).textContent).toContain('Project creation failed.')
+    fail = false
+    fireEvent.click(create)
+    await waitFor(() => expect(header()).toBe('my-new-project'))
+    expect(screen.queryByRole('dialog', { name: 'New project' })).toBeNull()
+    expect(b.projects.find(p => p.name === 'my-new-project')?.entries).toEqual([])
+    expect(b.requests('project_add')).toHaveLength(2)
+    expect(b.of('set_value')).toEqual([])
+    noSecrets(b)
+  })
+})
+
+describe('settings validation', () => {
+  it('cancelling removal preserves the settings form, expanded environment, and initiating control', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('project-settings'))
+    const settings = screen.getByRole('dialog', { name: 'api settings' })
+    fireEvent.change(screen.getByTestId('settings-name'), { target: { value: 'unsaved-project-name' } })
+    const summary = screen.getByText('prod', { selector: '.settings-summary .mono' }).closest('summary')!
+    fireEvent.click(summary)
+    const details = summary.closest('details')!
+    const remove = within(details).getByRole('button', { name: 'Remove' })
+    fireEvent.click(remove)
+    const confirmation = screen.getByRole('alertdialog', { name: 'Remove prod?' })
+    expect(settings.isConnected).toBe(true)
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(remove))
+    expect(screen.getByRole('dialog', { name: 'api settings' })).toBe(settings)
+    expect(details.open).toBe(true)
+    expect((screen.getByTestId('settings-name') as HTMLInputElement).value).toBe('unsaved-project-name')
+    expect(b.requests('env_remove')).toEqual([])
+  })
+
+  it.each([
+    { trigger: 'Rename', input: 'New name', value: 'preview', request: 'env_rename', submit: 'Rename' },
+    { trigger: 'Environment variable…', input: 'Variable for prod', value: 'APP_ENV', request: 'env_update', submit: 'Save' },
+  ])('$trigger keeps a cancelled or denied draft and restores focus when explicitly cancelled', async ({ trigger, input, value, request, submit }) => {
+    const b = setup()
+    let denied = false
+    b.handlers.push(c => c.call === 'request' && c.body.type === request
+      ? denied ? { ok: false, error: { code: 'denied', message: 'Settings approval was denied.', hints: [] } } : { ok: false, cancelled: true }
+      : undefined)
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('project-settings'))
+    const summary = screen.getByText('prod', { selector: '.settings-summary .mono' }).closest('summary')!
+    fireEvent.click(summary)
+    const environment = within(summary.closest('details')!)
+    fireEvent.click(environment.getByRole('button', { name: trigger }))
+    fireEvent.change(environment.getByRole('textbox', { name: input }), { target: { value } })
+    const save = environment.getByRole('button', { name: submit }) as HTMLButtonElement
+    fireEvent.click(save)
+    await waitFor(() => expect(save.disabled).toBe(false))
+    expect(b.requests(request)).toHaveLength(1)
+    expect((environment.getByRole('textbox', { name: input }) as HTMLInputElement).value).toBe(value)
+    denied = true
+    fireEvent.click(save)
+    await waitFor(() => expect(within(screen.getByRole('dialog', { name: 'api settings' })).getByRole('alert').textContent).toContain('Settings approval was denied'))
+    expect((environment.getByRole('textbox', { name: input }) as HTMLInputElement).value).toBe(value)
+    fireEvent.click(environment.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(document.activeElement).toBe(environment.getByRole('button', { name: trigger })))
+    expect(environment.queryByRole('textbox')).toBeNull()
+    noSecrets(b)
+  })
+
+  it('successful environment rename expands its new disclosure and restores the Rename action', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('project-settings'))
+    const summary = screen.getByText('prod', { selector: '.settings-summary .mono' }).closest('summary')!
+    fireEvent.click(summary)
+    const environment = within(summary.closest('details')!)
+    fireEvent.click(environment.getByRole('button', { name: 'Rename' }))
+    fireEvent.change(environment.getByRole('textbox', { name: 'New name' }), { target: { value: 'production' } })
+    fireEvent.click(environment.getByRole('button', { name: 'Rename' }))
+    const renamed = await screen.findByText('production', { selector: '.settings-summary .mono' })
+    const details = renamed.closest('details')!
+    await waitFor(() => expect(document.activeElement).toBe(within(details).getByRole('button', { name: 'Rename' })))
+    expect(details.open).toBe(true)
+    expect(b.requests('env_rename')).toEqual([{ type: 'env_rename', project: { id: API }, from: 'prod', to: 'production' }])
+  })
+
+  it('keeps repository associations read-only, including legacy projects', async () => {
+    const b = setup(x => {
+      x.projects.find(p => p.id === API)!.scopes.push({ kind: 'glob', pattern: '/Users/me/work/*' })
+    })
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('project-settings'))
+    const settings = screen.getByRole('dialog', { name: 'api settings' })
+    expect(within(settings).queryByText('Where this project loads')).toBeNull()
+    expect(within(settings).queryByRole('button', { name: 'Add a folder…' })).toBeNull()
+    expect(within(settings).queryAllByRole('radio')).toEqual([])
+    expect(within(settings).getByRole('textbox', { name: 'Project name' })).toBeTruthy()
+    expect(b.requests('scope_add')).toEqual([])
+    expect(b.requests('scope_remove')).toEqual([])
+    fireEvent.click(within(settings).getByRole('button', { name: 'Done' }))
+    fireEvent.click(screen.getByText('global', { selector: '.project-name' }))
+    await waitFor(() => expect(header()).toBe('global'))
+    expect(screen.getByTestId('project-pane').querySelector('.meta')?.textContent).toBe('')
+    expect(screen.getByTestId('project-pane').querySelector('.scope-label')).toBeNull()
+    expect(document.querySelector('[data-entry="OPENAI_API_KEY"]')).toBeTruthy()
+  })
+
+  it('changes and clears the default environment through a keyboard-accessible select inside settings', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('project-settings'))
+    const trigger = screen.getByRole('combobox', { name: 'Default environment' })
+    expect(trigger.textContent).toBe('staging')
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    const prod = await screen.findByRole('option', { name: 'prod' })
+    act(() => prod.focus())
+    fireEvent.keyDown(prod, { key: 'Enter' })
+    await waitFor(() => expect(b.requests('env_default')).toEqual([{ type: 'env_default', project: { id: API }, env: 'prod' }]))
+    expect(trigger.textContent).toBe('prod')
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    const none = await screen.findByRole('option', { name: 'Always choose an environment' })
+    act(() => none.focus())
+    fireEvent.keyDown(none, { key: 'Enter' })
+    await waitFor(() => expect(b.requests('env_default')[1]).toEqual({ type: 'env_default', project: { id: API }, env: null }))
+    expect(trigger.textContent).toBe('Always choose an environment')
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    const option = await screen.findByRole('option', { name: 'prod' })
+    fireEvent.keyDown(option, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+    expect(screen.getByRole('dialog', { name: 'api settings' })).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
+    expect(b.requests('env_default')).toHaveLength(2)
+    noSecrets(b)
+  })
+
+  it('explains invalid project, environment and injected-variable names at their inputs', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('project-settings'))
+    const describedError = (input: HTMLElement): string | null => {
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      const id = input.getAttribute('aria-describedby')
+      expect(id).toBeTruthy()
+      return document.getElementById(id!)?.textContent ?? null
+    }
+    const projectName = screen.getByTestId('settings-name')
+    fireEvent.change(projectName, { target: { value: 'billing' } })
+    expect(describedError(projectName)).toBe('A project named billing already exists')
+    fireEvent.change(projectName, { target: { value: 'api' } })
+    const summary = screen.getByText('prod', { selector: '.settings-summary .mono' }).closest('summary')!
+    fireEvent.click(summary)
+    const environment = within(summary.closest('details')!)
+    fireEvent.click(environment.getByRole('button', { name: 'Rename' }))
+    const envName = environment.getByRole('textbox', { name: 'New name' })
+    fireEvent.change(envName, { target: { value: 'ALL' } })
+    expect(describedError(envName)).toContain('Lowercase letters')
+    expect((environment.getByRole('button', { name: 'Rename' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(environment.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(environment.getByRole('button', { name: 'Environment variable…' }))
+    const variable = environment.getByRole('textbox', { name: 'Variable for prod' })
+    fireEvent.change(variable, { target: { value: '1INVALID' } })
+    expect(describedError(variable)).toContain('start with a letter or underscore')
+    expect((environment.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(b.requests('project_rename')).toEqual([])
+    expect(b.requests('env_rename')).toEqual([])
+    expect(b.requests('env_update')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('keeps variable editing separate from environment actions and discards a cancelled draft', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('project-settings'))
+    const summary = screen.getByText('prod', { selector: '.settings-summary .mono' }).closest('summary')!
+    fireEvent.click(summary)
+    const environment = within(summary.closest('details')!)
+    fireEvent.click(environment.getByRole('button', { name: 'Environment variable…' }))
+    expect(environment.queryByRole('button', { name: 'Remove' })).toBeNull()
+    expect(environment.queryByRole('button', { name: 'Rename' })).toBeNull()
+    const variable = environment.getByRole('textbox', { name: 'Variable for prod' })
+    expect(document.activeElement).toBe(variable)
+    fireEvent.change(variable, { target: { value: 'DISCARD_ME' } })
+    fireEvent.click(environment.getByRole('button', { name: 'Cancel' }))
+    expect(b.requests('env_update')).toEqual([])
+    fireEvent.click(environment.getByRole('button', { name: 'Environment variable…' }))
+    const reopened = environment.getByRole('textbox', { name: 'Variable for prod' }) as HTMLInputElement
+    expect(reopened.value).toBe('')
+    fireEvent.change(reopened, { target: { value: 'APP_ENV' } })
+    fireEvent.click(environment.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(b.requests('env_update')).toEqual([{ type: 'env_update', project: { id: API }, name: 'prod', inject_as: 'APP_ENV' }]))
+    expect(environment.queryByRole('textbox')).toBeNull()
+    expect(environment.getByRole('button', { name: 'Environment variable…' })).toBeTruthy()
+    noSecrets(b)
+  })
+})
+
+describe('Sessions', () => {
+  it('lists grants and tokens from grants_list, revokes one, and locks after a confirmation', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    const sessionsEntry = within(screen.getByTestId('sessions-entry'))
+    expect(sessionsEntry.getByText('Sessions')).toBeTruthy()
+    expect(sessionsEntry.getByTitle('2 active sessions').textContent).toBe('2')
+    fireEvent.click(screen.getByTestId('sessions-entry'))
+    await waitFor(() => expect(b.requests('grants_list').length).toBeGreaterThan(0))
+    const token = document.querySelector('[data-token="t-1"]')!
+    expect(token.textContent).toContain('claude (4242)')
+    expect(token.textContent).toContain('calls itself “claude: fix tests”')
+    expect(token.textContent).toContain('until claude (4242) exits')
+    expect(token.textContent).toContain('bound to claude (4242) /Users/me/.local/share/claude/versions/2.1.319')
+    const t = new Date(NOW + 3_600_000)
+    const hm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`
+    expect(document.querySelector('[data-grant="g-1"]')!.textContent).toContain(`until ${hm} · approved from secrets ← zsh ← iTerm2`)
+    expect(screen.getByRole('button', { name: 'Revoke run approval for api [staging]' })).toBeTruthy()
+    fireEvent.click(within(token as HTMLElement).getByRole('button', { name: 'Revoke token for claude (4242), api [staging]' }))
+    await waitFor(() => expect(b.requests('grant_revoke')).toEqual([{ type: 'grant_revoke', id: 't-1' }]))
+    await waitFor(() => expect(document.querySelector('[data-token]')).toBeNull())
+    fireEvent.click(screen.getByTestId('lock'))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Lock' }))
+    await waitFor(() => expect(b.requests('lock')).toEqual([{ type: 'lock' }]))
+    await waitFor(() => expect(document.querySelector('[data-grant], [data-token]')).toBeNull())
+    expect(screen.queryByTestId('notice')).toBeNull()
+  })
+})
+
+describe('whole-window states', () => {
+  it('no vault: the setup screen; Choose a passphrase… is native and the page only learns the outcome', async () => {
+    const b = setup(x => { x.status = status({ vaultExists: false, vaultFormat: null, grants: [], tokens: [] }); x.projects = [] })
+    await waitFor(() => screen.getByTestId('setup'))
+    expect(screen.queryByRole('complementary')).toBeNull()
+    fireEvent.click(screen.getByTestId('setup-start'))
+    await waitFor(() => screen.getByTestId('empty-vault'))
+    expect(b.of('setup')).toEqual([{ call: 'setup' }])
+    expect(screen.queryByTestId('notice')).toBeNull()
+    noSecrets(b)
+  })
+
+  it('a format-1 vault: the migration notice pointing to secrets migrate', async () => {
+    setup(x => { x.status = status({ vaultFormat: 1 }) })
+    await waitFor(() => screen.getByTestId('migration'))
+    expect(screen.getByText('secrets migrate')).toBeTruthy()
+  })
+
+  it('the agent down with no saved command: "Start it once from a terminal: secrets window"', async () => {
+    const b = setup(x => {
+      x.handlers.push(c => (c.call === 'request' && c.body.type === 'status'
+        ? { ok: false, error: { code: 'agent_unavailable', message: 'the agent is not running; start it once from a terminal: secrets window', hints: ['secrets window'] } }
+        : undefined))
+    })
+    await waitFor(() => screen.getByTestId('agent-down'))
+    expect(screen.getByTestId('agent-down').textContent).toContain('Start it once from a terminal: secrets window')
+    b.handlers.length = 0
+    b.emit({ event: 'agent', state: 'up' })
+    await waitFor(() => expect(header()).toBe('api'))
+  })
+
+  it('the approval overlay blocks the page while the host waits for an approval', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    b.emit({ event: 'approval', state: 'waiting' })
+    expect(screen.getByTestId('approval').textContent).toContain('Authenticating')
+    b.emit({ event: 'approval', state: 'done' })
+    expect(screen.queryByTestId('approval')).toBeNull()
+  })
+})
+
+describe('saved values and authentication secrets stay native', () => {
+  it('after reveal, copy, a draft save and a sessions round trip, stored values never appear in the DOM or replies', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
+    fireEvent.click(document.querySelector('[data-reveal="PSQL_URL"]')!)
+    fireEvent.click(document.querySelector('[data-copy="PSQL_URL"]')!)
+    await waitFor(() => expect(b.of('copy').length + b.of('reveal').length).toBeGreaterThan(0))
+    fireEvent.click(screen.getByTestId('add-secret'))
+    fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'STRIPE_KEY' } })
+    await submitAddedSecret()
+    await waitFor(() => expect(b.of('set_value')).toHaveLength(1))
+    fireEvent.click(screen.getByTestId('sessions-entry'))
+    await waitFor(() => expect(b.requests('grants_list').length).toBeGreaterThan(0))
+    expect(b.nativeSaw).toContain(FAKE_VALUE)
+    expect(b.nativeSaw).toContain(DRAFT_VALUE)
+    noSecrets(b)
+    // After the draft closes, only metadata fields remain.
+    for (const el of Array.from(document.querySelectorAll('input, textarea'))) {
+      expect(el.getAttribute('type')).not.toBe('password')
+      expect(el.getAttribute('spellcheck')).toBe('false')
+      expect(el.getAttribute('autocomplete')).toBe('off')
+    }
+  })
+})

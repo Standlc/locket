@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.tmp-dist/
+*.log
+.DS_Store
+/docs/
+.env*
+# Native build output (rebuilt by each build.sh; the generated src/native/*-hashes.ts and the snapshots are committed)
+native/spike/.build/
+native/spike/bin/
+native/helper/.build/
+native/helper/bin/
+native/window/.build/
+native/window/bin/
+packages/*/bin/
+packages/*/app/

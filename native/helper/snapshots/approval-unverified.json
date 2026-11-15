@@ -1,0 +1,25 @@
+{
+  "panel": {
+    "kind": "approval",
+    "op": "run",
+    "title": "Run npm test with 3 secrets",
+    "project": "api",
+    "env": "staging",
+    "names": [
+      "DATABASE_URL",
+      "STRIPE_KEY",
+      "SESSION_SECRET"
+    ],
+    "missing": [
+      "SENTRY_DSN"
+    ],
+    "command": "npm test",
+    "cwd": "~/code/acme/api",
+    "chain": [],
+    "verified": false,
+    "agent": null,
+    "durations": [],
+    "maxMinutes": 720,
+    "whyUnverified": "the native helper could not read the calling process"
+  }
+}

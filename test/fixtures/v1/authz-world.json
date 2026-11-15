@@ -1,0 +1,446 @@
+{
+  "about": "the 0.3.0 authz-matrix world: repos acme/app and acme/other, path:/work/scratch, any, MULTI and PAIR on several rules, same-name DB_URL/SENTRY_DSN/LEGACY, an all value, prod and dr protected, defaults repo:A and repo:B → dev",
+  "passphrase": "matrix: correct horse battery",
+  "records": {
+    "DB_A": "224bd14b-1ae3-4fc4-84e2-67cd4581eca2",
+    "DB_B": "69d614e3-cdb8-4f7d-82fe-083a586bac6c",
+    "SHARED": "f3a7ab87-b481-4c4a-b4eb-85f9285a1e94",
+    "SCRATCH": "65b94c38-0841-4f91-8d25-2bbb4e707292",
+    "API": "520823db-2429-4d06-92fa-fc3dc30afbd6",
+    "STRIPE": "e8cc31bc-a0a9-438e-98fc-ffd6050cfea3",
+    "BTOK": "a2090f6e-1d5c-4aeb-a155-f0c1a6191765",
+    "SENTRY_A": "cb1a7fae-27b4-4f36-a999-2dcc49836bdc",
+    "SENTRY_B": "a76ff061-f5fa-4e38-b04c-8bb8957b99e2",
+    "MULTI": "111ad553-6570-487b-a8d9-e82d2083c569",
+    "PAIR": "06eb3f49-53f2-4e8d-85bf-f5c1366f7fa7",
+    "LEGACY_1": "a6951fea-9e73-4307-b8aa-a4bda7df998f",
+    "LEGACY_2": "068a190c-0ccd-4719-9e73-e2c4b259381e"
+  },
+  "plaintexts": {
+    "224bd14b-1ae3-4fc4-84e2-67cd4581eca2": {
+      "dev": "DB_A:dev",
+      "prod": "DB_A:prod"
+    },
+    "69d614e3-cdb8-4f7d-82fe-083a586bac6c": {
+      "dev": "DB_B:dev"
+    },
+    "f3a7ab87-b481-4c4a-b4eb-85f9285a1e94": {
+      "all": "SHARED:all"
+    },
+    "65b94c38-0841-4f91-8d25-2bbb4e707292": {
+      "dev": "SCRATCH:dev"
+    },
+    "520823db-2429-4d06-92fa-fc3dc30afbd6": {
+      "dev": "API:dev",
+      "staging": "API:staging"
+    },
+    "e8cc31bc-a0a9-438e-98fc-ffd6050cfea3": {
+      "dev": "STRIPE:dev",
+      "prod": "STRIPE:prod"
+    },
+    "a2090f6e-1d5c-4aeb-a155-f0c1a6191765": {
+      "dev": "BTOK:dev"
+    },
+    "cb1a7fae-27b4-4f36-a999-2dcc49836bdc": {
+      "dev": "SENTRY_A:dev"
+    },
+    "a76ff061-f5fa-4e38-b04c-8bb8957b99e2": {
+      "dev": "SENTRY_B:dev"
+    },
+    "111ad553-6570-487b-a8d9-e82d2083c569": {
+      "dev": "MULTI:dev"
+    },
+    "06eb3f49-53f2-4e8d-85bf-f5c1366f7fa7": {
+      "dev": "PAIR:dev"
+    },
+    "a6951fea-9e73-4307-b8aa-a4bda7df998f": {
+      "dev": "LEGACY_1:dev"
+    },
+    "068a190c-0ccd-4719-9e73-e2c4b259381e": {
+      "dev": "LEGACY_2:dev",
+      "prod": "LEGACY_2:prod"
+    }
+  },
+  "repoAt": {
+    "/work": null,
+    "/work/app": "github.com/acme/app",
+    "/work/app/packages/api": "github.com/acme/app",
+    "/work/app/packages/api/src": "github.com/acme/app",
+    "/work/scratch": null
+  },
+  "vault": {
+    "format": 1,
+    "id": "8a0eb0c1-b6e7-4bcd-bf6d-8358bec86be4",
+    "created_at": "2026-06-01T09:00:00.000Z",
+    "revision": 1,
+    "protectors": [
+      {
+        "type": "passphrase",
+        "kdf": "scrypt",
+        "N": 1024,
+        "r": 8,
+        "p": 1,
+        "salt": "Cg2qG3AES3yz3nBJ44hETA==",
+        "wrapped": {
+          "nonce": "Yt5ygybU0ZxYs4V6",
+          "ct": "B60WpzkztmD2esm6FJYfdVfqtTsBCgPxgXpXnIImr7SzE3vja0uwW0ISYhvrhneP"
+        }
+      }
+    ],
+    "identity": {
+      "public_key": "4HFM4LlXFyuBOHdLkiTOk0WrHs0q/OWIMhrE3TN9mCI=",
+      "private_key": {
+        "nonce": "jL9FtvKgaEw9JLa9",
+        "ct": "Esy4KmZptEzktwqMRJwRcIULtY4/nAr5Qi+f3XhhrVqB8CG7NnxF1HLmL+etYwrv",
+        "updated_at": "2026-06-01T09:00:00.000Z"
+      }
+    },
+    "environments": [
+      {
+        "name": "dev",
+        "protected": false
+      },
+      {
+        "name": "staging",
+        "protected": false
+      },
+      {
+        "name": "prod",
+        "protected": true
+      },
+      {
+        "name": "qa",
+        "protected": false
+      },
+      {
+        "name": "dr",
+        "protected": true
+      }
+    ],
+    "secrets": [
+      {
+        "id": "224bd14b-1ae3-4fc4-84e2-67cd4581eca2",
+        "name": "DB_URL",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/app"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "ZZ6qxvrgt+XgIw+v",
+            "ct": "4tonKbdcjix6jGTCvbSK5OQLGjiMau1p",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "prod": {
+            "nonce": "sbR5YAKG+BtkDbUF",
+            "ct": "k7/fhzCUv336cRiSW6fqmdA9EvzZ04tiVw==",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "69d614e3-cdb8-4f7d-82fe-083a586bac6c",
+        "name": "DB_URL",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/other"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "TMNABLuxdcOKvaXK",
+            "ct": "Tebtvy8WZEEKZKKNCteVdyMrKJ0qVwdX",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "f3a7ab87-b481-4c4a-b4eb-85f9285a1e94",
+        "name": "SHARED",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "any"
+          }
+        ],
+        "values": {
+          "all": {
+            "nonce": "Cke7BOBvvI0kO8ZQ",
+            "ct": "DSivSA1/H8b40xjVPbB7xo8UjbU6ejsVW+A=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "65b94c38-0841-4f91-8d25-2bbb4e707292",
+        "name": "SCRATCH_TOKEN",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "path",
+            "dir": "/work/scratch"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "PlD1qWBQ3iTK4WtU",
+            "ct": "xdNLUbIcwd9tzy0as8Z58ykCaGGBcsjsRhaJ",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "520823db-2429-4d06-92fa-fc3dc30afbd6",
+        "name": "API_TOKEN",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/app"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "ucPqF2Ij5bBUyD7T",
+            "ct": "ft/pL545iRTPk9sNfCzNrD46JrruPcA=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "staging": {
+            "nonce": "BHb+I0f6mz8WNl0z",
+            "ct": "S611xe4hrRvmp8Z4QDkVvHcN9Rfqzy2+Po80",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "e8cc31bc-a0a9-438e-98fc-ffd6050cfea3",
+        "name": "STRIPE_KEY",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/app"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "gy/pIGaZjZm0YW3e",
+            "ct": "/3l5y+DcB6wXEqvFBh9nZVY7rygdjrhzhCk=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "prod": {
+            "nonce": "6JacWqpiGIN5LSrX",
+            "ct": "/928NavplRwK/hwLHN09ecnYIsWH1GOe5nhF",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "a2090f6e-1d5c-4aeb-a155-f0c1a6191765",
+        "name": "B_TOKEN",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/other"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "iechjvOtD1mQ0Iq1",
+            "ct": "bSpu4at58hNSyU8i0MUkb7wi9DwnGVlp",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "cb1a7fae-27b4-4f36-a999-2dcc49836bdc",
+        "name": "SENTRY_DSN",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/app"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "wNmh12uR2cD5wq/W",
+            "ct": "eNuRq6iaTtQitG3GrEkpZKh1lVqSVMYZok8+Lg==",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "a76ff061-f5fa-4e38-b04c-8bb8957b99e2",
+        "name": "SENTRY_DSN",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/other"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "4DMtZTE/SS1sEU2q",
+            "ct": "KUwW4sTskWIfd2h7vaw1Fplq+9x26wF9ipPW6w==",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "111ad553-6570-487b-a8d9-e82d2083c569",
+        "name": "MULTI",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/app"
+          },
+          {
+            "kind": "path",
+            "dir": "/work/app"
+          },
+          {
+            "kind": "path",
+            "dir": "/work/app/packages/api"
+          },
+          {
+            "kind": "path",
+            "dir": "/work/app/packages/api/src"
+          },
+          {
+            "kind": "glob",
+            "pattern": "/work/app/**"
+          },
+          {
+            "kind": "path",
+            "dir": "/work"
+          },
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/other"
+          },
+          {
+            "kind": "path",
+            "dir": "/work/scratch"
+          },
+          {
+            "kind": "any"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "Sp2VVG7ETokXN3IP",
+            "ct": "0khbEOeyHimhUZ5QmM2hd69xGCfuJh4RIg==",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "06eb3f49-53f2-4e8d-85bf-f5c1366f7fa7",
+        "name": "PAIR",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/app"
+          },
+          {
+            "kind": "path",
+            "dir": "/work/scratch"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "hFjubfxJnaXMSRpC",
+            "ct": "Q9tcYyeZtpoHp6SqlfF7htgH6fm/xZve",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "a6951fea-9e73-4307-b8aa-a4bda7df998f",
+        "name": "LEGACY",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "repo",
+            "identity": "github.com/acme/app"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "+QbITpz340RJqthK",
+            "ct": "eyb1HJ6p1wono7kOhZdSEGVHcW6fpWRfTXd9+A==",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      },
+      {
+        "id": "068a190c-0ccd-4719-9e73-e2c4b259381e",
+        "name": "LEGACY",
+        "kind": "value",
+        "scopes": [
+          {
+            "kind": "path",
+            "dir": "/work/app"
+          }
+        ],
+        "values": {
+          "dev": {
+            "nonce": "fch35MM3EdlNgQXB",
+            "ct": "VZnB/ZrxWe8L/niAt46uAULcqbRplIX4omZutQ==",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          },
+          "prod": {
+            "nonce": "69gAd5gUynf59Kj4",
+            "ct": "uCLsDjkMIbvBYY4mShKfj/Rdi314GtTp/5MVRVU=",
+            "updated_at": "2026-06-01T09:00:00.000Z"
+          }
+        },
+        "created_at": "2026-06-01T09:00:00.000Z"
+      }
+    ],
+    "defaults": [
+      {
+        "scope": {
+          "kind": "repo",
+          "identity": "github.com/acme/app"
+        },
+        "env": "dev"
+      },
+      {
+        "scope": {
+          "kind": "repo",
+          "identity": "github.com/acme/other"
+        },
+        "env": "dev"
+      }
+    ],
+    "settings": {
+      "lock_on_sleep": true,
+      "agent_idle_minutes": 30,
+      "clipboard_clear_seconds": 30
+    },
+    "mac": "geBQIU4+5P0TH8IFs8npwMAGbpCn+zaY2BwDlJVTrFc="
+  }
+}

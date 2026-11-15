@@ -1,0 +1,7 @@
+{"bundle":"/Users/stanislasdelacomble/me/load-secrets/native/spike-window/.build/bare","bundleId":"com.load-secrets.window-spike-bare","event":"serving","loaded":true,"name":"ls-window-spike","pid":61762,"ppid":59873,"socket":"/tmp/lsN0Wq/home/window.sock","visible":false}
+{"api":"NSApp.activate() + window.makeKeyAndOrderFront","called":false,"event":"activate","isActiveBefore":false,"reason":"show"}
+{"context":{"cwd":"/Users/me/src/billing","project":null,"repo":null},"event":"show","peerPid":61790,"selection":{"project":"billing"}}
+{"api":"NSApp.activate() + window.makeKeyAndOrderFront","called":false,"event":"activate","isActiveBefore":false,"reason":"show"}
+{"context":{"cwd":"/private/tmp","project":"api","repo":null},"event":"show","peerPid":61805,"selection":{"project":"api"}}
+{"api":"NSApp.activate() + window.makeKeyAndOrderFront","called":false,"event":"activate","isActiveBefore":false,"reason":"show"}
+{"context":{"cwd":"/Users/me/src/newthing","project":null,"repo":null},"event":"show","peerPid":61829,"selection":{"create":{"name":"newthing","scope":"repo:github.com/acme/newthing"}}}

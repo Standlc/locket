@@ -1,0 +1,333 @@
+/**
+ * The main area for one project, existing or draft: header (name, default environment, settings), the
+ * environment tabs, the entries and `+ Add secret`. Adding an environment saves it immediately. A CLI-suggested
+ * project can be created explicitly, with its first environment, or with its first secret.
+ */
+import { useId, useRef, useState } from 'react'
+import type { EntrySummary, ProjectSummary } from '../../protocol.js'
+import type { Environment, ScopeRule } from '../../types.js'
+import { ENV_NAME_RE, NAME_RE, PROJECT_NAME_RE, RESERVED_ENV_NAMES, RESERVED_NAME_PREFIX } from '../../types.js'
+import type { Actions } from './App.js'
+import { Confirm, Dialog, Menu, Tip, plainInput } from './Parts.js'
+import { CopyEntry, EditEntry, RenameEntry } from './EntryDialogs.js'
+import { ProjectSettings } from './ProjectSettings.js'
+import { PasswordInput, secretValueProblem } from './PasswordInput.js'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Badge } from '@/components/ui/badge'
+import { controlFocus } from '@/lib/utils'
+import { Eye, MoreHorizontal, Plus, Settings2 } from 'lucide-react'
+
+export interface PaneProject {
+  key: string
+  id: string | null
+  name: string
+  scopes: ScopeRule[]
+  environments: Environment[]
+  default_env: string | null
+  entries: EntrySummary[]
+}
+
+export function entryNameProblem(name: string): string | null {
+  if (name.length === 0) return 'Enter a name'
+  if (!NAME_RE.test(name)) return 'Letters, digits and _, not starting with a digit'
+  if (name.startsWith(RESERVED_NAME_PREFIX)) return `Names starting with ${RESERVED_NAME_PREFIX} are reserved`
+  return null
+}
+
+export function envNameProblem(name: string, taken: readonly string[]): string | null {
+  if (name.length === 0) return 'Enter a name'
+  if (!ENV_NAME_RE.test(name)) return 'Lowercase letters, digits, - and _ (up to 32)'
+  if (RESERVED_ENV_NAMES.includes(name)) return `“${name}” is reserved`
+  if (taken.includes(name)) return `${name} already exists`
+  return null
+}
+
+export function projectNameProblem(name: string, projects: readonly { name: string }[]): string | null {
+  if (name.length === 0) return 'Enter a name'
+  if (!PROJECT_NAME_RE.test(name)) return 'Letters, digits, . _ - and / between parts'
+  if (projects.some(p => p.name.toLowerCase() === name.toLowerCase())) return `A project named ${name} already exists`
+  return null
+}
+
+export function ProjectPane(props: {
+  project: PaneProject
+  projects: ProjectSummary[]
+  tab: string | null
+  busy: boolean
+  actions: Actions
+  onTab: (env: string) => void
+  onRenameDraft: (name: string) => void
+  onDiscardDraft: () => void
+  onCreated: (id: string, env?: string) => void
+}): React.JSX.Element {
+  const { project, busy, actions } = props
+  const isDraftProject = project.id === null
+  const envNames = project.environments.map(e => e.name)
+  const showDefaultEnvironment = envNames.length > 1
+  const allTabs = envNames
+  const current = props.tab !== null && allTabs.includes(props.tab)
+    ? props.tab
+    : (project.default_env !== null && envNames.includes(project.default_env) ? project.default_env : allTabs[0] ?? 'prod')
+  const [addingEnv, setAddingEnv] = useState(false)
+  const [envDraft, setEnvDraft] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [settings, setSettings] = useState(false)
+  const tabId = useId()
+  const pendingEnvFocus = useRef<string | null>(null)
+  const addEnvButton = useRef<HTMLButtonElement>(null)
+  const nameProblem = isDraftProject ? projectNameProblem(project.name, props.projects) : null
+  const envProblem = envDraft.length > 0 ? envNameProblem(envDraft.trim(), allTabs) : null
+
+  const inTab = project.entries.filter(e => e.env === current)
+  const target = { projectId: project.id, env: current, createEnv: false }
+
+  const addEnv = async (): Promise<void> => {
+    const name = envDraft.trim()
+    if (busy || nameProblem !== null || envNameProblem(name, allTabs) !== null) return
+    const response = await actions.request({ type: 'env_add', name,
+      ...(project.id === null ? { create: { project: { name: project.name, scopes: project.scopes } } } : { project: { id: project.id } }),
+    })
+    if (response?.type !== 'project') return
+    pendingEnvFocus.current = name
+    setAddingEnv(false)
+    setEnvDraft('')
+    props.onCreated(response.project.id, name)
+  }
+
+  return (
+    <section className="pane" data-testid="project-pane" data-project={project.name} data-draft={isDraftProject || undefined}>
+      <header className="pane-head">
+        {isDraftProject && <div className="eyebrow">New project</div>}
+        {isDraftProject ? (
+          <div className="draft-head">
+            <Input className={`title-input${nameProblem ? ' invalid' : ''}`} aria-label="Project name" value={project.name}
+              aria-invalid={nameProblem !== null} aria-describedby={nameProblem !== null ? `${tabId}-project-error` : undefined}
+              onChange={e => props.onRenameDraft(e.target.value.trim())} {...plainInput} data-testid="draft-name" />
+            {nameProblem !== null && <div className="field-error" id={`${tabId}-project-error`}>{nameProblem}</div>}
+          </div>
+        ) : (
+          <div className="title-row">
+            <h1 data-testid="project-name">{project.name}</h1>
+            <div className="project-toolbar">
+              <Button type="button" variant="outline" onClick={event => { event.currentTarget.focus(); setSettings(true) }} disabled={busy} aria-label="Project settings" aria-haspopup="dialog"
+                data-testid="project-settings"><Settings2 aria-hidden="true" /><span>Settings</span></Button>
+              <Button type="button" disabled={busy} onClick={event => { event.currentTarget.focus(); setAdding(true) }} aria-haspopup="dialog" data-testid="add-secret"><Plus aria-hidden="true" />Add secret</Button>
+            </div>
+          </div>
+        )}
+        <div className="meta">
+          {!isDraftProject && showDefaultEnvironment && (
+            <Tip content={project.default_env !== null ? 'Default environment for secrets run' : 'No default environment. Choose one in Settings or pass --env to secrets run.'}>
+              <Badge variant="secondary" tabIndex={0} className={`default-env-badge ${controlFocus}`} data-testid="default-env">
+                {project.default_env ?? 'No default'}
+              </Badge>
+            </Tip>
+          )}
+        </div>
+      </header>
+
+      <div className="environment-bar">
+      <div className="tabs" role="tablist" aria-label="Environments">
+        {allTabs.map(env => (
+          <button key={env} type="button" className="nav-item" role="tab" aria-selected={env === current} aria-label={env}
+            id={`${tabId}-${env}`} aria-controls={`${tabId}-panel`} tabIndex={env === current ? 0 : -1}
+            onClick={() => props.onTab(env)} data-env={env}
+            onKeyDown={e => {
+              const index = allTabs.indexOf(env)
+              const next = e.key === 'ArrowRight' ? (index + 1) % allTabs.length
+                : e.key === 'ArrowLeft' ? (index + allTabs.length - 1) % allTabs.length
+                : e.key === 'Home' ? 0 : e.key === 'End' ? allTabs.length - 1 : -1
+              if (next < 0) return
+              e.preventDefault()
+              const target = allTabs[next]
+              if (target) props.onTab(target)
+              e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
+            }}>
+            {env}<span className="tab-count" aria-hidden="true">{project.entries.filter(e => e.env === env).length}</span>
+            {showDefaultEnvironment && env === project.default_env && <span className="tab-default" title="Default environment" aria-hidden="true" />}
+          </button>
+        ))}
+      </div>
+        <Button ref={addEnvButton} type="button" variant="ghost" size="sm" className="tab-plus" aria-label="Add an environment" aria-haspopup="dialog" disabled={busy || nameProblem !== null}
+          onClick={event => { event.currentTarget.focus(); pendingEnvFocus.current = null; setEnvDraft(''); setAddingEnv(true) }} data-testid="add-env"><Plus aria-hidden="true" /><span>Environment</span></Button>
+      </div>
+
+      {addingEnv && (
+        <Dialog title="Add an environment"
+          onClose={() => { if (!busy) { setAddingEnv(false); setEnvDraft('') } }}
+          onCloseFocusTarget={() => {
+            const name = pendingEnvFocus.current
+            pendingEnvFocus.current = null
+            // Creating a CLI-suggested project remounts this pane; resolve its newly mounted tab at close time.
+            return (name === null ? null : Array.from(document.querySelectorAll<HTMLElement>('[role="tab"][data-env]'))
+              .find(tab => tab.dataset.env === name)) ?? addEnvButton.current
+          }}>
+          <form className="form" aria-busy={busy} onSubmit={event => { event.preventDefault(); void addEnv() }}>
+            <div className="modal-body">
+              <label className="field">
+                <span>New environment</span>
+                <Input aria-label="New environment" placeholder="development" value={envDraft} disabled={busy}
+                  aria-invalid={envProblem !== null} aria-describedby={[isDraftProject ? `${tabId}-env-hint` : '', envProblem !== null ? `${tabId}-env-error` : ''].filter(Boolean).join(' ') || undefined}
+                  onChange={event => setEnvDraft(event.target.value)} {...plainInput} data-testid="new-env-input" />
+              </label>
+              {envProblem !== null && <div className="field-error" id={`${tabId}-env-error`}>{envProblem}</div>}
+              {isDraftProject && <p className="field-hint" id={`${tabId}-env-hint`}>Creates {project.name} and this environment.</p>}
+            </div>
+            <div className="modal-actions">
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => { setAddingEnv(false); setEnvDraft('') }}>Cancel</Button>
+              <Button type="submit" disabled={busy || nameProblem !== null || envNameProblem(envDraft.trim(), allTabs) !== null}>Add</Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+
+      <div className="tab-body" role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${current}`} tabIndex={0}>
+        {inTab.length > 0 ? (
+          <div className="secrets-table">
+          <ul className="entries" data-testid="entries">
+            {inTab.map(e => (
+              <EntryRow key={e.id} entry={e} project={project} projects={props.projects} busy={busy} actions={actions} />
+            ))}
+          </ul>
+          </div>
+        ) : (
+          <div className="empty-tab" data-testid="empty-tab">
+            <h2>{`Add your first secret to ${current}`}</h2>
+            {isDraftProject && <p>This project hasn’t been saved yet. Add a secret to create it.</p>}
+            <Button type="button" variant={isDraftProject ? 'default' : 'outline'} disabled={busy || nameProblem !== null}
+              aria-haspopup="dialog" data-testid={isDraftProject ? 'add-secret' : undefined}
+              onClick={event => { event.currentTarget.focus(); setAdding(true) }}><Plus aria-hidden="true" />{isDraftProject ? 'Add secret' : 'Add a secret'}</Button>
+            {isDraftProject && <div className="row-actions empty-secondary-actions">
+              <Button type="button" variant="ghost" disabled={busy || nameProblem !== null} data-testid="create-empty-project"
+                onClick={async () => {
+                  const res = await actions.request({ type: 'project_add', name: project.name, scopes: project.scopes })
+                  if (res?.type === 'project') props.onCreated(res.project.id)
+                }}>Create project</Button>
+              <Button type="button" variant="ghost" disabled={busy} onClick={props.onDiscardDraft}>Discard</Button>
+            </div>}
+          </div>
+        )}
+        {adding && (
+          <Dialog title="Add a secret" showClose={false} onClose={() => { if (!busy) setAdding(false) }}>
+          <AddSecret
+            env={current} existing={inTab.map(e => e.name)} busy={busy} blocked={nameProblem}
+            onCancel={() => setAdding(false)}
+            onSave={async (name, notes, value) => {
+              const ok = await actions.saveValue(target, { name, kind: 'value', notes: notes || undefined, value, replace: false })
+              if (ok) setAdding(false)
+            }}
+          />
+          </Dialog>
+        )}
+      </div>
+
+      {settings && project.id !== null && (
+        <ProjectSettings project={project as PaneProject & { id: string }} projects={props.projects} busy={busy} actions={actions}
+          onClose={() => setSettings(false)} />
+      )}
+    </section>
+  )
+}
+
+function AddSecret(props: {
+  env: string
+  existing: string[]
+  busy: boolean
+  /** The draft project's name problem: nothing can be saved until it is fixed. */
+  blocked: string | null
+  onCancel: () => void
+  onSave: (name: string, notes: string, value: string) => Promise<void>
+}): React.JSX.Element {
+  const [name, setName] = useState('')
+  const [notes, setNotes] = useState('')
+  const [value, setValue] = useState('')
+  const valueProblem = secretValueProblem(value)
+  const valueId = useId()
+  const errorId = useId()
+  const problem = entryNameProblem(name) ?? (props.existing.includes(name) ? `${name} already exists in ${props.env}; use Edit to change it` : null)
+  const save = (): void => {
+    if (!props.busy && problem === null && props.blocked === null && valueProblem === null) void props.onSave(name, notes.trim(), value)
+  }
+  return (
+    <form className="form add-form" data-testid="add-form" onSubmit={e => { e.preventDefault(); save() }}>
+      <div className="add-fields" role="group" aria-label="Secret">
+        <div className="add-field">
+          <Input autoFocus className="mono ui-bg-transparent ui-px-0 focus-visible:ui-ring-0" aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={props.busy} onChange={e => setName(e.target.value)} {...plainInput}
+            aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? errorId : undefined} data-testid="add-name" />
+          {name.length > 0 && problem !== null && <div className="field-error" id={errorId}>{problem}</div>}
+        </div>
+        <div className="add-field">
+          <PasswordInput id={valueId} className="mono ui-bg-transparent ui-px-0 focus-visible:ui-ring-0" aria-label="Value" value={value} disabled={props.busy} placeholder="Secret value"
+            onChange={event => setValue(event.target.value)} data-testid="add-value"
+            aria-invalid={value.length > 0 && valueProblem !== null}
+            aria-describedby={value.length > 0 && valueProblem !== null ? `${valueId}-error` : undefined} />
+          {value.length > 0 && valueProblem !== null && <div className="field-error" id={`${valueId}-error`}>{valueProblem}</div>}
+        </div>
+      </div>
+      <Input className="ui-bg-transparent ui-px-2.5 focus-visible:ui-ring-0" aria-label="Notes" placeholder="Notes (optional)" value={notes} disabled={props.busy} onChange={e => setNotes(e.target.value)} {...plainInput} data-testid="add-notes" />
+      <div className="row-actions end">
+        <Button type="button" variant="ghost" size="sm" disabled={props.busy} onClick={props.onCancel} data-testid="add-cancel">Cancel</Button>
+        <Button type="submit" size="sm" disabled={props.busy || problem !== null || props.blocked !== null || valueProblem !== null} data-testid="add-enter-value">Save secret</Button>
+      </div>
+    </form>
+  )
+}
+
+function EntryRow({ entry, project, projects, busy, actions }: {
+  entry: EntrySummary
+  project: PaneProject
+  projects: ProjectSummary[]
+  busy: boolean
+  actions: Actions
+}): React.JSX.Element {
+  const [menu, setMenu] = useState(false)
+  const [dialog, setDialog] = useState<'edit' | 'rename' | 'remove' | 'copy' | null>(null)
+  const id = project.id as string
+  return (
+    <li className="entry" data-entry={entry.name}>
+      <div className="entry-main">
+        <div className="entry-label">
+        <div className="entry-name-row">
+          <div className="entry-name mono" title={entry.name}>{entry.name}</div>
+        </div>
+        {entry.notes && <div className="entry-notes" title={entry.notes}>{entry.notes}</div>}
+        {entry.masking === 'too_short' && <span className="masking-note" title="Shorter than 8 bytes: secrets run cannot mask it in output">Short value · output masking unavailable</span>}
+        </div>
+      </div>
+      <Tip content="Reveal value"><Button type="button" variant="ghost" size="icon" className="entry-reveal" disabled={busy} data-reveal={entry.name} aria-label={`Reveal ${entry.name}`}
+        onClick={e => actions.reveal(id, entry.env, entry.name, e.currentTarget.getBoundingClientRect())}><Eye aria-hidden="true" /></Button></Tip>
+      <div className="entry-value">
+        <Button type="button" variant="ghost" className="entry-copy" disabled={busy} data-copy={entry.name} aria-label={`Copy ${entry.name}`}
+          onClick={() => actions.copy(id, entry.env, entry.name)}>
+          <span className="entry-copy-mask" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <span key={i}>•</span>)}</span>
+          <span className="entry-copy-label" aria-hidden="true">Click to copy</span>
+        </Button>
+      </div>
+      <div className="entry-actions">
+        <Menu open={menu} onOpenChange={setMenu} tooltip="More actions"
+          trigger={<Button type="button" variant="ghost" size="icon" aria-label={`More for ${entry.name}`} disabled={busy}
+            data-more={entry.name}><MoreHorizontal aria-hidden="true" /></Button>}
+          items={[
+              { label: 'Edit…', onSelect: () => setDialog('edit') },
+              { label: 'Rename…', onSelect: () => setDialog('rename') },
+              { label: 'Copy to…', onSelect: () => setDialog('copy') },
+              { label: 'Remove…', danger: true, onSelect: () => setDialog('remove') },
+            ]} />
+      </div>
+      {dialog === 'edit' && <EditEntry entry={entry} projectId={id} projectName={project.name} busy={busy} actions={actions} onClose={() => setDialog(null)} />}
+      {dialog === 'rename' && <RenameEntry entry={entry} projectId={id} existing={project.entries.filter(x => x.env === entry.env).map(x => x.name)}
+        busy={busy} actions={actions} onClose={() => setDialog(null)} />}
+      {dialog === 'copy' && <CopyEntry entry={entry} project={project} projects={projects} busy={busy} actions={actions} onClose={() => setDialog(null)} />}
+      {dialog === 'remove' && (
+        <Confirm title={`Remove ${entry.name}?`} action="Remove" danger
+          body={<p>This removes {entry.name} from {project.name} [{entry.env}]. Other environments keep their own {entry.name}.</p>}
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            setDialog(null)
+            void actions.request({ type: 'remove', project: { id }, env: entry.env, name: entry.name })
+          }} />
+      )}
+    </li>
+  )
+}

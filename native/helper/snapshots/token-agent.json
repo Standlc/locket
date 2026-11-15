@@ -1,0 +1,68 @@
+{
+  "panel": {
+    "kind": "token",
+    "project": "api",
+    "env": "staging",
+    "names": [
+      "PSQL_URL",
+      "STRIPE_KEY"
+    ],
+    "cwd": "~/code/acme/api",
+    "chain": [
+      {
+        "name": "secrets",
+        "pid": 6102,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "zsh",
+        "pid": 6101,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "claude",
+        "pid": 4242,
+        "agent": true,
+        "root": true
+      },
+      {
+        "name": "zsh",
+        "pid": 6000,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "Code Helper",
+        "pid": 2007,
+        "agent": false,
+        "root": false
+      },
+      {
+        "name": "Code",
+        "pid": 2000,
+        "agent": false,
+        "root": false
+      }
+    ],
+    "root": {
+      "name": "claude",
+      "pid": 4242,
+      "agent": true,
+      "root": true
+    },
+    "rootPath": "/Users/me/.local/share/claude/versions/2.1.319",
+    "agent": "claude (4242)",
+    "label": "claude: fix the failing payment tests",
+    "durations": [
+      "minutes:15",
+      "minutes:60",
+      "minutes:240",
+      "session",
+      "custom"
+    ],
+    "preselect": "minutes:60",
+    "maxMinutes": 43200
+  }
+}
