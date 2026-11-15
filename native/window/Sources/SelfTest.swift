@@ -874,7 +874,7 @@ final class SelfTest {
         let futureCreated = await ww.waitFor("!document.querySelector('[role=dialog]') && document.querySelector('[data-testid=project-name]')?.textContent === 'not-yet-git' && !!document.querySelector('[data-testid=empty-tab]')")
         let futureAdd = logged("project_add").last ?? [:]
         let futureScopes = futureAdd["scopes"] as? [[String: Any]] ?? []
-        let futureHeader = await ww.waitFor("!document.querySelector('[data-testid=project-pane] .scope-label') && document.querySelector('[data-testid=project-pane] .meta')?.textContent === '' && getComputedStyle(document.querySelector('[data-testid=project-pane] .meta')).height === '20px'")
+        let futureHeader = await ww.waitFor("!document.querySelector('[data-testid=project-pane] .scope-label, [data-testid=project-pane] .meta')")
         check("new-project.before-git-init", requiresFolder && futureChosen && futureCreated
               && !FileManager.default.fileExists(atPath: futureDir + "/.git")
               && logged("project_add").count == futureAddsBefore + 1 && futureScopes.count == 1
@@ -889,7 +889,7 @@ final class SelfTest {
         // ------------------------------------------------------------------------------------------------ selection pushes
         bridge.push(["event": "select", "selection": ["kind": "create", "name": "web", "scope": ["kind": "repo", "identity": "github.com/acme/web"]]])
         let created = await ww.waitFor("document.querySelector('[data-testid=draft-entry] .project-name')?.textContent === 'web' && document.querySelector('[data-testid=draft-entry] .draft-status')?.textContent === 'Draft'")
-        let draftHeader = await ww.waitFor("!document.querySelector('[data-testid=project-pane] .scope-label') && document.querySelector('[data-testid=project-pane] .meta')?.textContent === '' && !document.querySelector('.draft-notes')")
+        let draftHeader = await ww.waitFor("!document.querySelector('[data-testid=project-pane] .scope-label, [data-testid=project-pane] .meta, .draft-notes')")
         let createShots = await both("window-create-project")
         check("selection.create-draft", created && draftHeader, ["headerHasNoScopeText": draftHeader, "snapshots": createShots])
 

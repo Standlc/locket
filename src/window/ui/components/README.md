@@ -18,7 +18,7 @@ content and at least 24px above pane controls, including at compact widths.
 The sidebar starts with the Projects label and add button, followed by text-only project rows;
 it has no brand header, search field, or project-total count. Per-project secret counts remain. The section label
 and add button align with the project rows. Project and Sessions navigation share the same 24px row style as inputs.
-Environment tabs reuse the project tabs' rounded selection, hover surface, normal font weight and muted counts
+Environment tabs reuse the project tabs' rounded selection, hover surface and normal font weight
 in a horizontally scrolling row; selection never changes label width. Secret rows
 have no column labels or decorative key icons. Names stay on one line. Clicking a secret name copies just its name through the native host, without authentication. Names and masked values share a container that gains a background and a copy icon on hover or keyboard focus; the icon becomes a checkmark after success and resets on pointer leave or blur. The value stays masked while copying, and its 24px control supports keyboard activation. The native revealed value is also clickable; it clears and closes before
 requesting a fresh authenticated clipboard copy. Native copy feedback contains only metadata, never plaintext.
@@ -45,11 +45,12 @@ feedback location has its own Sonner toaster ID. The active dialog renders its t
 dismiss button remain inside its focus scope; page errors appear at the bottom right. Publishing is deferred
 through a cancellable timer so React StrictMode cannot publish duplicate toasts.
 Use compact badges for metadata such as the default environment and shadcn tooltips for supporting explanations.
-With only one environment, use it automatically and hide the default badge, tab marker, environment badges and
-default selector. Show these controls only when there are multiple environments; keep normal environment management available.
+Environment tabs show muted `(default)` text beside the default environment, including when it is the sole one.
+With only one environment, use it automatically and hide the settings badges and default selector;
+keep normal environment management available.
 The project header has an icon-only settings button beside the title, with a tooltip and accessible name, and no
-repository/scope line. Its metadata row stays 20px high for the optional default badge,
-so project switching keeps the environment tabs and list at the same vertical position.
+repository/scope line or default-environment badge. There is no empty metadata row below the title.
+Environment tabs have an 8px gap and no secret counts.
 Text inputs, password inputs, textareas and select triggers share a borderless field fill: zinc-900 in dark mode
 and zinc-100 in light mode. Keep the soft one-pixel focus ring and red invalid-state ring, including while focused.
 Field backgrounds use their own token; changing them must not recolor cards, dialogs or tables.

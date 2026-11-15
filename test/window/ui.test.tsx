@@ -260,36 +260,11 @@ describe('selection', () => {
     b.emit({ event: 'select', selection: { kind: 'project', projectId: API } })
     await waitFor(() => expect(header()).toBe('api'))
     expect(screen.getByRole('tab', { name: 'staging', selected: true })).toBeTruthy()
-    expect(screen.getByTestId('default-env').textContent).toBe('staging')
+    expect(screen.queryByTestId('default-env')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'staging' }).querySelector('.tab-default')?.textContent).toBe('(default)')
   })
 
-  it('explains the default environment badge on keyboard focus without adding a verbose header label', async () => {
-    setup()
-    await waitFor(() => expect(header()).toBe('api'))
-    const badge = screen.getByTestId('default-env')
-    expect(badge.textContent).toBe('staging')
-    act(() => badge.focus())
-    const tooltip = await screen.findByRole('tooltip')
-    expect(tooltip.textContent).toBe('Default environment for secrets run')
-    expect(badge.getAttribute('aria-describedby')).toBe(tooltip.id)
-    fireEvent.keyDown(badge, { key: 'Escape' })
-    expect(screen.queryByRole('tooltip')).toBeNull()
-    expect(document.activeElement).toBe(badge)
-  })
-
-  it('keeps unset default guidance in the compact badge tooltip', async () => {
-    setup(x => {
-      x.selection = { kind: 'project', projectId: BILLING }
-      x.projects.find(p => p.id === BILLING)!.environments.push({ name: 'staging' })
-    })
-    await waitFor(() => expect(header()).toBe('billing'))
-    const badge = screen.getByTestId('default-env')
-    expect(badge.textContent).toBe('No default')
-    act(() => badge.focus())
-    expect((await screen.findByRole('tooltip')).textContent).toBe('No default environment. Choose one in Settings or pass --env to secrets run.')
-  })
-
-  it.each([null, 'prod'])('hides default labels and settings for a sole environment (summary default: %s)', async defaultEnv => {
+  it.each([null, 'prod'])('labels the sole environment as default without redundant settings (summary default: %s)', async defaultEnv => {
     setup(x => {
       x.selection = { kind: 'project', projectId: BILLING }
       x.projects.find(p => p.id === BILLING)!.default_env = defaultEnv
@@ -297,7 +272,7 @@ describe('selection', () => {
     await waitFor(() => expect(header()).toBe('billing'))
     expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
     expect(screen.queryByTestId('default-env')).toBeNull()
-    expect(document.querySelector('.tab-default')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'prod' }).querySelector('.tab-default')?.textContent).toBe('(default)')
     fireEvent.click(screen.getByTestId('project-settings'))
     const settings = screen.getByRole('dialog', { name: 'billing settings' })
     expect(within(settings).queryByRole('combobox', { name: 'Default environment' })).toBeNull()
@@ -314,7 +289,8 @@ describe('selection', () => {
     fireEvent.change(screen.getByTestId('new-env-input'), { target: { value: 'preview' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add', exact: true }))
     await waitFor(() => expect(screen.getByRole('tab', { name: 'preview', selected: true })).toBeTruthy())
-    expect(screen.getByTestId('default-env').textContent).toBe('No default')
+    expect(screen.queryByTestId('default-env')).toBeNull()
+    expect(document.querySelector('.tab-default')).toBeNull()
     fireEvent.click(screen.getByTestId('project-settings'))
     const settings = screen.getByRole('dialog', { name: 'billing settings' })
     expect(within(settings).getByRole('combobox', { name: 'Default environment' })).toBeTruthy()
@@ -328,7 +304,7 @@ describe('selection', () => {
     fireEvent.click(within(settings).getByRole('button', { name: 'Done', exact: true }))
     expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
     expect(screen.queryByTestId('default-env')).toBeNull()
-    expect(document.querySelector('.tab-default')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'prod' }).querySelector('.tab-default')?.textContent).toBe('(default)')
   })
 
   it('`last` without a remembered project shows the first one; a click remembers it', async () => {
@@ -353,7 +329,7 @@ describe('the draft project of a repo without one', () => {
     await waitFor(() => expect(within(screen.getByTestId('draft-entry')).getByText('web')).toBeTruthy())
     expect((screen.getByTestId('draft-name') as HTMLInputElement).value).toBe('web')
     expect(within(screen.getByTestId('project-pane')).queryByTitle('github.com/acme/web')).toBeNull()
-    expect(screen.getByTestId('project-pane').querySelector('.meta')?.textContent).toBe('')
+    expect(screen.getByTestId('project-pane').querySelector('.meta')).toBeNull()
     expect(document.querySelector('.draft-notes')).toBeNull()
     expect(within(screen.getByTestId('draft-entry')).getByText('Draft')).toBeTruthy()
     const empty = within(screen.getByTestId('empty-tab'))
@@ -1015,7 +991,7 @@ describe('+ New project', () => {
     fireEvent.click(screen.getByTestId('new-continue'))
     await waitFor(() => expect(header()).toBe('not-yet-git'))
     expect(b.requests('project_add')).toEqual([{ type: 'project_add', name: 'not-yet-git', scopes: [{ kind: 'repo', identity: 'dir:/Users/me/src/not-yet-git/.git' }] }])
-    expect(screen.getByTestId('project-pane').querySelector('.meta')?.textContent).toBe('')
+    expect(screen.getByTestId('project-pane').querySelector('.meta')).toBeNull()
     expect(screen.getByTestId('project-pane').querySelector('.scope-label')).toBeNull()
   })
 
@@ -1170,7 +1146,7 @@ describe('settings validation', () => {
     fireEvent.click(within(settings).getByRole('button', { name: 'Done' }))
     fireEvent.click(screen.getByText('global', { selector: '.project-name' }))
     await waitFor(() => expect(header()).toBe('global'))
-    expect(screen.getByTestId('project-pane').querySelector('.meta')?.textContent).toBe('')
+    expect(screen.getByTestId('project-pane').querySelector('.meta')).toBeNull()
     expect(screen.getByTestId('project-pane').querySelector('.scope-label')).toBeNull()
     expect(document.querySelector('[data-entry="OPENAI_API_KEY"]')).toBeTruthy()
   })

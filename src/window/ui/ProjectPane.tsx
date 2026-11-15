@@ -1,5 +1,5 @@
 /**
- * The main area for one project, existing or draft: header (name, default environment, settings), the
+ * The main area for one project, existing or draft: header (name and settings), the
  * environment tabs, the entries and `+ Add secret`. Adding an environment saves it immediately. A CLI-suggested
  * project can be created explicitly, with its first environment, or with its first secret.
  */
@@ -15,8 +15,6 @@ import { PasswordInput, secretValueProblem } from './PasswordInput.js'
 import { CopyButton } from './CopyButton.js'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
-import { controlFocus } from '@/lib/utils'
 import { Eye, MoreHorizontal, Plus, Settings2 } from 'lucide-react'
 
 export interface PaneProject {
@@ -65,11 +63,12 @@ export function ProjectPane(props: {
   const { project, busy, actions } = props
   const isDraftProject = project.id === null
   const envNames = project.environments.map(e => e.name)
-  const showDefaultEnvironment = envNames.length > 1
+  const defaultEnv = project.default_env !== null && envNames.includes(project.default_env)
+    ? project.default_env : envNames.length === 1 ? envNames[0] : null
   const allTabs = envNames
   const current = props.tab !== null && allTabs.includes(props.tab)
     ? props.tab
-    : (project.default_env !== null && envNames.includes(project.default_env) ? project.default_env : allTabs[0] ?? 'prod')
+    : (defaultEnv ?? allTabs[0] ?? 'prod')
   const [addingEnv, setAddingEnv] = useState(false)
   const [envDraft, setEnvDraft] = useState('')
   const [adding, setAdding] = useState(false)
@@ -121,21 +120,13 @@ export function ProjectPane(props: {
             </div>
           </div>
         )}
-        <div className="meta">
-          {!isDraftProject && showDefaultEnvironment && (
-            <Tip content={project.default_env !== null ? 'Default environment for secrets run' : 'No default environment. Choose one in Settings or pass --env to secrets run.'}>
-              <Badge variant="secondary" tabIndex={0} className={`default-env-badge ${controlFocus}`} data-testid="default-env">
-                {project.default_env ?? 'No default'}
-              </Badge>
-            </Tip>
-          )}
-        </div>
       </header>
 
       <div className="environment-bar">
       <div className="tabs" role="tablist" aria-label="Environments">
         {allTabs.map(env => (
           <button key={env} type="button" className="nav-item" role="tab" aria-selected={env === current} aria-label={env}
+            aria-describedby={env === defaultEnv ? `${tabId}-${env}-default` : undefined}
             id={`${tabId}-${env}`} aria-controls={`${tabId}-panel`} tabIndex={env === current ? 0 : -1}
             onClick={() => props.onTab(env)} data-env={env}
             onKeyDown={e => {
@@ -150,7 +141,7 @@ export function ProjectPane(props: {
               e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
             }}>
             {env}
-            {showDefaultEnvironment && env === project.default_env && <span className="tab-default" title="Default environment" aria-hidden="true" />}
+            {env === defaultEnv && <span id={`${tabId}-${env}-default`} className="tab-default">(default)</span>}
           </button>
         ))}
       </div>

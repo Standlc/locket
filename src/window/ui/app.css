@@ -134,12 +134,12 @@ textarea { resize: vertical; }
 .main { position: relative; overflow-y: auto; min-width: 0; display: flex; flex-direction: column; }
 /* Only the sidebar reserves space for the native window controls; the main pane uses the title-bar space. */
 .side { background: var(--side); border-right: 1px solid var(--side-line); display: flex; flex-direction: column; min-height: 0; padding: 40px 10px 10px; }
-.side-section-heading { display: flex; align-items: center; justify-content: space-between; height: 24px; flex-shrink: 0; margin: 0 2px 6px; padding-left: 7px; }
+.side-section-heading { display: flex; align-items: center; justify-content: space-between; height: 24px; flex-shrink: 0; margin: 0 2px 6px; padding-left: 9px; }
 .side-label { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.035em; }
 .side-section-heading .new-project { width: 24px; height: 24px; color: var(--muted); }
 .side-section-heading .new-project svg { width: 14px; height: 14px; stroke-width: 1.7; }
 .projects { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; padding: 2px; }
-.nav-item { appearance: none; display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; min-height: 24px; flex-shrink: 0; text-align: left; border: 1px solid transparent; border-radius: 6px; padding: 0 6px; background: transparent; font-size: 12px; line-height: 16px; font-weight: 400; }
+.nav-item { appearance: none; display: flex; align-items: center; gap: 8px; width: 100%; height: 24px; min-height: 24px; flex-shrink: 0; text-align: left; border: 1px solid transparent; border-radius: 6px; padding: 0 8px; background: transparent; font-size: 12px; line-height: 16px; font-weight: 400; }
 .nav-item:hover { background: var(--hover); }
 .nav-item[aria-current="page"], .nav-item[aria-selected="true"] { background: var(--sel); border-color: transparent; color: var(--accent); }
 .project-icon { width: 14px; height: 14px; color: var(--muted); stroke-width: 1.7; }
@@ -165,11 +165,9 @@ textarea { resize: vertical; }
 .project-toolbar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .project-toolbar button { font-size: 12px; }
 .draft-status { color: var(--muted); font-size: 11px; flex-shrink: 0; }
-.meta { display: flex; align-items: center; gap: 10px 15px; flex-wrap: nowrap; min-width: 0; height: 20px; min-height: 20px; }
 .scope-label { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; min-height: 20px; color: var(--muted); font-size: 11px; }
 .scope-label svg { width: 13px; height: 13px; }
 .scope-label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.default-env-badge { flex-shrink: 0; }
 .draft-head { display: flex; flex-direction: column; gap: 6px; }
 .draft-head .title-input { font-size: 16px; font-weight: 600; height: 24px; max-width: 360px; }
 .draft-notes { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
@@ -179,17 +177,17 @@ textarea { resize: vertical; }
 .note.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
 /* Environment navigation shares project-tab styling in a horizontally scrolling row. */
 .environment-bar { display: flex; align-items: center; gap: 12px; justify-content: space-between; margin-bottom: 12px; }
-.tabs { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1; overflow-x: auto; padding: 2px; }
+.tabs { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; overflow-x: auto; padding: 2px; }
 .tabs .nav-item { width: auto; white-space: nowrap; }
 .tabs [role="tab"]:focus-visible { outline-offset: -3px; }
-.tab-default { width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.tab-default { color: var(--muted); font-weight: 400; }
 .environment-bar .tab-plus { flex-shrink: 0; color: var(--muted); }
 .tab-body { outline-offset: 5px; }
 
 /* Secret list. */
-.secrets-table { border: 1px solid var(--line); border-radius: 12px; background: hsl(var(--ui-popover)); }
-.entry { display: grid; grid-template-columns: minmax(0, 1fr) 24px 88px 24px; align-items: center; gap: 8px; padding: 0 12px; }
-.entries { list-style: none; margin: 0; padding: 0; }
+.secrets-table { border: 0; border-radius: 12px; background: hsl(var(--ui-popover)); }
+.entry { display: grid; grid-template-columns: minmax(0, 1fr) 24px 88px 24px; align-items: center; gap: 8px; padding: 0; }
+.entries { list-style: none; margin: 0; padding: 0 12px; }
 .entry { min-height: 44px; padding-top: 8px; padding-bottom: 8px; }
 .entry + .entry { border-top: 1px solid var(--line); }
 .entry:first-child { border-top-left-radius: 11px; border-top-right-radius: 11px; }
@@ -215,7 +213,7 @@ textarea { resize: vertical; }
 .entry-actions button, .entry-reveal { width: 24px; height: 24px; color: var(--muted); }
 .entry-actions button:hover, .entry-actions button[aria-expanded="true"], .entry-reveal:hover { color: var(--accent); }
 .entry-actions svg, .entry-reveal svg { width: 14px; height: 14px; stroke-width: 1.7; }
-.empty-tab { border: 1px dashed var(--line); border-radius: 6px; padding: 28px 16px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; }
+.empty-tab { border: 1px dashed var(--line); border-radius: 12px; padding: 28px 16px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; }
 .empty-tab-icon { color: var(--muted); display: grid; place-items: center; margin-bottom: 6px; }
 .empty-tab-icon svg { width: 20px; height: 20px; }
 .empty-tab h2 { font-size: 13px; font-weight: 500; }
