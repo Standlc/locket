@@ -58,7 +58,7 @@ final class Approval {
             if case .failure(let f) = first { return .failure(f) }
             return .cancelled
         }
-        guard need["type"] as? String == "needs_unlock" else { return .response(need) }
+        guard need["type"] as? String == "needs_unlock" else { return Self.outcome(need) }
 
         var wrong = false
         for attempt in 1...Self.attempts {
@@ -79,10 +79,17 @@ final class Approval {
                 if t == "needs_unlock" {
                     return .failure(AgentLink.Failure(code: "internal", message: "the agent asked for approval again", hints: []))
                 }
-                return .response(res)
+                return Self.outcome(res)
             }
         }
         return .cancelled
+    }
+
+    /// User cancellation is a quiet outcome; other denials and authentication failures remain errors.
+    private static func outcome(_ response: [String: Any]) -> Outcome {
+        if response["type"] as? String == "error", response["code"] as? String == "denied",
+           J.bool(response["cancelled"]) == true { return .cancelled }
+        return .response(response)
     }
 
     private func begin() {

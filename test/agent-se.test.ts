@@ -180,7 +180,7 @@ describe('the approval panel v2 (§9.2, §12.3)', () => {
     const w = expectType(await h.core.handle(rq('update_entry', { project: { id: world.ids.api }, env: 'staging', name: 'DB_URL', notes: 'n' }, callerFor('window'))), 'project')
     expect(w.grant).toMatchObject({ kind: 'write', requester: 'Load Secrets' })
     expect(await lastPanel<ApprovalPanel>(h)).toMatchObject({
-      op: 'update_entry', title: 'Change secrets', command: 'Load Secrets window', cwd: '/', verified: true, agent: null,
+      op: 'update_entry', title: 'Edit DB_URL', command: 'Load Secrets window', cwd: '/', verified: true, agent: null,
       chain: [{ name: 'Load Secrets', pid: 7001, agent: false, root: false }], durations: ALL_DURATIONS, detail: 'DB_URL: changes its notes',
     })
   })
@@ -211,12 +211,12 @@ describe('the approval panel v2 (§9.2, §12.3)', () => {
 
   it('denials: request denied / authentication cancelled / no answer, audited denied with why; a timeout at a terminal falls back to the passphrase', async () => {
     const h = await harness(world, { helper: true, mode: 'deny:user' })
-    expectError(await h.core.handle(run()), 'denied', 'request denied')
+    expect(expectError(await h.core.handle(run()), 'denied', 'request denied')).not.toHaveProperty('cancelled')
     expect(exitCodeFor('denied')).toBe(4)
     await mode(h, 'deny:cancelled')
-    expectError(await h.core.handle(run()), 'denied', 'authentication cancelled')
+    expect(expectError(await h.core.handle(run()), 'denied', 'authentication cancelled')).toHaveProperty('cancelled', true)
     await mode(h, 'deny:timeout')
-    expectError(await h.core.handle(run({}, human({ tty: false }))), 'denied', 'no answer within 60 s')
+    expect(expectError(await h.core.handle(run({}, human({ tty: false }))), 'denied', 'no answer within 60 s')).not.toHaveProperty('cancelled')
     expect(expectType(await h.core.handle(run()), 'needs_unlock').canGrant).toBe(true)
     expect(h.audits.map(a => [a.outcome, a.detail])).toEqual([['denied', 'user'], ['denied', 'cancelled'], ['denied', 'timeout']])
     expect(h.core.grantCount).toBe(0)

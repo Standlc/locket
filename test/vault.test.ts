@@ -891,6 +891,52 @@ describe('entries', () => {
     expect(vault.entry(p.id, 'prod', 'C')).toBeUndefined()
   })
 
+  it('edits name, environment and value atomically, preserving identity and notes across reload', async () => {
+    const { vault, key } = await saved()
+    const p = api(vault)
+    const source = put(vault, 'ORIGINAL', 'old value')
+    vault.updateEntry(p.id, 'prod', 'ORIGINAL', { notes: 'keep these notes' })
+    const revision = vault.file.revision
+    const updated = vault.updateEntry(p.id, 'prod', 'ORIGINAL', { toName: 'RENAMED', toEnv: 'staging', value: Buffer.from('new\nvalue') })
+    expect(updated).toMatchObject({ id: source.id, created_at: source.created_at, notes: 'keep these notes', name: 'RENAMED', env: 'staging' })
+    expect(vault.entry(p.id, 'prod', 'ORIGINAL')).toBeUndefined()
+    expect(get(vault, 'RENAMED', 'staging')).toBe('new\nvalue')
+    await vault.save(vaultPath, backupsDir)
+    expect(vault.file.revision).toBe(revision + 1)
+    const reopened = new Vault(await readVaultFile(vaultPath), { now })
+    reopened.unlock(key)
+    expect(get(reopened, 'RENAMED', 'staging')).toBe('new\nvalue')
+  })
+
+  it('moves an unchanged value with fresh environment encryption and preserves ciphertext on name-only changes', async () => {
+    const { vault } = await saved()
+    const p = api(vault)
+    const source = put(vault, 'A', 'unchanged value')
+    const ciphertext = source.value.ct
+    vault.updateEntry(p.id, 'prod', 'A', { toName: 'B' })
+    expect(vault.entry(p.id, 'prod', 'B')!.value.ct).toBe(ciphertext)
+    vault.updateEntry(p.id, 'prod', 'B', { toEnv: 'staging' })
+    expect(vault.entry(p.id, 'staging', 'B')!.value.ct).not.toBe(ciphertext)
+    expect(get(vault, 'B', 'staging')).toBe('unchanged value')
+    vault.updateEntry(p.id, 'staging', 'B', { value: Buffer.alloc(0) })
+    expect(get(vault, 'B', 'staging')).toBe('')
+  })
+
+  it('rejects invalid combined edits without changing any fields or overwriting a destination', async () => {
+    const { vault } = await saved()
+    const p = api(vault)
+    put(vault, 'A', 'source')
+    put(vault, 'B', 'destination', 'staging')
+    const before = JSON.stringify(vault.file)
+    expectSecretsError(() => vault.updateEntry(p.id, 'prod', 'A', { toName: 'B', toEnv: 'staging', value: Buffer.from('replacement') }), 'exists')
+    expectSecretsError(() => vault.updateEntry(p.id, 'prod', 'A', { toName: 'bad-name', value: Buffer.from('replacement') }), 'invalid_name')
+    expectSecretsError(() => vault.updateEntry(p.id, 'prod', 'A', { toName: 'C', toEnv: 'missing' }), 'unknown_env')
+    expectSecretsError(() => vault.updateEntry(p.id, 'prod', 'A', { toName: 'C', value: Buffer.alloc(MAX_VALUE_BYTES + 1) }), 'invalid_request')
+    expect(JSON.stringify(vault.file)).toBe(before)
+    expect(get(vault, 'A')).toBe('source')
+    expect(get(vault, 'B', 'staging')).toBe('destination')
+  })
+
   it('copyEntry re-encrypts under the target AAD: across environments and projects; replace keeps the target id', async () => {
     const { vault, key } = await saved()
     const p = api(vault)

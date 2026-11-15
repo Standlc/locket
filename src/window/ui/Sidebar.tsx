@@ -37,7 +37,7 @@ export function Sidebar(props: {
             aria-current={view.kind === 'project' && view.id === p.id ? 'page' : undefined}
             onClick={() => props.onSelect(p.id)} data-project={p.name}>
             <span className="project-label" title={scopeSummary(p.scopes)}><span className="project-name" title={p.name}>{p.name}</span></span>
-            <span className="project-count" title={`${p.entries.length} secrets`}>{p.entries.length}</span>
+            {p.entries.length > 0 && <span className="project-count" title={`${p.entries.length} secrets`}>{p.entries.length}</span>}
           </button>
         ))}
         {projects.length === 0 && draft === null && <div className="side-empty">Your projects will appear here.</div>}

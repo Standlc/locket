@@ -11,10 +11,12 @@ import fs from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createAgentCore, startAgent } from '../src/agent/server.js'
 import type { AgentHandle } from '../src/agent/server.js'
 import { readAudit } from '../src/agent/audit.js'
 import { pathsFor } from '../src/paths.js'
+import { detectRepo } from '../src/repo.js'
 import { SCRYPT_TEST } from '../src/crypto/index.js'
 import type { Request, Response } from '../src/protocol.js'
 import { IDENTIFIED_REQUESTS } from '../src/protocol.js'
@@ -508,7 +510,7 @@ describe('entry writes (§9.1: a write grant covers them in its project and envi
   it('update_entry, remove and rename: pinned errors first, then needs_unlock write; covered by a write grant', async () => {
     const h = await harness(world)
     expectError(await h.core.handle(rq('update_entry', { name: 'NOPE', notes: 'x' }, human())), 'not_found', 'no entry named NOPE in api')
-    expectError(await h.core.handle(rq('update_entry', { name: 'DB_URL' }, human())), 'invalid_request', 'nothing to change for DB_URL: give a kind or notes')
+    expectError(await h.core.handle(rq('update_entry', { name: 'DB_URL' }, human())), 'invalid_request', 'nothing to change for DB_URL: give a name, environment, value, kind or notes')
     expectError(await h.core.handle(rq('remove', { name: 'STRIPE_KEY', env: 'prod' }, human())), 'not_found', 'STRIPE_KEY has no prod entry in api (has: staging)')
     expectError(await h.core.handle(rq('rename', { from: 'DB_URL', to: 'bad name' }, human())), 'invalid_name')
     expectError(await h.core.handle(rq('rename', { from: 'NOPE', to: 'X' }, human())), 'not_found', 'no entry named NOPE in api')
@@ -524,6 +526,26 @@ describe('entry writes (§9.1: a write grant covers them in its project and envi
     const rm = expectType(await h.core.handle(rq('remove', { name: 'DB2' }, human())), 'project')
     expect(rm.project.entries.some(x => x.env === 'staging' && (x.name === 'DB2' || x.name === 'DB_URL'))).toBe(false)
     expect(h.audits.slice(-3).map(a => [a.op, a.outcome])).toEqual([['update_entry', 'grant'], ['rename', 'grant'], ['remove', 'grant']])
+  })
+})
+
+describe('combined entry edits', () => {
+  it('refuses collisions before authorization and does not let a source write grant authorize a move', async () => {
+    const h = await harness(world)
+    const before = await fs.readFile(pathsFor(h.home).vault, 'utf8')
+    expectError(await h.core.handle(rq('update_entry', { name: 'DB_URL', toEnv: 'prod', value: b64(WRITTEN.NEW_VALUE) }, human())), 'exists')
+    expectError(await h.core.handle(rq('update_entry', { name: 'DB_URL', toName: 'bad-name' }, human())), 'invalid_name')
+    expectError(await h.core.handle(rq('update_entry', { name: 'DB_URL', toEnv: 'missing' }, human())), 'unknown_env')
+    expect(await fs.readFile(pathsFor(h.home).vault, 'utf8')).toBe(before)
+    await makeWriteGrant(h.core)
+    const move = rq('update_entry', { name: 'DB_URL', toName: 'MOVED_DB', toEnv: 'prod', value: b64(WRITTEN.NEW_VALUE) }, human())
+    expect(expectType(await h.core.handle(move), 'needs_unlock')).toMatchObject({ reason: 'admin', canGrant: false })
+    const response = expectType(await h.core.handle({ ...move, auth: { passphrase: PW } }), 'project')
+    expect(response.project.entries.find(e => e.env === 'prod' && e.name === 'MOVED_DB')?.id).toBe(world.entryIds['api/staging/DB_URL'])
+    expect(response.project.entries.some(e => e.env === 'staging' && e.name === 'DB_URL')).toBe(false)
+    expect(JSON.stringify(response)).not.toContain(b64(WRITTEN.NEW_VALUE))
+    const read = expectType(await h.core.handle({ ...rq('get', { name: 'MOVED_DB', env: 'prod', purpose: 'reveal' }, human()), auth: { passphrase: PW } }), 'value')
+    expect(unb64(read.value)).toBe(WRITTEN.NEW_VALUE)
   })
 })
 
@@ -830,6 +852,60 @@ describe('the agent lists in force', () => {
 })
 
 describe('describe_dir (§10)', () => {
+  it('remembers the source checkout even when the daemon starts outside a repository', async () => {
+    const sourceRepo = await detectRepo(path.dirname(fileURLToPath(import.meta.url)))
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue('/')
+    try {
+      const h = await harness(world)
+      const hints = await fs.readFile(pathsFor(h.home).projectDirectories, 'utf8').catch(() => null)
+      if (sourceRepo === null) expect(hints).toBeNull()
+      else expect(JSON.parse(hints!).repositories).toContainEqual(sourceRepo)
+    } finally { cwd.mockRestore() }
+  })
+
+  it('remembers a selected repository for project_directory, persists it across restart, and does not audit or authenticate', async () => {
+    const h = await harness(world)
+    const repoDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ls-picker-repo-'))
+    try {
+      await fs.mkdir(path.join(repoDir, '.git'))
+      await fs.writeFile(path.join(repoDir, '.git', 'config'), '[remote "origin"]\nurl = git@github.com:acme/api.git\n')
+      await fs.mkdir(path.join(repoDir, 'nested'))
+      const real = await fs.realpath(repoDir)
+      const list = expectType(await h.core.handle(rq('list', {}, callerFor('window'))), 'list')
+      const projectId = list.projects.find(p => p.name === 'api')!.id
+      const request = rq('project_directory', { project: { id: projectId } }, callerFor('window'))
+      expectType(await h.core.handle(rq('describe_dir', { dir: path.join(repoDir, 'nested') }, callerFor('window'))), 'dir')
+      expect(await h.core.handle(request)).toEqual({ type: 'project_directory', directory: real })
+      expect(h.audits).toEqual([])
+      expect(h.peer.calls).toEqual([])
+      await h.core.close()
+      const restarted = await createAgentCore({ home: h.home, helper: null, peerIdentity: null, exitWatcher: null })
+      try {
+        expect(await restarted.handle(request)).toEqual({ type: 'project_directory', directory: real })
+        await fs.writeFile(path.join(repoDir, '.git', 'config'), '[remote "origin"]\nurl = git@github.com:acme/changed.git\n')
+        expect(await restarted.handle(request)).toEqual({ type: 'project_directory', directory: null })
+        expectError(await restarted.handle(rq('project_directory', { project: { id: 'missing' } }, callerFor('window'))), 'not_found')
+      } finally { await restarted.close() }
+    } finally { await fs.rm(repoDir, { recursive: true, force: true }) }
+  })
+
+  it('learns a CLI caller checkout for an existing remote project and returns its worktree root', async () => {
+    const h = await harness(world)
+    const repoDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ls-picker-cli-'))
+    try {
+      const real = await fs.realpath(repoDir)
+      await fs.mkdir(path.join(real, '.git'))
+      await fs.writeFile(path.join(real, '.git', 'config'), '[remote "origin"]\nurl = git@github.com:acme/api.git\n')
+      const caller = human({ cwd: real, repo: { root: real, commonDir: path.join(real, '.git'), identity: REPO_API } })
+      const list = expectType(await h.core.handle(rq('list', {}, caller)), 'list')
+      const projectId = list.projects.find(p => p.name === 'api')!.id
+      expect(await h.core.handle(rq('project_directory', { project: { id: projectId } }, callerFor('window'))))
+        .toEqual({ type: 'project_directory', directory: real })
+      expect(h.audits).toEqual([])
+      expect(h.peer.calls).toEqual([])
+    } finally { await fs.rm(repoDir, { recursive: true, force: true }) }
+  })
+
   it('the realpath, its repo, the suggested project and how it resolves; not audited, no identity', async () => {
     const h = await harness(world)
     const repoDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ls-repo-'))

@@ -925,17 +925,41 @@ export class Vault {
     })
   }
 
-  /** Metadata of one entry: kind given → changed; notes: a string sets, null removes the key, absent leaves it. */
-  updateEntry(projectId: string, env: string, name: string, patch: { kind?: EntryKind; notes?: string | null }): Entry {
-    this.requireUnlocked()
+  /** Edit atomically, preserving identity and omitted fields. Environment moves rebind the ciphertext's AAD. */
+  updateEntry(projectId: string, env: string, name: string, patch: {
+    toName?: string; toEnv?: string; value?: Buffer; kind?: EntryKind; notes?: string | null
+  }): Entry {
+    const sub = this.requireUnlocked()
     const project = this.requireProject(projectId)
     this.requireEnv(project, env)
     const entry = this.requireEntry(project, env, name)
+    const toName = patch.toName ?? name
+    const toEnv = patch.toEnv ?? env
+    validateEntryName(toName)
+    this.requireEnv(project, toEnv)
+    if (project.entries.some(e => e !== entry && e.env === toEnv && e.name === toName)) {
+      throw new SecretsError('exists', `${toName} already has a ${toEnv} entry in ${project.name}`)
+    }
+    if (patch.value !== undefined && (!Buffer.isBuffer(patch.value) || patch.value.length > MAX_VALUE_BYTES)) {
+      throw new SecretsError('invalid_request', `value for ${name} must be a Buffer of at most ${MAX_VALUE_BYTES} bytes`)
+    }
     if (patch.kind !== undefined) validateKind(patch.kind)
     if (patch.notes !== undefined && patch.notes !== null && typeof patch.notes !== 'string') {
       throw new SecretsError('invalid_request', `notes for ${name} must be a string`)
     }
+    let value = entry.value
+    if (patch.value !== undefined || toEnv !== env) {
+      const plaintext = patch.value ?? this.decrypt(project.id, entry)
+      try {
+        value = encryptWithAad(sub.enc, plaintext, entryAad({ projectId, env: toEnv, entryId: entry.id }), this.now())
+      } finally {
+        if (patch.value === undefined) zero(plaintext)
+      }
+    }
     return this.apply(() => {
+      entry.name = toName
+      entry.env = toEnv
+      entry.value = value
       if (patch.kind !== undefined) entry.kind = patch.kind
       if (patch.notes === null) delete entry.notes
       else if (patch.notes !== undefined) entry.notes = patch.notes

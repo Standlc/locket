@@ -4,19 +4,20 @@
  * project can be created explicitly, with its first environment, or with its first secret.
  */
 import { useId, useRef, useState } from 'react'
-import type { EntrySummary, ProjectSummary } from '../../protocol.js'
+import type { EntrySummary, ImportEntry, ProjectSummary } from '../../protocol.js'
 import type { Environment, ScopeRule } from '../../types.js'
 import { ENV_NAME_RE, NAME_RE, PROJECT_NAME_RE, RESERVED_ENV_NAMES, RESERVED_NAME_PREFIX } from '../../types.js'
 import type { Actions } from './App.js'
 import { Confirm, Dialog, Menu, Tip, plainInput } from './Parts.js'
-import { CopyEntry, EditEntry, RenameEntry } from './EntryDialogs.js'
+import { EditEntry } from './EntryDialogs.js'
 import { ProjectSettings } from './ProjectSettings.js'
 import { PasswordInput, secretValueProblem } from './PasswordInput.js'
 import { CopyButton } from './CopyButton.js'
+import { ImportSecrets } from './ImportSecrets.js'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Eye, MoreHorizontal, Plus, Settings2 } from 'lucide-react'
+import { Eye, MoreHorizontal, Plus, Settings2, Upload } from 'lucide-react'
 
 export interface PaneProject {
   key: string
@@ -74,6 +75,7 @@ export function ProjectPane(props: {
   const [envDraft, setEnvDraft] = useState('')
   const [adding, setAdding] = useState(false)
   const [settings, setSettings] = useState(false)
+  const [importing, setImporting] = useState<{ name: string; entries: ImportEntry[]; env: string } | null>(null)
   const tabId = useId()
   const pendingEnvFocus = useRef<string | null>(null)
   const addEnvButton = useRef<HTMLButtonElement>(null)
@@ -96,7 +98,7 @@ export function ProjectPane(props: {
   }
 
   return (
-    <section className="pane" data-testid="project-pane" data-project={project.name} data-draft={isDraftProject || undefined}>
+    <section className="pane project-pane" data-testid="project-pane" data-project={project.name} data-draft={isDraftProject || undefined}>
       <header className="pane-head">
         {isDraftProject && <div className="eyebrow">New project</div>}
         {isDraftProject ? (
@@ -116,6 +118,13 @@ export function ProjectPane(props: {
               </Tip>
             </div>
             <div className="project-toolbar">
+              <Button type="button" variant="secondary" disabled={busy} aria-haspopup="dialog" data-testid="import-secrets"
+                onClick={async event => {
+                  event.currentTarget.focus()
+                  if (project.id === null) return
+                  const file = await actions.chooseImportFile(project.id)
+                  if (file !== null) setImporting({ ...file, env: current })
+                }}><Upload aria-hidden="true" />Import</Button>
               <Button type="button" disabled={busy} onClick={event => { event.currentTarget.focus(); setAdding(true) }} aria-haspopup="dialog" data-testid="add-secret"><Plus aria-hidden="true" />Add secret</Button>
             </div>
           </div>
@@ -183,7 +192,7 @@ export function ProjectPane(props: {
           <div className="secrets-table">
           <ul className="entries" data-testid="entries">
             {inTab.map(e => (
-              <EntryRow key={e.id} entry={e} project={project} projects={props.projects} busy={busy} actions={actions} />
+              <EntryRow key={e.id} entry={e} project={project} busy={busy} actions={actions} />
             ))}
           </ul>
           </div>
@@ -221,6 +230,10 @@ export function ProjectPane(props: {
       {settings && project.id !== null && (
         <ProjectSettings project={project as PaneProject & { id: string }} projects={props.projects} busy={busy} actions={actions}
           onClose={() => setSettings(false)} />
+      )}
+      {importing !== null && project.id !== null && (
+        <ImportSecrets project={project as PaneProject & { id: string }} file={importing} initialEnv={importing.env}
+          busy={busy} actions={actions} onClose={() => setImporting(null)} />
       )}
     </section>
   )
@@ -287,15 +300,14 @@ function AddSecret(props: {
   )
 }
 
-function EntryRow({ entry, project, projects, busy, actions }: {
+function EntryRow({ entry, project, busy, actions }: {
   entry: EntrySummary
   project: PaneProject
-  projects: ProjectSummary[]
   busy: boolean
   actions: Actions
 }): React.JSX.Element {
   const [menu, setMenu] = useState(false)
-  const [dialog, setDialog] = useState<'edit' | 'rename' | 'remove' | 'copy' | null>(null)
+  const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null)
   const id = project.id as string
   return (
     <li className="entry" data-entry={entry.name}>
@@ -308,9 +320,9 @@ function EntryRow({ entry, project, projects, busy, actions }: {
         </div>
         </div>
       </div>
-      <Tip content="Reveal value"><Button type="button" variant="ghost" size="icon" className="entry-reveal" disabled={busy} data-reveal={entry.name} aria-label={`Reveal ${entry.name}`}
-        onClick={e => actions.reveal(id, entry.env, entry.name, e.currentTarget.getBoundingClientRect())}><Eye aria-hidden="true" /></Button></Tip>
       <div className="entry-value">
+        <Tip content="Reveal value"><Button type="button" variant="ghost" size="icon" className="entry-reveal" disabled={busy} data-reveal={entry.name} aria-label={`Reveal ${entry.name}`}
+          onClick={e => actions.reveal(id, entry.env, entry.name, e.currentTarget.getBoundingClientRect())}><Eye aria-hidden="true" /></Button></Tip>
         <CopyButton className="entry-copy" disabled={busy} data-copy={entry.name} aria-label={`Copy ${entry.name}`}
           onCopy={() => actions.copy(id, entry.env, entry.name)}>
           <span className="entry-copy-mask" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <span key={i}>•</span>)}</span>
@@ -322,22 +334,17 @@ function EntryRow({ entry, project, projects, busy, actions }: {
             data-more={entry.name}><MoreHorizontal aria-hidden="true" /></Button>}
           items={[
               { label: 'Edit', onSelect: () => setDialog('edit') },
-              { label: 'Rename', onSelect: () => setDialog('rename') },
-              { label: 'Copy to', onSelect: () => setDialog('copy') },
-              { label: 'Remove', danger: true, onSelect: () => setDialog('remove') },
+              { label: 'Delete', danger: true, onSelect: () => setDialog('delete') },
             ]} />
       </div>
-      {dialog === 'edit' && <EditEntry entry={entry} projectId={id} projectName={project.name} busy={busy} actions={actions} onClose={() => setDialog(null)} />}
-      {dialog === 'rename' && <RenameEntry entry={entry} projectId={id} existing={project.entries.filter(x => x.env === entry.env).map(x => x.name)}
-        busy={busy} actions={actions} onClose={() => setDialog(null)} />}
-      {dialog === 'copy' && <CopyEntry entry={entry} project={project} projects={projects} busy={busy} actions={actions} onClose={() => setDialog(null)} />}
-      {dialog === 'remove' && (
-        <Confirm title={`Remove ${entry.name}?`} action="Remove" danger
+      {dialog === 'edit' && <EditEntry entry={entry} project={project} busy={busy} actions={actions} onClose={() => setDialog(null)} />}
+      {dialog === 'delete' && (
+        <Confirm title={`Delete ${entry.name}?`} action="Delete" danger
           body={<p>This removes {entry.name} from {project.name} [{entry.env}]. Other environments keep their own {entry.name}.</p>}
           onCancel={() => setDialog(null)}
-          onConfirm={() => {
-            setDialog(null)
-            void actions.request({ type: 'remove', project: { id }, env: entry.env, name: entry.name })
+          onConfirm={async () => {
+            const response = await actions.request({ type: 'remove', project: { id }, env: entry.env, name: entry.name })
+            if (response !== null) setDialog(null)
           }} />
       )}
     </li>

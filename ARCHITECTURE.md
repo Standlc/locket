@@ -609,9 +609,9 @@ user's grants.
 | `run` with `token` | that token only: §9.5 | — | — (never a panel) |
 | `run` | a live **run grant** for (project, env) covering every injected entry ('all', or its id in `entryIds`), when the requester is grant-eligible | run grant (project, env, `only` ? the injected entries : 'all') | approval set when grant-eligible, else `[]` |
 | `get`, `export` | never | — | `[]` |
-| `set`, `import` (creating nothing), `update_entry`, `remove`, `rename` | a live **write grant** for (project, env), when the requester is grant-eligible | write grant (project, env) | approval set when grant-eligible, else `[]` |
+| `set`, `import` (creating nothing), `update_entry` (same environment), `remove`, `rename` | a live **write grant** for (project, env), when the requester is grant-eligible | write grant (project, env) | approval set when grant-eligible, else `[]` |
 | `set`, `import` with `create.project` or `create.env` taking effect | never | write grant (project, env) | approval set when grant-eligible, else `[]` |
-| `copy_value`, `env_add`, `env_update`, `env_remove`, `env_rename`, `env_default`, `project_add`, `project_rename`, `project_remove`, `settings_update`, `migrate` apply | never | — | `[]` |
+| `copy_value`, `update_entry` moving environments, `env_add`, `env_update`, `env_remove`, `env_rename`, `env_default`, `project_add`, `project_rename`, `project_remove`, `settings_update`, `migrate` apply | never | — | `[]` |
 | `token_request` | never: always the token panel | an agent token | token panel |
 | `passphrase_change`, `protector_enroll`, `protector_remove` | never; `current` is the auth | — | — |
 | `setup` | the vault must not exist (`vault_exists`) | — | — |
@@ -623,7 +623,7 @@ The approval set is `['once', 'minutes:15', 'minutes:60', 'minutes:240', 'until-
 `until-lock` when it is unavailable (§9.4). `needs_unlock.canGrant` is true exactly where this table says a grant may
 be created and the requester is grant-eligible; `grantKind` is `run` for `run`, else `write`; `agent`, `verified` and
 `whyUnverified` come from the identity. `needs_unlock.reason`: `run` for run; `reveal` for get and export; `write` for
-set, import, update_entry, remove and rename; `admin` for everything else.
+set, import, same-environment update_entry, remove and rename; `admin` for everything else.
 
 Common to every row:
 - Validation and resolution come first; the user is never asked to approve a request that will then fail. `run
@@ -816,7 +816,10 @@ left before the capture) is skipped as `client_gone` (§11).
 - **import**: every name validated first (`invalid_name` listing the invalid ones, nothing written; the CLI refuses
   unquoted multi-line values as in v1); a repeated name keeps its last value; P and env as `set`; existing entries
   replaced (they keep their ids); one save, one audit entry; respond `project` with `imported`.
-- **update_entry**: the entry exists (`not_found`); respond `project`.
+- **update_entry**: the entry exists (`not_found`); optional `toName`, `toEnv`, base64 `value`, `kind` and `notes`
+  apply together. Target environment must exist and the target name must be free, excluding the source itself.
+  Omitted fields are preserved; `notes: null` clears notes. Moves re-encrypt the value for its new AAD and require
+  admin authorization outside an app edit session. Respond `project` after one save.
 - **remove**: env (§6); the entry exists (`not_found` `NAME has no ENV entry in PROJECT (has: …)`). Respond `project`.
 - **rename**: env (§6); `to` valid (`invalid_name`); `from` exists in env (`not_found`); `to` absent in env (`exists`).
   The entry keeps its id and ciphertext.
@@ -1177,7 +1180,7 @@ and exit codes. `npm run test:dev` validates actual WebKit HMR offscreen in temp
 Shared UI primitives use shadcn/ui (owned React source), Radix Slot and Lucide icons. Tailwind 3.4 + PostCSS build
 the CSS in both dev and production, retaining the Safari 15 target; utilities and theme variables use `ui-` /
 `--ui-` prefixes during adoption alongside the existing layout CSS. New values use normal password inputs;
-stored-value reveals and authentication material stay native.
+authentication stays native, and the edit form can receive a stored value only after fresh native reveal approval.
 
 ### 15.2 Bridge
 
@@ -1208,7 +1211,8 @@ changes nothing for other clients: a CLI request that needs approval while the w
 which floats above the window. Closing the window closes its sockets: the agent drops the request and kills the
 panel.
 
-Stored values, passphrases and tokens are never returned to the web view. Newly typed values live in local form state until the form is cleared:
+Passphrases and tokens are never returned to the web view. Newly typed values, explicitly approved edit reveals,
+and drafts from a selected import file live in local form state until the form is cleared:
 - `reveal`: `get` purpose `reveal`, then a native popover anchored at the given rect showing the value in a
   monospace, non-selectable view; it closes after 30 s, on any click outside, and on vault or screen lock. Reply
   `{ok: true}`. Clicking/keyboard-activating the native value clears and closes it, then calls the same
@@ -1216,14 +1220,35 @@ Stored values, passphrases and tokens are never returned to the web view. Newly 
   cancellation metadata; it never carries the revealed text or a raw agent response.
 - `copy`: `get` purpose `copy` with `deliver: 'clipboard'`: the agent writes the pasteboard (§10) and answers
   `copied`; the value never enters the window process. Reply `clearsInSeconds`.
+- `reveal_edit_value`: fresh native approval through `get` purpose `reveal`, then a bounded UTF-8 `editValue`
+  reply for the Edit form. This explicit reveal is separate from generic response filtering; diagnostic recordings
+  redact its text. Document and session epochs are checked before and after approval. Cancellation keeps the field
+  masked, and every subsequent show requires approval again.
+- `edit_entry`: changed name, environment and optional replacement value become one atomic `update_entry` request.
+  Omitted fields are preserved, duplicate destinations are refused, and moves re-encrypt for the target environment
+  while preserving identity and notes. Source write grants cannot authorize moves; app edit sessions can.
 - `set_value` accepts the user-entered `value` string from the standard shadcn password input. The native host
   checks the current document, active edit session and non-empty UTF-8 byte length (at most MAX_VALUE_BYTES),
-  encodes it as base64 for `set`, and returns only project metadata. Add and Edit use the same input with an eye
-  toggle; Save is the only point at which its text crosses the bridge. Failed saves retain the draft; success,
+  encodes it as base64 for `set`, and returns only project metadata. Add and Edit share the compact input layout;
+  Edit uses `edit_entry` and its eye toggle requires native approval. Save is the only point at which draft text
+  crosses back to native. Failed saves retain the draft; success,
   cancellation, session lock, daemon loss or page reload discards it. Neither a native value overlay nor a second
   value sheet remains. JavaScript strings cannot be reliably zeroed; drafts are never placed in logs, URLs or storage.
 - `setup`: a native sheet with passphrase and confirmation (secure fields), then `setup`.
 - `choose_folder`: an NSOpenPanel for one directory, then `describe_dir`; reply the `dir` response, or cancelled.
+- `choose_import_file`: a native picker for one UTF-8 `.env` file, including hidden files. Native-only
+  `project_directory` resolves a local checkout from revalidated hints in `project-directories.json`, observed
+  caller repositories or pending folder associations; unavailable hints use the picker's ordinary starting folder.
+  This cache is private metadata, separate from the vault and never a scope or authorization source. Only an
+  explicitly chosen regular file outside app-private data directories can be read, bounded to 1 MiB. The host
+  checks the active document and edit-session epoch before and after picking/reading. Its `importFile` reply is a
+  narrow exception for new draft text, redacted from diagnostic reply recordings; daemon responses still pass the
+  ordinary metadata filter. Parsing is browser-safe, rejects malformed input by line without echoing contents,
+  preserves empty/multiline values, and keeps the last value for repeated names.
+- `import_values`: up to 1,000 valid unique names and 1 MiB total UTF-8 draft values are validated, then encoded
+  for one atomic agent `import` using the app edit session. No individual approval or partial row-by-row writes.
+  The reply is project metadata only. Failed saves retain the preview; dismissal, success, lock and navigation
+  discard it. Neither selected file text nor draft values are written to logs, URLs or browser storage.
 
 Agent lifetime (the spike's open question 9, decided): while the window is visible the UI polls `status` and `list`
 every 2 s and after every operation, and `grants_list` while Sessions is shown; every request resets the agent's idle
@@ -1274,10 +1299,16 @@ agents never open a window by accident). `secrets window` opens it explicitly: n
 
 Sidebar: compact text-only project rows (name, repository tooltip and secret count),
 `+ New project`, and Sessions with a count at the bottom (n = live grants + tokens). Project and Sessions rows
-share the same 24px height and selected style. Main: project header, read-only repository, default-environment badge and Settings;
-underline environment tabs with stable font weight; secret rows with name, optional File badge and masking warning,
-a masked value surface with a thin **Click to copy** hover/focus overlay, Reveal and a More menu. No column headers or decorative row icons. **Add secret**
-opens metadata fields in React; the value is entered through `set_value`.
+share the same 24px height and selected style. Main: project title with icon-only Settings, horizontal environment
+buttons with muted `(default)` text, and secret rows with name, masked value, Reveal and a More menu. No column
+headers, notes or decorative row icons. **Add secret** opens an environment selector and side-by-side name/password
+inputs; the value is entered through `set_value`. **Import**, to its left, first opens the native file picker, then
+an editable preview of all parsed secrets with an environment selector and a secondary destructive trash button
+on each row. Existing names in the selected environment get a theme-aware amber row wrapper and an explicit
+overwrite warning. Empty values get "This secret is empty. Add a value to import it." and are excluded from the
+import count and save until filled; they never overwrite an existing value. Whitespace-only values are preserved.
+Changing environments, names or values recomputes warnings. Import commits only remaining nonempty rows in one
+operation and selects the destination environment on success.
 
 Drafts keep the window as cheap as the CLI (one approval for project, environment and first secret, as `secrets add`
 in a fresh repo):
@@ -1534,8 +1565,8 @@ root re-check §9.5 step 5, version recovery §13, the no-window fallback §15.3
 - An injected exit watcher counts as running; the helper's once its `watch` is ready (decides whether "another
   session" adds ", or that session has ended").
 - Wording where §10 pinned none: the strict-run message `api [prod] is missing STRIPE_KEY\nSTRIPE_KEY has no prod
-  entry (has: staging)`; `update_entry` refuses a no-op and is titled "Change
-  secrets"; the panel command for a request without one is `secrets <words>` or `Load Secrets window`;
+  entry (has: staging)`; `update_entry` refuses a no-op and is titled "Edit NAME";
+  the panel command for a request without one is `secrets <words>` or `Load Secrets window`;
   `project_remove`'s detail always reads "and its N entries".
 
 **CLI** (`cli/**`, `run/**`):
@@ -1608,7 +1639,10 @@ root re-check §9.5 step 5, version recovery §13, the no-window fallback §15.3
   is titled "New value for NAME in PROJECT [ENV]"; the multi-line editor turns on secure input and disables Copy, Cut
   and Services.
 - Layout: project rename/remove, default environment and environments are in a "Settings…" dialog; each
-  entry's Edit, Rename, Copy to (`copy_value`) and Remove are in a ⋯ menu. New project asks for a name and folder;
+  entry's Edit and Delete are in a ⋯ menu. Edit changes name, environment and an optional replacement value in one
+  atomic `update_entry` request through `edit_entry`; an untouched value preserves the stored value. Save requires a
+  changed field, and destination name collisions are refused. Moving preserves identity and notes and re-encrypts
+  the value for the destination environment. New project asks for a name and folder;
   the repository association is inferred and fixed. Paths are absolute.
 - Extra response headers on every scheme response (errors included): the CSP, `X-Content-Type-Options: nosniff`,
   COOP/CORP and `Referrer-Policy`; the path check uses the raw encoded path. A package bundle containing a link or a

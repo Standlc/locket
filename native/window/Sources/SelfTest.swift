@@ -471,6 +471,9 @@ final class SelfTest {
             "setsSent": draftSets.count, "create": Log.plain(create), "whitespacePreserved": draftBytes == Data(exactDraft.utf8),
         ])
 
+        await importChecks()
+        await editChecks()
+
         // ------------------------------------------------------------------------------------------------ reveal, copy
         _ = await js("document.body.dataset.old = 'yes'; setTimeout(() => location.reload(), 0); return true")
         _ = await ww.waitFor("document.body.dataset.old !== 'yes' && document.querySelector('[data-testid=project-name]')?.textContent === 'api'", timeout: 8)
@@ -530,6 +533,8 @@ final class SelfTest {
             "get": ["purpose": lastCopy["purpose"] ?? NSNull(), "deliver": lastCopy["deliver"] ?? NSNull()],
             "notice": await text("[data-testid=notice]") ?? "", "generalPasteboardUnchanged": NSPasteboard.general.changeCount == pb,
         ])
+
+        await cancellationChecks()
 
         // Clicking the revealed value closes it, then asks the agent to authenticate a separate clipboard copy.
         // The canned presenter drives the real native control; the real pasteboard stays unchanged throughout.
@@ -716,16 +721,17 @@ final class SelfTest {
         _ = await ww.waitFor("!!document.querySelector('[role=menu]')")
         _ = await js("[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent === 'Edit')?.click(); return true")
         let editPassword = await ww.waitFor("document.querySelector('[data-testid=edit-value]')?.type === 'password'")
+        let editShots = await both("window-edit-secret")
         _ = await type("[data-testid=edit-value]", Self.newValue)
-        let editSetsBefore = logged("set").count
+        let editSetsBefore = logged("update_entry").count
         _ = await click("[data-testid=edit-save]")
         let editSaved = await ww.waitFor("!document.querySelector('[role=dialog]')")
-        let editRequest = logged("set").last ?? [:]
+        let editRequest = logged("update_entry").last ?? [:]
         let editValue = (editRequest["value"] as? String).flatMap { Data(base64Encoded: $0) }
-        check("password-input.edit-stays-in-one-dialog", editPassword && editSaved && logged("set").count == editSetsBefore + 1
-              && J.bool(editRequest["replace"]) == true && editRequest["name"] as? String == "DATABASE_URL"
+        check("password-input.edit-stays-in-one-dialog", editPassword && editSaved && logged("update_entry").count == editSetsBefore + 1
+              && editRequest["name"] as? String == "DATABASE_URL"
               && editRequest["notes"] == nil && editValue == Data(Self.newValue.utf8),
-              ["passwordInput": editPassword, "saved": editSaved, "notesOmitted": editRequest["notes"] == nil])
+              ["passwordInput": editPassword, "saved": editSaved, "notesOmitted": editRequest["notes"] == nil, "snapshots": editShots])
         _ = await click("[data-testid=add-secret]")
         _ = await type("[data-testid=add-value]", Self.newValue)
         _ = await js("document.body.dataset.reloadDraft = 'yes'; setTimeout(() => location.reload(), 0); return true")

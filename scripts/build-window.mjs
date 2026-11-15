@@ -54,10 +54,11 @@ const js = await esbuild.build({
   tsconfig: path.join(UI, 'tsconfig.json'),
 })
 // Nothing Node-only may be bundled into the page: no node: builtin, nothing of the agent, the CLI, the native
-// boundary, the vault or crypto. Only the UI, the two contract files and React.
+// boundary, the vault or crypto. Only the UI, contract files, browser-safe import parsing and React.
+const sharedPageModules = new Set(['types.ts', 'protocol.ts', 'dotenv.ts', 'import-file.ts'].map(name => path.join(ROOT, 'src', name)))
 for (const input of Object.keys(js.metafile.inputs)) {
   const abs = path.resolve(input)
-  const ok = abs.startsWith(UI + path.sep) || abs === path.join(ROOT, 'src', 'types.ts') || abs === path.join(ROOT, 'src', 'protocol.ts')
+  const ok = abs.startsWith(UI + path.sep) || sharedPageModules.has(abs)
     || abs.startsWith(path.join(ROOT, 'node_modules') + path.sep)
   if (input.startsWith('node:') || !ok) fail(`the page bundle pulls in ${input}`)
 }

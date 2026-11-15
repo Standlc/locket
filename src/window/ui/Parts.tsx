@@ -2,6 +2,9 @@
 import { Fragment, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type KeyboardEvent } from 'react'
 import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { CircleAlert, X } from 'lucide-react'
 import { Dialog as DialogRoot, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -59,12 +62,12 @@ function handleDisclosureTab(event: KeyboardEvent<HTMLDivElement>): void {
   }
 }
 
-export function NoticeBar({ notice, onClose, inline = false }: { notice: Notice | null; onClose: () => void; inline?: boolean }): React.JSX.Element | null {
+export function NoticeBar({ notice, onClose }: { notice: Notice | null; onClose: () => void }): React.JSX.Element | null {
   if (notice?.tone !== 'error') return null
-  return <ErrorToast notice={notice} onClose={onClose} inline={inline} />
+  return <ErrorToast notice={notice} onClose={onClose} />
 }
 
-function ErrorToast({ notice, onClose, inline }: { notice: Notice; onClose: () => void; inline: boolean }): React.JSX.Element {
+function ErrorToast({ notice, onClose }: { notice: Notice; onClose: () => void }): React.JSX.Element {
   const toasterId = useId()
   const close = useRef(onClose)
   close.current = onClose
@@ -90,7 +93,7 @@ function ErrorToast({ notice, onClose, inline }: { notice: Notice; onClose: () =
       if (id !== undefined) toast.dismiss(id)
     }
   }, [notice, toasterId])
-  return <Toaster id={toasterId} className={inline ? 'toaster-inline' : undefined}
+  return <Toaster id={toasterId}
     visibleToasts={1} duration={Infinity} closeButton containerAriaLabel="Errors"
     offset={16} mobileOffset={16} toastOptions={{ closeButtonAriaLabel: 'Dismiss' }} />
 }
@@ -103,11 +106,24 @@ export function AppNotice(): React.JSX.Element | null {
 function DialogFeedback(): React.JSX.Element | null {
   const id = useId()
   const { notice, onDismiss, activeDialog, registerDialog } = useContext(FeedbackContext)
-  // Opening a dialog shouldn't repeat a stale toast from another action.
+  // Opening a dialog shouldn't repeat a stale error from another action.
   const initialNotice = useRef(notice)
   useEffect(() => registerDialog(id), [id, registerDialog])
-  if (activeDialog !== id || notice === initialNotice.current) return null
-  return <NoticeBar notice={notice} onClose={onDismiss} inline />
+  if (activeDialog !== id || notice === initialNotice.current || notice?.tone !== 'error') return null
+  const [message, ...details] = notice.text.split('\n')
+  return <Alert variant="destructive" className="ui-pr-10 ui-break-words" data-testid="notice">
+    <CircleAlert className="ui-size-4" aria-hidden="true" />
+    <AlertTitle>{message}</AlertTitle>
+    {(details.length > 0 || notice.hints.length > 0) && <AlertDescription>
+      {details.map((line, index) => <p key={index}>{line}</p>)}
+      {notice.hints.map((hint, index) => {
+        const [command, note] = hint.split('  # ')
+        return <div key={index} className="hint"><code>{command}</code>{note !== undefined && <span> {note}</span>}</div>
+      })}
+    </AlertDescription>}
+    <Button type="button" variant="ghost" size="icon" className="ui-absolute ui-right-2 ui-top-2 ui-text-destructive"
+      aria-label="Dismiss" onClick={onDismiss}><X aria-hidden="true" /></Button>
+  </Alert>
 }
 
 /** Invisible focus guard while system authentication owns interaction; no extra approval card or dimming. */
@@ -131,7 +147,7 @@ export function ApprovalOverlay(): React.JSX.Element {
   )
 }
 
-export function Dialog({ title, description, children, onClose, wide, onCloseFocusTarget, staticLayout, hideTitle, showClose = true }: { title: string; description?: ReactNode; children: ReactNode; onClose: () => void; wide?: boolean; onCloseFocusTarget?: () => HTMLElement | null; staticLayout?: boolean; hideTitle?: boolean; showClose?: boolean }): React.JSX.Element {
+export function Dialog({ title, description, headerAside, children, onClose, wide, onCloseFocusTarget, staticLayout, hideTitle, showClose = true }: { title: string; description?: ReactNode; headerAside?: ReactNode; children: ReactNode; onClose: () => void; wide?: boolean; onCloseFocusTarget?: () => HTMLElement | null; staticLayout?: boolean; hideTitle?: boolean; showClose?: boolean }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const returnFocus = useReturnFocus()
   return (
@@ -152,8 +168,8 @@ export function Dialog({ title, description, children, onClose, wide, onCloseFoc
             ?? all.find(el => !el.hasAttribute('data-dialog-close')) ?? ref.current
           first?.focus({ preventScroll: true })
         }}>
-        <DialogHeader className={hideTitle ? 'sr-only' : undefined}>
-          <DialogTitle>{title}</DialogTitle>
+        <DialogHeader className={hideTitle ? 'sr-only' : !showClose ? 'ui-pr-0' : undefined}>
+          {headerAside ? <div className="dialog-title-row"><DialogTitle>{title}</DialogTitle>{headerAside}</div> : <DialogTitle>{title}</DialogTitle>}
           {description !== undefined && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         <DialogFeedback />

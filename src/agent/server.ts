@@ -54,7 +54,9 @@
 import fs from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
+import path from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { fileURLToPath } from 'node:url'
 import type {
   AgentOrigin, CreateMissing, GrantView, HelperStatus, NeedsUnlock, NeedsUnlockReason, ProjectLabel, Request,
   RequestType, Response, StatusResponse, TokenView, WatchState, WindowSessionState,
@@ -98,6 +100,7 @@ import {
 import type { TokenHintContext } from './tokens.js'
 import { agentLabel, chainText, detectAgent, unverifiedText } from './detect.js'
 import { appendAudit } from './audit.js'
+import { ProjectDirectories } from './project-directories.js'
 import type { DenialReason, HelperAvailability, HelperOptions, HelperWatch, ReasonParts, WatchEvent } from '../native/helper.js'
 import {
   HELPER_PROTOCOL, Helper, SE_AGREE_DEFAULT_TIMEOUT_S, TOKEN_DURATION_OPTIONS, buildReason, findHelper, tokenPreselect,
@@ -200,7 +203,7 @@ const MAX_LINE_BYTES = 16 * 1024 * 1024
 const SOCKET_READ_TIMEOUT_MS = 30_000
 const MAX_TIMER_MS = 2_147_483_647
 /** Not audited (§10): list, describe_dir, status, grants_list, shutdown (and a migrate dry run, in opMigrate). */
-const NOT_AUDITED: ReadonlySet<string> = new Set(['list', 'describe_dir', 'status', 'grants_list', 'shutdown', 'window_session_status'])
+const NOT_AUDITED: ReadonlySet<string> = new Set(['list', 'describe_dir', 'project_directory', 'status', 'grants_list', 'shutdown', 'window_session_status'])
 /** Requests carried out even when their client went away while they were queued: they only take privileges away. */
 const STILL_DONE_WHEN_GONE: ReadonlySet<string> = new Set(['lock', 'grant_revoke', 'shutdown'])
 /** §4: what a format-1 vault still answers. */
@@ -336,7 +339,7 @@ function clientGone(): Reply {
 /** `error denied` for a panel denial (§9.2 step 3). */
 function deniedResponse(why: DenialReason, timeoutS: number): Response {
   const message = why === 'user' ? 'request denied' : why === 'cancelled' ? 'authentication cancelled' : `no answer within ${timeoutS} s`
-  return { type: 'error', code: 'denied', message }
+  return { type: 'error', code: 'denied', message, ...(why === 'cancelled' ? { cancelled: true as const } : {}) }
 }
 
 function badPassphrase(): Reply {
@@ -524,6 +527,10 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   const now = opts.now ?? (() => Date.now())
   const scryptParams = opts.scrypt ?? SCRYPT_DEFAULTS
   await ensureHome(opts.home)
+  const projectDirectories = new ProjectDirectories(p.projectDirectories)
+  // Dev and CLI daemons often launch with cwd='/'; the module's checkout remains a bounded local hint.
+  await projectDirectories.remember(await detectRepo(path.dirname(fileURLToPath(import.meta.url))).catch(() => null))
+  try { await projectDirectories.remember(await detectRepo(process.cwd())) } catch { /* cwd may have been deleted */ }
 
   // ---- state (touched only under the mutex) ----
   let key: Buffer | null = null
@@ -1855,10 +1862,16 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       throw missing()
     }
     const repo = await detectRepo(dir).catch(() => null)
+    await projectDirectories.remember(repo)
     const names = file.projects.map(x => x.name)
     const scope = projectRuleFor({ cwd: dir, repo })
     const suggestion = { name: deriveProjectName(scope, names), scope }
     return { type: 'dir', dir, repo, suggestion, resolved: resolvedView(file.projects, { cwd: dir, repo }) }
+  }
+
+  async function opProjectDirectory(req: Req<'project_directory'>, st: ReqState): Promise<Response> {
+    const project = selectProject(requireVault().file.projects, sctxOf(st), req.project)
+    return { type: 'project_directory', directory: await projectDirectories.directory(project.scopes, st.caller?.repo ?? null) }
   }
 
   function runResponse(project: Project, env: string, environment: Environment, values: { name: string; kind: 'value'; value: string }[], missing: MissingEntry[], outcome: 'prompt' | 'grant' | 'token' | 'none', st: ReqState): Extract<Response, { type: 'run' }> {
@@ -2177,14 +2190,38 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const entry = project.entries.find(e => e.env === env && e.name === req.name)
     if (entry === undefined) throw entryNotFound(project, env, req.name, flag)
     const parts: string[] = []
+    const toName = req.toName ?? req.name
+    const toEnv = req.toEnv === undefined ? env : selectEnvironment(project, req.toEnv, { projectFlag: flag })
+    if (!isValidEntryName(toName)) throw invalidNames([toName])
+    if (project.entries.some(e => e !== entry && e.env === toEnv && e.name === toName)) {
+      throw new SecretsError('exists', `${toName} already has a ${toEnv} entry in ${project.name}`)
+    }
+    if (toName !== req.name) parts.push(`renames it to ${toName}`)
+    if (toEnv !== env) parts.push(`moves it to ${toEnv}`)
+    if (req.value !== undefined) parts.push('changes its value')
     if (req.kind !== undefined) parts.push(`makes it a ${req.kind} entry`)
     if (req.notes !== undefined) parts.push(req.notes === null ? 'clears its notes' : 'changes its notes')
-    if (parts.length === 0) throw new SecretsError('invalid_request', `nothing to change for ${req.name}: give a kind or notes`)
-    const patch: { kind?: 'value'; notes?: string | null } = {}
+    if (parts.length === 0) throw new SecretsError('invalid_request', `nothing to change for ${req.name}: give a name, environment, value, kind or notes`)
+    const patch: Parameters<Vault['updateEntry']>[3] = { toName, toEnv }
     if (req.kind !== undefined) patch.kind = req.kind
     if (req.notes !== undefined) patch.notes = req.notes
-    return entryWrite(req, st, project, env, [req.name], 'Change secrets', `${req.name}: ${parts.join(', ')}`,
-      v => { v.updateEntry(project.id, env, req.name, patch) })
+    if (req.value !== undefined) patch.value = Buffer.from(req.value, 'base64')
+    try {
+      if (patch.value !== undefined && patch.value.length > MAX_VALUE_BYTES) {
+        throw new SecretsError('invalid_request', `value for ${req.name} is larger than ${MAX_VALUE_BYTES} bytes`)
+      }
+      st.names = toName === req.name ? [req.name] : [req.name, toName]
+      const detail = `${req.name}: ${parts.join(', ')}`
+      const mutate = (v: Vault): void => { v.updateEntry(project.id, env, req.name, patch) }
+      // A source-environment write grant cannot authorize a write into another environment.
+      if (toEnv !== env) {
+        const v = await adminWrite(req, st, { project: label(project), env, names: st.names, detail, title: `Edit ${req.name}` }, mutate)
+        return { type: 'project', project: summaryOf(v, project.id, st) }
+      }
+      return await entryWrite(req, st, project, env, st.names, `Edit ${req.name}`, detail, mutate)
+    } finally {
+      if (patch.value !== undefined) zero(patch.value)
+    }
   }
 
   async function opRemove(req: Req<'remove'>, st: ReqState): Promise<Response> {
@@ -2643,6 +2680,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       case 'migrate': return opMigrate(req, st)
       case 'list': return opList(st)
       case 'describe_dir': return opDescribeDir(req, st)
+      case 'project_directory': return opProjectDirectory(req, st)
       case 'run': return opRun(req, st)
       case 'get': return opGet(req, st)
       case 'export': return opExport(req, st)
@@ -2732,6 +2770,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       // A marker spec in force that the identity was not read with could hide a marked agent: no grant then.
       st.eligible = grantEligible(st.identity, st.det) && markersComplete(st, lists)
       response = await dispatch(req, st)
+      if (st.caller !== null) await projectDirectories.remember(st.caller.repo)
     } catch (e) {
       if (st.authorized === true && !(e instanceof SecretsError && e.code === 'tampered')) await revertToDisk()
       if (e instanceof Reply) {

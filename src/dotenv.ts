@@ -64,8 +64,12 @@ export function parseDotenv(text: string): DotenvEntry[] {
   return parseDotenvLines(text).map(e => ({ name: e.name, value: e.value }))
 }
 
-/** parseDotenv with line numbers. Throws on an unclosed quote or an unquoted PEM block (line number only). */
-export function parseDotenvLines(text: string): DotenvLine[] {
+/**
+ * parseDotenv with line numbers. Throws on an unclosed quote or an unquoted PEM block (line number only).
+ * Strict mode also refuses ignored non-assignment lines and trailing text after a quoted value, so a file preview
+ * cannot silently import only part of a malformed file. The CLI and run paths keep the existing permissive mode.
+ */
+export function parseDotenvLines(text: string, options: { strict?: boolean } = {}): DotenvLine[] {
   const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
   const lines = src.split(/\r?\n/)
   const out: DotenvLine[] = []
@@ -76,9 +80,12 @@ export function parseDotenvLines(text: string): DotenvLine[] {
     const trimmed = line.trim()
     if (trimmed === '' || trimmed.startsWith('#')) continue
     const eq = line.indexOf('=')
-    if (eq < 0) continue
+    if (eq < 0) {
+      if (options.strict) throw new SecretsError('invalid_request', `expected NAME=value on line ${lineNo}; nothing was imported`)
+      continue
+    }
     const name = line.slice(0, eq).trim().replace(/^export\s+/, '')
-    if (name === '') continue
+    if (name === '' && !options.strict) continue
 
     const rest = line.slice(eq + 1).replace(/^[ \t]+/, '')
     const quote = rest[0]
@@ -99,6 +106,10 @@ export function parseDotenvLines(text: string): DotenvLine[] {
         )
       }
       i += extra
+      const trailing = body.slice(close + 1).trim()
+      if (options.strict && trailing !== '' && !trailing.startsWith('#')) {
+        throw new SecretsError('invalid_request', `unexpected text after the quoted value on line ${lineNo}; nothing was imported`)
+      }
       const raw = body.slice(0, close)
       value = quote === '"' ? unescapeDouble(raw) : raw
     } else {

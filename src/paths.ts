@@ -18,6 +18,8 @@ export interface StatePaths {
   pidFile: string
   agentLog: string
   promptLock: string
+  /** Local checkout hints for the native import file picker (0600, metadata only). */
+  projectDirectories: string
   /** The window host's state (`{"lastProjectId", "agentCommand"}`, 0600); written only by the host (ARCHITECTURE §15.3). */
   windowState: string
   /** The window host's socket (0600), for `show` from the CLI (ARCHITECTURE §15.1). */
@@ -37,6 +39,7 @@ export function pathsFor(home: string): StatePaths {
     pidFile: path.join(home, 'agent.pid'),
     agentLog: path.join(home, 'agent.log'),
     promptLock: path.join(home, 'prompt.lock'),
+    projectDirectories: path.join(home, 'project-directories.json'),
     windowState: path.join(home, 'window.json'),
     windowSocket: path.join(home, 'window.sock'),
     windowLock: path.join(home, 'window.lock'),

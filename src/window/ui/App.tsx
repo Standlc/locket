@@ -1,18 +1,21 @@
 /**
  * The window UI (ARCHITECTURE §15.4): one window for the whole vault. State comes from the agent through the native
  * bridge (`status`, `list`, `grants_list`, polled every 2 s while visible and after every operation); the page keeps
- * only what the user is doing (selection, drafts, open forms), including a newly typed secret until its form closes.
- * Saved values, passphrases and tokens stay native; bridge replies carry metadata only.
+ * only what the user is doing (selection, drafts, open forms), including newly typed or selected import-file
+ * drafts until their form closes. Edit may receive a saved value only after fresh native reveal approval;
+ * passphrases and tokens stay native, and ordinary agent replies are metadata only.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
-  BridgeCall, BridgeEvent, BridgeReply, GrantView, ProjectSummary, StatusResponse, TokenView, WindowRequestBody,
+  BridgeCall, BridgeEvent, BridgeReply, GrantView, ImportEntry, ProjectSummary, StatusResponse, TokenView, WindowRequestBody,
   WindowResponse,
   WindowSessionState,
 } from '../../protocol.js'
 import type { EntryKind, ScopeRule, WindowSelection } from '../../types.js'
 import type { Bridge } from './bridge.js'
 import { sameRule } from './format.js'
+import { parseImportFile } from '../../import-file.js'
+import { SecretsError } from '../../types.js'
 import { Sidebar } from './Sidebar.js'
 import { Button } from '@/components/ui/button'
 import { FolderPlus, Plus, Terminal } from 'lucide-react'
@@ -56,6 +59,10 @@ export interface Actions {
   copy(projectId: string, env: string, name: string): Promise<boolean | null>
   copyName(name: string): Promise<boolean>
   saveValue(t: SaveTarget, entry: { name: string; kind: EntryKind; replace: boolean; value: string }): Promise<boolean>
+  editEntry(entry: Omit<Extract<BridgeCall, { call: 'edit_entry' }>, 'call'>): Promise<boolean>
+  revealEditValue(projectId: string, env: string, name: string): Promise<string | null>
+  chooseImportFile(projectId: string): Promise<{ name: string; entries: ImportEntry[] } | null>
+  importValues(projectId: string, env: string, entries: ImportEntry[]): Promise<boolean>
   request(body: WindowRequestBody): Promise<WindowResponse | null>
   chooseFolder(): Promise<Extract<WindowResponse, { type: 'dir' }> | null>
 }
@@ -324,18 +331,59 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       }
       return true
     },
+    async revealEditValue(projectId, env, name) {
+      const mine = epoch.current + 1
+      const r = await act({ call: 'reveal_edit_value', projectId, env, name })
+      try {
+        if (mine !== epoch.current || r === null || !r.ok || typeof r.editValue !== 'string'
+          || viewRef.current.kind !== 'project' || viewRef.current.id !== projectId) return null
+        return r.editValue
+      } finally {
+        if (r?.ok && r.editValue !== undefined) r.editValue = ''
+      }
+    },
+    async editEntry(entry) {
+      const mine = epoch.current + 1
+      const r = await act({ call: 'edit_entry', ...entry })
+      if (mine !== epoch.current || r === null || !r.ok || r.response?.type !== 'project') return false
+      absorb(r.response)
+      setTabs(cur => ({ ...cur, [entry.projectId]: entry.toEnv ?? entry.env }))
+      return true
+    },
     async request(body) {
       const r = await act({ call: 'request', body })
       if (r === null || !r.ok) return null
       absorb(r.response)
       return r.response ?? null
     },
+    async chooseImportFile(projectId) {
+      const mine = epoch.current + 1
+      const r = await act({ call: 'choose_import_file', projectId })
+      if (mine !== epoch.current || r === null || !r.ok || r.importFile === undefined
+        || viewRef.current.kind !== 'project' || viewRef.current.id !== projectId) return null
+      try {
+        return { name: r.importFile.name, entries: parseImportFile(r.importFile.text, r.importFile.name) }
+      } catch (error) {
+        setNotice({ tone: 'error', text: error instanceof SecretsError ? error.message : 'This file could not be imported.', hints: [] })
+        return null
+      } finally {
+        r.importFile.text = ''
+      }
+    },
+    async importValues(projectId, env, entries) {
+      const mine = epoch.current + 1
+      const r = await act({ call: 'import_values', projectId, env, entries })
+      if (mine !== epoch.current || r === null || !r.ok || r.response?.type !== 'project') return false
+      absorb(r.response)
+      setTabs(cur => ({ ...cur, [projectId]: env }))
+      return true
+    },
     async chooseFolder() {
       const r = await act({ call: 'choose_folder' })
       if (r === null || !r.ok || r.response?.type !== 'dir') return null
       return r.response
     },
-  }), [act, absorb, bridge, draft, select])
+  }), [act, absorb, bridge, draft, select, viewRef])
 
   // ---------------------------------------------------------------------------------------------- what to show
 
@@ -371,7 +419,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
         now={now()}
         busy={busy}
         onRevoke={id => { void actions.request({ type: 'grant_revoke', id }) }}
-        onLock={() => { void actions.request({ type: 'lock' }) }}
+        onLock={async () => (await actions.request({ type: 'lock' })) !== null}
       />
     )
   } else {

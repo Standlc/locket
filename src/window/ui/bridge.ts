@@ -3,8 +3,9 @@
  * with reply (a Promise of BridgeReply). native → UI: `window.__secretsBridge.receive(event)`, queued by the
  * document-start user script until the UI subscribes.
  *
- * Newly typed secret drafts cross to native only when saved. Existing vault values, passphrases and tokens
- * never come back to the page; reveal, copy and setup remain native.
+ * Newly typed and explicitly selected import-file drafts cross to native only when saved. The native picker can
+ * return that chosen file's bounded text for preview. The dedicated edit reveal returns a stored value only after
+ * fresh native approval. Ordinary reveal, copy, setup and all authentication material remain native.
  */
 import type { BridgeCall, BridgeEvent, BridgeReply } from '../../protocol.js'
 

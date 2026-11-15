@@ -77,7 +77,7 @@ describe('dialog keyboard access', () => {
           <button onClick={() => setConfirm(true)}>Remove project</button>
           {confirm && <Confirm title="Remove project?" action="Remove" body={<p>This removes the project.</p>} danger
             onCancel={() => setConfirm(false)}
-            onConfirm={() => setNotice({ tone: 'error', text: 'Approval was denied', hints: [] })} />}
+            onConfirm={() => setNotice({ tone: 'error', text: 'Approval was denied\nYour project is unchanged.', hints: ['secrets unlock  # authenticate again'] })} />}
         </Dialog>}
       </FeedbackProvider>
     }
@@ -90,9 +90,20 @@ describe('dialog keyboard access', () => {
     clickButton('Remove')
     const confirm = screen.getByRole('alertdialog')
     await waitFor(() => expect(within(confirm).getByRole('alert').textContent).toContain('Approval was denied'))
+    expect(within(confirm).getByRole('alert').dataset['slot']).toBe('alert')
+    expect(within(confirm).getByText('Your project is unchanged.')).toBeTruthy()
+    expect(within(confirm).getByText('secrets unlock').tagName).toBe('CODE')
+    expect(within(confirm).getByText('authenticate again')).toBeTruthy()
+    expect(document.querySelector('[data-sonner-toaster]')).toBeNull()
     expect(screen.getAllByTestId('notice')).toHaveLength(1)
+    clickButton('Dismiss')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('alertdialog')).toBe(confirm)
+    clickButton('Remove')
     clickButton('Cancel')
     await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toContain('Approval was denied'))
+    expect(within(screen.getByRole('dialog')).getByRole('alert').dataset['slot']).toBe('alert')
+    expect(document.querySelector('[data-sonner-toaster]')).toBeNull()
     clickButton('Close dialog')
     await waitFor(() => expect(screen.getByRole('alert').closest('[role="dialog"]')).toBeNull())
     expect(screen.getAllByTestId('notice')).toHaveLength(1)

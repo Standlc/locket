@@ -11,6 +11,7 @@ protocol Presenter: AnyObject {
     func reveal(name: String, value: Data, anchor: NSRect?, seconds: Int, onCopy: @escaping () -> Void)
     func closeReveal(_ why: String)
     func chooseFolder() async -> String?
+    func chooseImportFile(directory: String?) async -> String?
 }
 
 @MainActor
@@ -142,6 +143,20 @@ final class LivePresenter: NSObject, Presenter, NSPopoverDelegate {
         let resp = await panel.beginSheetModal(for: window)
         return resp == .OK ? panel.url?.path : nil
     }
+
+    func chooseImportFile(directory: String?) async -> String? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.showsHiddenFiles = true
+        panel.message = "Choose a .env file to import"
+        panel.prompt = "Import"
+        if let directory { panel.directoryURL = URL(fileURLWithPath: directory, isDirectory: true) }
+        let resp = await panel.beginSheetModal(for: window)
+        return resp == .OK ? panel.url?.path : nil
+    }
 }
 
 /// Test presenter: fixed answers, every native view rendered offscreen (light and dark) into the snapshot directory.
@@ -155,6 +170,9 @@ final class CannedPresenter: Presenter {
     var customAmount = "90"
     var newPassphrase: String? = "correct horse battery staple (test)"
     var folder: String? = "/tmp"
+    var importFile: String?
+    var beforeImportChoice: (() -> Void)?
+    private(set) var importDirectories: [String?] = []
     private(set) var calls: [String] = []
     private(set) var asks: [PassphraseAsk] = []
     private(set) var revealed: [String] = []
@@ -229,5 +247,12 @@ final class CannedPresenter: Presenter {
     func chooseFolder() async -> String? {
         calls.append("folder")
         return folder
+    }
+
+    func chooseImportFile(directory: String?) async -> String? {
+        calls.append("import_file")
+        importDirectories.append(directory)
+        beforeImportChoice?()
+        return importFile
     }
 }

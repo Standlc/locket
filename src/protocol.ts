@@ -120,6 +120,8 @@ export type Request =
    * resolves. No authorization, not audited.
    */
   | ({ type: 'describe_dir'; dir: string } & Base)
+  /** Local checkout hint for the native import picker; metadata only, never a scope change. */
+  | ({ type: 'project_directory'; project: { id: string } } & Base)
   /**
    * Inject entries of (project, env). `token` = the client's SECRETS_TOKEN, sent only by `run`: then the token is the
    * only authorization path (covered, or `error token_invalid` / `token_mismatch`; never needs_unlock), and absent
@@ -140,8 +142,8 @@ export type Request =
    * else `not_found`). `kind` defaults to 'value' on creation; on edit, given → changed. `notes` given → set.
    */
   | ({ type: 'set'; project?: ProjectRef; env?: string; name: string; value: string /* base64 */; kind?: EntryKind; notes?: string; replace?: boolean; create?: CreateMissing } & Base)
-  /** Metadata of one entry. `notes: null` clears. */
-  | ({ type: 'update_entry'; project?: ProjectRef; env?: string; name: string; kind?: EntryKind; notes?: string | null } & Base)
+  /** Atomic entry edit. Omitted fields are preserved; `notes: null` clears. A move never overwrites a destination. */
+  | ({ type: 'update_entry'; project?: ProjectRef; env?: string; name: string; toName?: string; toEnv?: string; value?: string /* base64 */; kind?: EntryKind; notes?: string | null } & Base)
   /** One entry of (project, env). The CLI confirms on a TTY when env came from the default. */
   | ({ type: 'remove'; project?: ProjectRef; name: string; env?: string } & Base)
   /** Rename one entry within (project, env); its id and ciphertext stay. */
@@ -362,7 +364,8 @@ export interface WindowSessionState {
 export type Response =
   | ({ type: 'window_session' } & WindowSessionState)
   | { type: 'ok' }
-  | { type: 'error'; code: ErrorCode; message: string; hints?: string[] }
+  /** `cancelled` marks an authentication cancellation (`denied`); native UI handles it quietly. */
+  | { type: 'error'; code: ErrorCode; message: string; hints?: string[]; cancelled?: true }
   /**
    * The agent cannot approve the request itself (no `se` protector, caller not at the Mac, no usable helper, the
    * helper failed, or the request waited > 45 s in the queue). Never for a request with a token, never a denial. The
@@ -377,6 +380,7 @@ export type Response =
   | { type: 'migration'; plan: MigrationPlan; applied: boolean; backup?: string }
   | { type: 'list'; projects: ProjectSummary[]; resolved: Resolved }
   | { type: 'dir'; dir: string; repo: RepoIdentity | null; suggestion: CreateSuggestion | null; resolved: Resolved }
+  | { type: 'project_directory'; directory: string | null }
   | {
       type: 'run'
       project: ProjectLabel
@@ -414,7 +418,8 @@ export function isResponse(x: unknown): x is Response {
 
 // ---------------------------------------------------------------------------
 // Window bridge (React UI ⇄ native window host). ARCHITECTURE "The window" is normative.
-// The UI holds newly typed drafts only. Stored-value reads, clipboard copy and passphrase entry stay native.
+// The UI holds typed/imported drafts and values explicitly revealed for editing after fresh native approval.
+// Ordinary reveal, clipboard copy and passphrase entry stay native.
 
 /** Omit over each member of a union. */
 export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
@@ -427,7 +432,7 @@ export type WindowRequestType =
   | 'update_entry' | 'remove' | 'rename' | 'copy_value'
 
 /** The native side adds `v` and `caller`; app edits use its session, while protected reads authenticate afresh. */
-export type WindowRequestBody = DistributiveOmit<Extract<Request, { type: WindowRequestType }>, 'v' | 'caller' | 'auth' | 'grant'>
+export type WindowRequestBody = DistributiveOmit<Extract<Request, { type: WindowRequestType }>, 'v' | 'caller' | 'auth' | 'grant' | 'value'>
 
 /**
  * The only daemon responses the native side hands to the page. The host drops (and logs by type only) any other
@@ -438,6 +443,10 @@ export type WindowResponse = Extract<Response, { type: 'ok' | 'project' | 'list'
 
 /** A rectangle in the web view's CSS pixels (getBoundingClientRect), for anchoring native popovers. */
 export interface BridgeRect { x: number; y: number; width: number; height: number }
+
+/** Drafts from one file explicitly selected in the native picker; never read from the saved vault. */
+export interface ImportFile { name: string; text: string }
+export interface ImportEntry { name: string; value: string }
 
 /** UI → native, through the script message handler with reply named `secrets` (WKScriptMessageHandlerWithReply). */
 export type BridgeCall =
@@ -451,6 +460,10 @@ export type BridgeCall =
   | { call: 'copy'; projectId: string; env: string; name: string }
   /** Copy a displayed secret name, without reading its value or requesting authentication. */
   | { call: 'copy_name'; name: string }
+  /** Fresh native approval to reveal a stored UTF-8 value inside the edit form. */
+  | { call: 'reveal_edit_value'; projectId: string; env: string; name: string }
+  /** Edit an existing secret atomically; only changed fields cross the bridge. */
+  | { call: 'edit_entry'; projectId: string; env: string; name: string; toName?: string; toEnv?: string; value?: string }
   /**
    * Save a user-entered UTF-8 value through the native host; reply: metadata response (`project`).
    * `project: {create}` saves the first secret of a draft project (the "Create project" entry), `createEnv` the first
@@ -470,13 +483,17 @@ export type BridgeCall =
     }
   /** Native folder chooser (NSOpenPanel), then `describe_dir`; reply: response (`dir`), or cancelled. */
   | { call: 'choose_folder' }
+  /** Native file picker starting in the project's local repository; cancelled or importFile draft reply. */
+  | { call: 'choose_import_file'; projectId: string }
+  /** Atomic .env import using the app edit session; values cross only on Import, reply is project metadata. */
+  | { call: 'import_values'; projectId: string; env: string; entries: ImportEntry[] }
   /** Native passphrase sheet (twice), then `setup`; reply: response (`setup`). */
   | { call: 'setup' }
   /** Remember the last viewed project (window state file, not the vault). */
   | { call: 'remember_selection'; projectId: string | null }
 
 export type BridgeReply =
-  | { ok: true; response?: WindowResponse; selection?: WindowSelection; clearsInSeconds?: number; session?: WindowSessionState }
+  | { ok: true; response?: WindowResponse; selection?: WindowSelection; clearsInSeconds?: number; session?: WindowSessionState; importFile?: ImportFile; editValue?: string }
   | { ok: false; error: { code: ErrorCode; message: string; hints: string[] } }
   | { ok: false; cancelled: true }
 

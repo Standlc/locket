@@ -21,13 +21,12 @@ import type { ScopeContext } from '../../scopes.js'
 import { displayPath } from '../../scopes.js'
 import type { CallerContext, ProjectRef, ScopeRule } from '../../types.js'
 import { NAME_RE, RESERVED_NAME_PREFIX, SEEDED_ENVIRONMENTS, SecretsError } from '../../types.js'
-import { parseDotenvLines } from '../../dotenv.js'
-import type { DotenvEntry } from '../../dotenv.js'
 import { ui } from '../../ui.js'
 import { table } from '../format.js'
 
 export type ListResponse = Extract<Response, { type: 'list' }>
 export type ProjectResponse = Extract<Response, { type: 'project' }>
+export { importEntries } from '../../import-file.js'
 
 /** `v` and `caller` of every request. */
 export function base(ctx: CliContext): { v: typeof PROTOCOL_VERSION; caller: CallerContext } {
@@ -173,26 +172,6 @@ export function noEntryError(project: ProjectSummary, env: string, name: string,
 /** "prod, staging" (or "(none)"). */
 export function envNames(project: { environments: { name: string }[] }): string {
   return environmentList(project.environments)
-}
-
-/**
- * The entries `import` sends: parseDotenvLines (which refuses an unclosed quote and an unquoted PEM block), at least
- * one entry, every name valid. Errors name line numbers, never text from the file: a name that is not valid may be a
- * piece of a value (a multi-line value left unquoted). `what` names the file in the message.
- */
-export function importEntries(text: string, what: string): DotenvEntry[] {
-  const parsed = parseDotenvLines(text)
-  if (parsed.length === 0) throw new SecretsError('invalid_request', `nothing to import: ${what} has no NAME=value lines`)
-  const bad = [...new Set(parsed.filter(e => !isValidName(e.name)).map(e => e.line))]
-  if (bad.length > 0) {
-    const shown = bad.length > 10 ? `${bad.slice(0, 10).join(', ')}, …` : bad.join(', ')
-    throw new SecretsError(
-      'invalid_name',
-      `invalid secret name${bad.length > 1 ? 's on lines' : ' on line'} ${shown} (nothing was imported)\n`
-        + `names match [A-Za-z_][A-Za-z0-9_]* and may not start with ${RESERVED_NAME_PREFIX}; the text is not shown, it may be part of a value`,
-    )
-  }
-  return parsed.map(e => ({ name: e.name, value: e.value }))
 }
 
 /** Positive integer option value, or a usage error naming the flag. */

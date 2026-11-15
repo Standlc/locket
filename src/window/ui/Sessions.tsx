@@ -17,7 +17,7 @@ export function Sessions({ grants, tokens, now, busy, onRevoke, onLock }: {
   now: number
   busy: boolean
   onRevoke: (id: string) => void
-  onLock: () => void
+  onLock: () => Promise<boolean>
 }): React.JSX.Element {
   const [confirmLock, setConfirmLock] = useState(false)
   const total = grants.length + tokens.length
@@ -83,7 +83,7 @@ export function Sessions({ grants, tokens, now, busy, onRevoke, onLock }: {
         <Confirm title="Lock now?" action="Lock" danger
           body={<p>Lock the vault and end active access?{total > 0 ? ` This also ends ${plural(total, 'approval or token', 'approvals and tokens')}.` : ''}</p>}
           onCancel={() => setConfirmLock(false)}
-          onConfirm={() => { setConfirmLock(false); onLock() }} />
+          onConfirm={async () => { if (await onLock()) setConfirmLock(false) }} />
       )}
     </section>
   )

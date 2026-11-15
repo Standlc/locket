@@ -171,6 +171,13 @@ final class Host {
         case "dev-quit" where opts.devURL != nil:
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { NSApp.terminate(nil) }
             return ["type": "ok", "pid": Int(getpid())]
+        case "import_file" where hooks:
+            guard let canned = presenter as? CannedPresenter else { return ["type": "error", "message": "test presenter unavailable"] }
+            if msg["path"] is NSNull { canned.importFile = nil }
+            else if let path = J.string(msg["path"], max: Validate.maxPath), path.hasPrefix("/"), !path.contains("\u{0}") {
+                canned.importFile = path
+            } else { return ["type": "error", "message": "path must be absolute or null"] }
+            return ["type": "ok"]
         case "state" where hooks:
             let page = try? await ww.js("""
                 const m = document.querySelector('main');

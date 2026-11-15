@@ -112,6 +112,8 @@ enum Validate {
             out["project"] = try projectId(b["project"])
             out["env"] = try str(b, "env")
             out["name"] = try str(b, "name")
+            if b["toName"] != nil { out["toName"] = try str(b, "toName") }
+            if b["toEnv"] != nil { out["toEnv"] = try str(b, "toEnv") }
             if let k = b["kind"], !(k is NSNull) { out["kind"] = try kind(k) }
             if let n = b["notes"] {
                 if n is NSNull { out["notes"] = NSNull() } else { out["notes"] = try str(b, "notes", max: maxNotes) }

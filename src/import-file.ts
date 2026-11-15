@@ -1,0 +1,57 @@
+/** Browser-safe import parsing shared by the CLI and the native app's file preview. */
+import { parseDotenvLines, type DotenvEntry, type DotenvLine } from './dotenv.js'
+import { NAME_RE, RESERVED_NAME_PREFIX, SecretsError } from './types.js'
+
+/** Match the native import file picker and import_values bridge limits. */
+export const MAX_IMPORT_FILE_BYTES = 1024 * 1024
+export const MAX_IMPORT_VALUE_BYTES = 1024 * 1024
+export const MAX_IMPORT_ENTRIES = 1000
+export const MAX_IMPORT_NAME_CHARS = 256
+
+function validatedEntries(parsed: DotenvLine[], what: string): DotenvEntry[] {
+  if (parsed.length === 0) throw new SecretsError('invalid_request', `nothing to import: ${what} has no NAME=value lines`)
+  const bad = [...new Set(parsed.filter(e => !NAME_RE.test(e.name) || e.name.startsWith(RESERVED_NAME_PREFIX)).map(e => e.line))]
+  if (bad.length > 0) {
+    const shown = bad.length > 10 ? `${bad.slice(0, 10).join(', ')}, …` : bad.join(', ')
+    throw new SecretsError(
+      'invalid_name',
+      `invalid secret name${bad.length > 1 ? 's on lines' : ' on line'} ${shown} (nothing was imported)\n`
+        + `names match [A-Za-z_][A-Za-z0-9_]* and may not start with ${RESERVED_NAME_PREFIX}; the text is not shown, it may be part of a value`,
+    )
+  }
+  return parsed.map(e => ({ name: e.name, value: e.value }))
+}
+
+/** Existing CLI contract: validate every parsed name, keeping duplicates and permissive ignored lines. */
+export function importEntries(text: string, what: string): DotenvEntry[] {
+  return validatedEntries(parseDotenvLines(text), what)
+}
+
+/**
+ * A user-selected file becomes editable draft values. Refuse malformed input before opening the preview; errors
+ * describe line numbers only. Repeated names keep their last value and first position, matching the agent import.
+ * Empty values are valid .env entries, and whitespace inside quotes is preserved exactly.
+ */
+export function parseImportFile(text: string, fileName: string): DotenvEntry[] {
+  const encoder = new TextEncoder()
+  if (encoder.encode(text).byteLength > MAX_IMPORT_FILE_BYTES) {
+    throw new SecretsError('invalid_request', 'The import file is larger than 1 MiB.')
+  }
+  if (text.includes('\0')) throw new SecretsError('invalid_request', 'The import file contains a null character.')
+  const lines = parseDotenvLines(text, { strict: true })
+  const longName = lines.find(entry => entry.name.length > MAX_IMPORT_NAME_CHARS)
+  if (longName !== undefined) {
+    throw new SecretsError('invalid_name', `The secret name on line ${longName.line} is longer than ${MAX_IMPORT_NAME_CHARS} characters; nothing was imported.`)
+  }
+  const parsed = validatedEntries(lines, fileName)
+  const byName = new Map<string, string>()
+  for (const entry of parsed) byName.set(entry.name, entry.value)
+  if (byName.size > MAX_IMPORT_ENTRIES) {
+    throw new SecretsError('invalid_request', `Import at most ${MAX_IMPORT_ENTRIES} secrets at a time.`)
+  }
+  const entries = Array.from(byName, ([name, value]) => ({ name, value }))
+  if (entries.reduce((bytes, entry) => bytes + encoder.encode(entry.value).byteLength, 0) > MAX_IMPORT_VALUE_BYTES) {
+    throw new SecretsError('invalid_request', 'The imported values total more than 1 MiB.')
+  }
+  return entries
+}

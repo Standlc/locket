@@ -60,6 +60,7 @@ describe('native app edit session authorization', () => {
       rq('rename', { project, env: 'staging', from: 'NEW_KEY', to: 'RENAMED_KEY' }, caller),
       rq('copy_value', { project, name: 'RENAMED_KEY', from: 'staging', to: 'prod', toProject: { name: 'other' } }, caller),
       rq('import', { project, env: 'dev', entries: [{ name: 'IMPORTED_KEY', value: b64(WRITTEN.NEW_VALUE) }] }, caller),
+      rq('update_entry', { project, env: 'dev', name: 'IMPORTED_KEY', toName: 'EDITED_KEY', toEnv: 'staging', value: b64(WRITTEN.NEW_VALUE) }, caller),
       rq('remove', { project, env: 'staging', name: 'RENAMED_KEY' }, caller),
       rq('env_add', { project, name: 'qa' }, caller),
       rq('env_update', { project, name: 'qa', inject_as: 'APP_ENV' }, caller),

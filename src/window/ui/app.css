@@ -156,6 +156,8 @@ textarea { resize: vertical; }
 /* Project header and environment navigation. */
 .pane { padding: 24px; width: 100%; max-width: 1200px; margin: 0 auto; }
 .pane.narrow { max-width: 700px; margin-left: 0; }
+.project-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.project-pane > .pane-head, .project-pane > .environment-bar { flex-shrink: 0; }
 .pane-head { margin-bottom: 24px; display: flex; flex-direction: column; gap: 8px; }
 .eyebrow { color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; }
 .title-row, .section-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -182,13 +184,13 @@ textarea { resize: vertical; }
 .tabs [role="tab"]:focus-visible { outline-offset: -3px; }
 .tab-default { color: var(--muted); font-weight: 400; }
 .environment-bar .tab-plus { flex-shrink: 0; color: var(--muted); }
-.tab-body { outline-offset: 5px; }
+.tab-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-radius: 12px; outline-offset: 5px; }
 
 /* Secret list. */
 .secrets-table { border: 0; border-radius: 12px; background: hsl(var(--ui-popover)); }
-.entry { display: grid; grid-template-columns: minmax(0, 1fr) 24px 88px 24px; align-items: center; gap: 8px; padding: 0; }
+.entry { display: grid; grid-template-columns: minmax(0, 1fr) 114px 24px; align-items: center; gap: 8px; padding: 0; }
 .entries { list-style: none; margin: 0; padding: 0 12px; }
-.entry { min-height: 44px; padding-top: 8px; padding-bottom: 8px; }
+.entry { min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
 .entry + .entry { border-top: 1px solid var(--line); }
 .entry:first-child { border-top-left-radius: 11px; border-top-right-radius: 11px; }
 .entry:last-child { border-bottom-left-radius: 11px; border-bottom-right-radius: 11px; }
@@ -205,8 +207,8 @@ textarea { resize: vertical; }
 .entry-copy-icon svg { width: 14px; height: 14px; }
 .entry-copy-control:hover .entry-copy-icon, .entry-copy-control:focus-visible .entry-copy-icon { opacity: 1; }
 .entry-name-row [data-slot="badge"] { flex-shrink: 0; }
-.entry-value { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.entry-value .entry-copy { width: 100%; min-height: 24px; color: var(--muted); font-size: 11px; font-weight: 400; }
+.entry-value { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.entry-value .entry-copy { width: 88px; min-height: 24px; color: var(--muted); font-size: 11px; font-weight: 400; }
 .entry-copy-mask { display: flex; flex: 1; align-items: center; justify-content: space-between; font-family: var(--mono); }
 .entry-actions { display: flex; justify-content: center; align-items: center; gap: 2px; }
 .entry-actions button, .entry-reveal { width: 24px; height: 24px; color: var(--muted); }
@@ -232,6 +234,17 @@ textarea { resize: vertical; }
 .card { border: 1px solid var(--line); border-radius: 6px; padding: 12px; background: var(--field); }
 .form { display: flex; flex-direction: column; gap: 16px; }
 .add-fields-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+/* Extend the scroll viewport too, so outward warning backgrounds aren't clipped. */
+.import-scroll { max-height: min(360px, calc(100vh - 265px)); overflow-y: auto; margin-inline: -2px; padding-inline: 2px; }
+.import-rows { display: flex; flex-direction: column; gap: 4px; padding: 0; }
+.import-item { border-radius: 8px; padding: 0; }
+.import-item-warning { background: var(--warn-bg); margin-inline: -2px; padding: 2px; }
+.import-row-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 24px; gap: 8px; align-items: start; }
+.import-row-fields .field-error { overflow-wrap: anywhere; }
+.import-row-warning { color: var(--warn); font-size: 11px; line-height: 16px; margin: 0 0 4px; padding-left: 8px; }
+.import-empty { padding: 12px 8px; text-align: center; }
+.import-multiline .import-value-textarea { min-height: 48px; padding-right: 30px; resize: vertical; }
+.import-value-masked { -webkit-text-security: disc; }
 .field { display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; border: 0; min-width: 0; }
 .field > span:first-child, .field > label:first-child, .field legend { font-size: 12px; line-height: 16px; font-weight: 500; }
 .field legend { margin-bottom: 8px; padding: 0; }
@@ -242,6 +255,8 @@ textarea { resize: vertical; }
 /* Use the shared input primitive with a compact reveal button inside its trailing padding. */
 .password-input { position: relative; width: 100%; }
 .password-input input { padding-right: 30px; }
+.password-input .password-textarea { min-height: 48px; padding-right: 30px; resize: vertical; }
+.password-textarea-masked { -webkit-text-security: disc; }
 .password-input .password-toggle { position: absolute; right: 0; top: 0; width: 24px; height: 24px; color: var(--muted); }
 .password-input .password-toggle svg { width: 14px; height: 14px; }
 .password-input .password-toggle:hover { color: var(--fg); }
@@ -343,10 +358,8 @@ details[open] > .settings-summary::after { transform: rotate(-90deg); }
 .hint { margin-top: 5px; font-size: 11px; }
 
 /* Feedback and dialogs. */
+.dialog-title-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .toast-detail { color: var(--muted); font-weight: 400; margin-top: 3px; }
-/* Keep a modal's error inside its keyboard and accessibility scope. */
-[data-sonner-toaster].toaster-inline { position: relative; inset: auto; width: 100%; height: var(--front-toast-height); transform: none; z-index: auto; }
-[data-sonner-toaster].toaster-inline [data-sonner-toast] { width: 100%; }
 .modal-body { display: flex; flex-direction: column; gap: 12px; font-size: 12px; line-height: 18px; }
 .modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 [data-slot="dialog-content"] > *, [data-slot="alert-dialog-content"] > * { min-width: 0; }
@@ -362,7 +375,7 @@ details[open] > .settings-summary::after { transform: rotate(-90deg); }
   .side { padding-left: 10px; padding-right: 10px; }
   .pane { padding: 24px 20px 20px; }
   .title-row h1, .page-heading h1 { font-size: 20px; }
-  .entry { grid-template-columns: minmax(0, 1fr) 24px 88px 24px; gap: 6px; padding-left: 10px; padding-right: 10px; }
+  .entry { gap: 6px; padding-left: 10px; padding-right: 10px; }
   .entry-name { font-size: 11px; }
 }
 @media (max-height: 560px) {

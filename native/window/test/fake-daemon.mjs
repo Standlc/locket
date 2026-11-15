@@ -110,6 +110,13 @@ async function respond(req) {
   const m = mode()
   if (req.v !== 2) return err('invalid_request', `protocol v${req.v} != v2`)
   if (req.type === 'status') return status(m)
+  if (req.type === 'window_session' || req.type === 'get') {
+    if (m === 'auth-cancelled' || (m === 'auth-cancelled-retry' && req.auth)) {
+      return { ...err('denied', 'authentication cancelled'), cancelled: true }
+    }
+    if (m === 'auth-timeout') return err('denied', 'no answer within 60 s')
+    if (m === 'auth-failed') return err('bad_passphrase', 'wrong passphrase')
+  }
   if (req.type === 'window_session_status' || req.type === 'window_session' || req.type === 'window_session_end') {
     const available = (m !== 'novault' || vaultCreated) && m !== 'format1'
     if (req.type === 'window_session_end') windowUnlocked = false
@@ -129,6 +136,14 @@ async function respond(req) {
   switch (req.type) {
     case 'list':
       return { type: 'list', projects: list, resolved: { kind: 'none', create: null } }
+    case 'project_directory': {
+      if (!find(req.project)) return err('not_found', 'no such project')
+      let directory = null
+      try { directory = fs.realpathSync(fs.readFileSync(path.join(home, 'fake-project-directory'), 'utf8').trim()) } catch {}
+      const response = { type: 'project_directory', directory }
+      if (m === 'import-directory-leak') response.value = B64(FAKE_VALUE)
+      return response
+    }
     case 'describe_dir': {
       let dir
       try { dir = fs.realpathSync(req.dir) } catch { return err('not_found', `no directory ${req.dir}`) }
@@ -172,6 +187,29 @@ async function respond(req) {
       if (authFails(req)) return err('bad_passphrase', 'wrong passphrase')
       if (req.deliver === 'clipboard') return { type: 'copied', project: label(p), env: req.env, name: req.name, clearsInSeconds: 30 }
       return { type: 'value', project: label(p), env: req.env, name: req.name, kind: e.kind, value: B64(FAKE_VALUE) }
+    }
+    case 'import': {
+      if (!windowUnlocked) return err('denied', 'Unlock Load Secrets to import secrets.')
+      if (m === 'inline-save-error') return err('invalid_request', 'Import failed (test).')
+      const p = find(req.project)
+      if (!p) return err('not_found', 'no such project')
+      if (!p.environments.some(e => e.name === req.env)) return err('unknown_env', 'No such environment')
+      if (!Array.isArray(req.entries) || req.entries.length === 0) return err('invalid_request', 'No entries to import')
+      if (req.entries.some(e => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(e.name) || typeof e.value !== 'string')) return err('invalid_request', 'Invalid imported entries')
+      const imported = { created: [], updated: [] }
+      for (const item of req.entries) {
+        const old = p.entries.find(e => e.env === req.env && e.name === item.name)
+        if (old) {
+          old.masking = Buffer.from(item.value, 'base64').length < 8 ? 'too_short' : 'masked'
+          old.updated_at = iso(NOW)
+          imported.updated.push(item.name)
+        } else {
+          p.entries.push(entry(req.env, item.name, Buffer.from(item.value, 'base64').length < 8 ? 'too_short' : 'masked'))
+          imported.created.push(item.name)
+        }
+      }
+      sortEntries(p)
+      return { type: 'project', project: p, imported }
     }
     case 'set': {
       if (m === 'inline-save-error') return err('invalid_request', 'Save failed (test).')
@@ -244,7 +282,17 @@ async function respond(req) {
       }
       if (req.type === 'remove') p.entries = p.entries.filter(e => !(e.env === req.env && e.name === req.name))
       if (req.type === 'rename') { const e = p.entries.find(x => x.env === req.env && x.name === req.from); if (e) e.name = req.to; sortEntries(p) }
-      if (req.type === 'update_entry') { const e = p.entries.find(x => x.env === req.env && x.name === req.name); if (e && req.notes !== undefined) { if (req.notes === null) delete e.notes; else e.notes = req.notes } }
+      if (req.type === 'update_entry') {
+        const e = p.entries.find(x => x.env === req.env && x.name === req.name)
+        if (!e) return err('not_found', 'no such entry')
+        if (m === 'inline-save-error') return err('invalid_request', 'Save failed (test).')
+        const name = req.toName ?? e.name, env = req.toEnv ?? e.env
+        if (p.entries.some(x => x !== e && x.env === env && x.name === name)) return err('exists', 'destination already exists')
+        e.name = name
+        e.env = env
+        if (req.notes !== undefined) { if (req.notes === null) delete e.notes; else e.notes = req.notes }
+        sortEntries(p)
+      }
       if (req.type === 'project_remove') { projects.splice(projects.indexOf(p), 1); return { type: 'ok' } }
       return { type: 'project', project: p }
     }

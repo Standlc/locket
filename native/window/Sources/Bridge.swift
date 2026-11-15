@@ -9,9 +9,9 @@ import WebKit
 /// native → UI: `window.__secretsBridge.receive(event)` through callAsyncJavaScript with the event as an argument, into
 /// the queue the document-start user script installs. Neither path is subject to the page's CSP.
 ///
-/// New values are typed into the page and sent only by set_value. Stored secret reads, passphrases and tokens
-/// never enter the web view: reveal uses a native popover, copy is written by the agent, and every response passes
-/// PageFilter. The host does not log or echo the submitted value.
+/// Typed/imported values are sent only on Save. Stored values enter the edit form only through reveal_edit_value
+/// after fresh native approval; ordinary reveal uses a native popover, copy is written by the agent, and generic
+/// responses pass PageFilter. Passphrases and tokens stay native; value text is never recorded in diagnostics.
 @MainActor
 final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     static let name = "secrets"
@@ -50,6 +50,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     var onAuthenticate: () -> Void = {}
     private var sessionAvailable = false
     private var savingValue = false
+    private var choosingImportFile = false
     private var sessionLockEpoch = 0
     private var sessionLatched = false
     private var endingSession: Task<Void, Never>?
@@ -87,7 +88,13 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     static let cancelledReply: [String: Any] = ["ok": false, "cancelled": true]
 
     private func send(_ reply: [String: Any], _ handler: @MainActor @Sendable (Any?, String?) -> Void) {
-        if recordReplies { replies.append(Log.json(reply)) }
+        if recordReplies {
+            // Explicit file previews and approved edit reveals must not retain their text in diagnostics.
+            var recorded = reply
+            if recorded["importFile"] != nil { recorded["importFile"] = ["redacted": true] }
+            if recorded["editValue"] != nil { recorded["editValue"] = "[redacted]" }
+            replies.append(Log.json(recorded))
+        }
         handler(reply, nil)
     }
 
@@ -181,6 +188,35 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             namePasteboard.clearContents()
             send(namePasteboard.setString(name, forType: .string) ? Self.okReply()
                  : Self.errorReply("internal", "The name could not be copied."), replyHandler)
+        case "reveal_edit_value":
+            guard pageReady, body["documentId"] as? String == documentId else {
+                return refuse(replyHandler, "the page is no longer current")
+            }
+            guard let projectId = WindowState.validId(body["projectId"]),
+                  let env = try? Validate.str(body, "env"), let name = try? Validate.str(body, "name") else {
+                return refuse(replyHandler, "reveal_edit_value needs projectId, env and name")
+            }
+            let requestedDocument = documentId
+            let requestedEpoch = sessionLockEpoch
+            Task { @MainActor in
+                self.send(await self.revealEditValue(projectId, env, name, document: requestedDocument, epoch: requestedEpoch), replyHandler)
+            }
+        case "edit_entry":
+            guard pageReady, body["documentId"] as? String == documentId else {
+                return refuse(replyHandler, "the page is no longer current")
+            }
+            let parsed: EditEntryCall
+            do { parsed = try EditEntryCall(body) } catch let e as Validate.Refusal {
+                return refuse(replyHandler, e.message)
+            } catch { return refuse(replyHandler, "invalid edit_entry") }
+            let requestedDocument = documentId
+            Task { @MainActor in
+                guard self.pageReady, self.documentId == requestedDocument else {
+                    parsed.clearValue()
+                    return self.refuse(replyHandler, "the page is no longer current")
+                }
+                self.send(await self.editEntry(parsed), replyHandler)
+            }
         case "set_value":
             guard pageReady, body["documentId"] as? String == documentId else {
                 return refuse(replyHandler, "the page is no longer current")
@@ -196,6 +232,33 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                     return self.refuse(replyHandler, "the page is no longer current")
                 }
                 self.send(await self.setValue(parsed), replyHandler)
+            }
+        case "choose_import_file":
+            guard pageReady, body["documentId"] as? String == documentId else {
+                return refuse(replyHandler, "the page is no longer current")
+            }
+            guard let projectId = WindowState.validId(body["projectId"]) else { return refuse(replyHandler, "choose_import_file needs a projectId") }
+            let requestedDocument = documentId
+            let requestedEpoch = sessionLockEpoch
+            Task { @MainActor in
+                self.send(await self.chooseImportFile(projectId, document: requestedDocument, epoch: requestedEpoch), replyHandler)
+            }
+        case "import_values":
+            guard pageReady, body["documentId"] as? String == documentId else {
+                return refuse(replyHandler, "the page is no longer current")
+            }
+            let parsed: ImportValuesCall
+            do { parsed = try ImportValuesCall(body) } catch let e as Validate.Refusal {
+                return refuse(replyHandler, e.message)
+            } catch { return refuse(replyHandler, "invalid import_values") }
+            let requestedDocument = documentId
+            let requestedEpoch = sessionLockEpoch
+            Task { @MainActor in
+                guard self.pageReady, self.documentId == requestedDocument, self.sessionLockEpoch == requestedEpoch else {
+                    parsed.clearValues()
+                    return self.refuse(replyHandler, "the page is no longer current")
+                }
+                self.send(await self.importValues(parsed), replyHandler)
             }
         case "choose_folder":
             Task { @MainActor in self.send(await self.chooseFolder(), replyHandler) }
@@ -344,6 +407,60 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         return outcomeReply(o)
     }
 
+    /// The sole stored-value reply to the page: explicit reveal in Edit, after fresh native authentication.
+    func revealEditValue(_ projectId: String, _ env: String, _ name: String, document: String, epoch: Int) async -> [String: Any] {
+        func current() -> Bool { pageReady && documentId == document && sessionLockEpoch == epoch && !sessionLatched }
+        guard current() else { return Self.cancelledReply }
+        let outcome = await approval.run(["type": "get", "project": ["id": projectId], "env": env, "name": name, "purpose": "reveal"])
+        guard current() else { return Self.cancelledReply }
+        guard case .response(let response) = outcome, response["type"] as? String == "value" else { return outcomeReply(outcome) }
+        guard let encoded = response["value"] as? String, var data = Data(base64Encoded: encoded) else {
+            return Self.errorReply("internal", "Unreadable value from the agent.")
+        }
+        defer { data.zero() }
+        guard data.count <= SetValueCall.maxValueBytes, let text = String(data: data, encoding: .utf8) else {
+            return Self.errorReply("invalid_request", "This value cannot be edited as text.")
+        }
+        return Self.okReply(["editValue": text])
+    }
+
+    final class EditEntryCall {
+        var request: [String: Any]
+        var value: Data?
+
+        init(_ b: [String: Any]) throws {
+            guard let id = WindowState.validId(b["projectId"]) else { throw Validate.refuse("edit_entry needs a projectId") }
+            request = try Validate.requestBody(b.merging(["type": "update_entry", "project": ["id": id]]) { _, new in new })
+            if let raw = b["value"] {
+                guard let text = raw as? String else { throw Validate.refuse("value must be text") }
+                guard text.utf8.count <= SetValueCall.maxValueBytes else { throw Validate.refuse("The value is larger than 1 MiB.") }
+                value = Data(text.utf8)
+            }
+            guard request["toName"] != nil || request["toEnv"] != nil || value != nil else {
+                throw Validate.refuse("No changes to save.")
+            }
+        }
+
+        func clearValue() { value?.zero(); value = nil }
+        deinit { value?.zero() }
+    }
+
+    func editEntry(_ c: EditEntryCall) async -> [String: Any] {
+        defer { c.clearValue() }
+        guard !sessionLatched else { return Self.errorReply("denied", "Unlock Load Secrets to edit your vault.") }
+        guard !savingValue, !choosingImportFile, !approval.busy else {
+            return Self.errorReply("invalid_request", "Finish the current request before editing a secret.")
+        }
+        savingValue = true
+        defer { savingValue = false }
+        var req = c.request
+        if let value = c.value { req["value"] = value.base64EncodedString() }
+        c.clearValue()
+        let reply = await write(req)
+        req.removeAll()
+        return reply
+    }
+
     final class SetValueCall {
         static let maxValueBytes = 1024 * 1024
         var projectId: String?
@@ -397,7 +514,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     func setValue(_ c: SetValueCall) async -> [String: Any] {
         defer { c.clearValue() }
         guard !sessionLatched else { return Self.errorReply("denied", "Unlock Load Secrets to edit your vault.") }
-        guard !savingValue, !approval.busy else {
+        guard !savingValue, !choosingImportFile, !approval.busy else {
             return Self.errorReply("invalid_request", "Finish the current request before saving a value.")
         }
         savingValue = true
@@ -419,6 +536,102 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     func chooseFolder() async -> [String: Any] {
         guard let dir = await presenter.chooseFolder() else { return Self.cancelledReply }
         return pageReply(await link.send(["type": "describe_dir", "dir": dir], timeout: AgentLink.pollTimeoutSeconds))
+    }
+
+    func chooseImportFile(_ projectId: String, document: String, epoch: Int) async -> [String: Any] {
+        func current() -> Bool { pageReady && documentId == document && sessionLockEpoch == epoch && !sessionLatched }
+        guard current() else { return Self.cancelledReply }
+        guard !choosingImportFile, !savingValue, !approval.busy else {
+            return Self.errorReply("invalid_request", "Finish the current request before importing a file.")
+        }
+        choosingImportFile = true
+        defer { choosingImportFile = false }
+        let session = await windowSession("status")
+        guard current(), J.bool((session["session"] as? [String: Any])?["unlocked"]) == true else {
+            return Self.errorReply("denied", "Unlock Load Secrets to import secrets.")
+        }
+        let result = await link.send(["type": "project_directory", "project": ["id": projectId]], timeout: AgentLink.pollTimeoutSeconds)
+        guard current() else { return Self.cancelledReply }
+        let directory: String?
+        switch result {
+        case .failure(let error): return Self.errorReply(error.code, error.message, error.hints)
+        case .success(let response):
+            if response["type"] as? String == "error" { return pageReply(result) }
+            guard Set(response.keys) == ["type", "directory"], response["type"] as? String == "project_directory" else {
+                return Self.errorReply("internal", "The repository folder could not be determined.")
+            }
+            if response["directory"] is NSNull { directory = nil }
+            else if let path = J.string(response["directory"], max: Validate.maxPath), path.hasPrefix("/"), !path.contains("\u{0}") { directory = path }
+            else { return Self.errorReply("internal", "The repository folder could not be determined.") }
+        }
+        guard let path = await presenter.chooseImportFile(directory: directory) else { return Self.cancelledReply }
+        guard current() else { return Self.cancelledReply }
+        let finalSession = await windowSession("status")
+        guard current(), J.bool((finalSession["session"] as? [String: Any])?["unlocked"]) == true else { return Self.cancelledReply }
+        let homes = [link.paths.home, HomePaths.defaultHome]
+        let draft = await Task.detached(priority: .userInitiated) {
+            do { return Result<ImportFile.Draft, ImportFile.Failure>.success(try ImportFile.read(path, protectedHomes: homes)) }
+            catch let failure as ImportFile.Failure { return .failure(failure) }
+            catch { return .failure(ImportFile.Failure(message: "The selected file could not be read.")) }
+        }.value
+        guard current() else { return Self.cancelledReply }
+        switch draft {
+        case .success(let file): return Self.okReply(["importFile": ["name": file.name, "text": file.text]])
+        case .failure(let error): return Self.errorReply("invalid_request", error.message)
+        }
+    }
+
+    final class ImportValuesCall {
+        let projectId: String
+        let env: String
+        var entries: [(name: String, value: Data)] = []
+
+        init(_ body: [String: Any]) throws {
+            guard let id = WindowState.validId(body["projectId"]) else { throw Validate.refuse("import_values needs a projectId") }
+            projectId = id
+            env = try Validate.str(body, "env")
+            guard env.range(of: "\\A[a-z0-9][a-z0-9_-]{0,31}\\z", options: .regularExpression) != nil, env != "all" else {
+                throw Validate.refuse("Choose a valid environment.")
+            }
+            guard let raw = body["entries"] as? [[String: Any]], !raw.isEmpty, raw.count <= ImportFile.maxEntries else {
+                throw Validate.refuse("Import between 1 and 1,000 secrets.")
+            }
+            var names = Set<String>()
+            var total = 0
+            for entry in raw {
+                guard let name = J.string(entry["name"], max: Validate.maxName),
+                      name.range(of: "\\A[A-Za-z_][A-Za-z0-9_]*\\z", options: .regularExpression) != nil,
+                      !name.hasPrefix("__LOAD_SECRETS"), names.insert(name).inserted else {
+                    throw Validate.refuse("Each imported secret needs a valid, unique name.")
+                }
+                guard let value = entry["value"] as? String, !value.contains("\u{0}") else { throw Validate.refuse("Imported values must be text without null bytes.") }
+                total += value.utf8.count
+                guard total <= ImportFile.maxBytes else { throw Validate.refuse("The imported values are larger than 1 MiB in total.") }
+                entries.append((name: name, value: Data(value.utf8)))
+            }
+        }
+
+        func clearValues() {
+            for index in entries.indices { entries[index].value.zero() }
+            entries.removeAll(keepingCapacity: false)
+        }
+        deinit { clearValues() }
+    }
+
+    func importValues(_ call: ImportValuesCall) async -> [String: Any] {
+        defer { call.clearValues() }
+        guard !sessionLatched else { return Self.errorReply("denied", "Unlock Load Secrets to import secrets.") }
+        guard !savingValue, !choosingImportFile, !approval.busy else {
+            return Self.errorReply("invalid_request", "Finish the current request before importing secrets.")
+        }
+        savingValue = true
+        defer { savingValue = false }
+        var request: [String: Any] = ["type": "import", "project": ["id": call.projectId], "env": call.env,
+            "entries": call.entries.map { ["name": $0.name, "value": $0.value.base64EncodedString()] }]
+        call.clearValues()
+        let reply = await write(request)
+        request.removeAll()
+        return reply
     }
 
     func setup() async -> [String: Any] {

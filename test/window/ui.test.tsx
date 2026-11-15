@@ -57,7 +57,7 @@ function status(over: Partial<StatusResponse> = {}): StatusResponse {
   }
 }
 
-type Handler = (c: BridgeCall) => BridgeReply | undefined
+type Handler = (c: BridgeCall) => BridgeReply | undefined | Promise<BridgeReply | undefined>
 
 /**
  * A fake host. Native-only work (reveal, the passphrase sheet, setup) "happens" here with the fake
@@ -71,6 +71,7 @@ class FakeBridge implements Bridge {
   status = status()
   selection: WindowSelection = { kind: 'project', projectId: API }
   handlers: Handler[] = []
+  importFile: { name: string; text: string } | null = { name: '.env.local', text: 'PSQL_URL="  imported database  "\nPIN=4321\nNEW_TOKEN=new-file-token\nSKIP_ME=omit-this-value' }
   nativeSaw: string[] = []
   private sink: ((e: BridgeEvent) => void) | null = null
 
@@ -86,8 +87,8 @@ class FakeBridge implements Bridge {
 
   async call(c: BridgeCall): Promise<BridgeReply> {
     this.calls.push(structuredClone(c))
-    const r = this.answer(c)
-    this.replies.push(structuredClone(r))
+    const r = await this.answer(c)
+    this.replies.push(structuredClone(r.ok && r.editValue !== undefined ? { ...r, editValue: '[redacted]' } : r))
     return r
   }
 
@@ -103,9 +104,9 @@ class FakeBridge implements Bridge {
     return { ok: true, response: { type: 'project', project: p } }
   }
 
-  private answer(c: BridgeCall): BridgeReply {
+  private async answer(c: BridgeCall): Promise<BridgeReply> {
     for (const h of this.handlers) {
-      const r = h(c)
+      const r = await h(c)
       if (r !== undefined) return r
     }
     switch (c.call) {
@@ -117,6 +118,7 @@ class FakeBridge implements Bridge {
         return { ok: true }
       case 'copy':
         return { ok: true, response: { type: 'copied', project: { id: c.projectId, name: 'api' }, env: c.env, name: c.name, clearsInSeconds: 30 }, clearsInSeconds: 30 }
+      case 'reveal_edit_value': return { ok: true, editValue: FAKE_VALUE }
       case 'copy_name':
         return { ok: true }
       case 'setup':
@@ -127,6 +129,29 @@ class FakeBridge implements Bridge {
       case 'choose_folder':
         return { ok: true, response: { type: 'dir', dir: '/Users/me/src/newthing', repo: { identity: 'github.com/acme/newthing', commonDir: '/Users/me/src/newthing/.git', root: '/Users/me/src/newthing' },
           suggestion: { name: 'newthing', scope: { kind: 'repo', identity: 'github.com/acme/newthing' } }, resolved: { kind: 'none', create: null } } }
+      case 'choose_import_file':
+        return this.importFile === null ? { ok: false, cancelled: true } : { ok: true, importFile: { ...this.importFile } }
+      case 'import_values': {
+        const p = this.projects.find(project => project.id === c.projectId)
+        if (p === undefined) return { ok: false, error: { code: 'not_found', message: 'no such project', hints: [] } }
+        const created: string[] = []
+        const updated: string[] = []
+        for (const imported of c.entries) {
+          const existing = p.entries.find(e => e.env === c.env && e.name === imported.name)
+          if (existing) updated.push(imported.name)
+          else { p.entries.push(entry(c.env, imported.name)); created.push(imported.name) }
+          this.nativeSaw.push(imported.value)
+        }
+        return { ok: true, response: { type: 'project', project: p, imported: { created, updated } } }
+      }
+      case 'edit_entry': {
+        const p = this.projects.find(p => p.id === c.projectId)!
+        const e = p.entries.find(e => e.env === c.env && e.name === c.name)!
+        if (c.toName !== undefined) e.name = c.toName
+        if (c.toEnv !== undefined) e.env = c.toEnv
+        if (c.value !== undefined) this.nativeSaw.push(c.value)
+        return this.project(p)
+      }
       case 'set_value': {
         this.nativeSaw.push(c.value)
         let p: ProjectSummary | undefined
@@ -249,9 +274,10 @@ function noSecrets(b: FakeBridge): void {
     expect(JSON.stringify(b.events)).not.toContain(s)
     expect(JSON.stringify(b.calls)).not.toContain(s)
   }
-  // Only explicitly entered drafts may be sent as a value, and only on the dedicated save call.
+  // Only explicitly entered/imported drafts may be sent as values on their dedicated save calls.
   for (const call of b.calls) {
-    const outbound = call.call === 'set_value' ? { ...call, value: undefined } : call
+    const outbound = call.call === 'set_value' || call.call === 'edit_entry' ? { ...call, value: undefined }
+      : call.call === 'import_values' ? { ...call, entries: call.entries.map(({ name }) => ({ name })) } : call
     expect(JSON.stringify(outbound)).not.toMatch(/"(value|values|passphrase|auth|grant|caller|token)":/)
   }
 }
@@ -630,36 +656,60 @@ describe('environments and entries', () => {
     noSecrets(b)
   })
 
-  it('hides saved notes, edits only the value without overwriting notes, and confirms removal', async () => {
+  it('hides saved notes, edits without overwriting notes, and confirms deletion', async () => {
     const b = setup()
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
     expect(screen.queryByText('primary database')).toBeNull()
     expect(document.querySelector('.entry-notes, [title="primary database"]')).toBeNull()
     fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Edit', 'Delete'])
     fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
     expect(screen.queryByLabelText(/Notes/)).toBeNull()
-    const input = screen.getByLabelText('New value') as HTMLInputElement
+    const input = screen.getByLabelText('Value') as HTMLInputElement
     expect(input.type).toBe('password')
     expect(input.value).toBe('')
-    expect(document.activeElement).toBe(input)
+    expect(document.activeElement).toBe(screen.getByLabelText('Name'))
     expect((screen.getByTestId('edit-save') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.submit(input.closest('form')!)
-    expect(b.of('set_value')).toEqual([])
+    expect(b.of('edit_entry')).toEqual([])
     fireEvent.change(screen.getByTestId('edit-value'), { target: { value: DRAFT_VALUE } })
     fireEvent.click(screen.getByTestId('edit-save'))
-    await waitFor(() => expect(b.of('set_value')).toHaveLength(1))
-    expect(b.of('set_value')[0]).toEqual({ call: 'set_value', project: { id: API }, env: 'prod', name: 'PSQL_URL', kind: 'value', replace: true, value: DRAFT_VALUE })
+    await waitFor(() => expect(b.of('edit_entry')).toHaveLength(1))
+    expect(b.of('edit_entry')[0]).toEqual({ call: 'edit_entry', projectId: API, env: 'prod', name: 'PSQL_URL', value: DRAFT_VALUE })
     expect(b.requests('update_entry')).toEqual([])
 
     fireEvent.keyDown(document.querySelector('[data-more="TLS_CERT"]')!, { key: 'ArrowDown' })
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
     expect(b.requests('remove')).toEqual([])
     const confirmation = screen.getByRole('alertdialog')
     expect(document.activeElement).toBe(within(confirmation).getByRole('button', { name: 'Cancel' }))
-    fireEvent.click(within(confirmation).getByRole('button', { name: 'Remove' }))
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(b.requests('remove')).toEqual([{ type: 'remove', project: { id: API }, env: 'prod', name: 'TLS_CERT' }]))
     await waitFor(() => expect(document.querySelector('[data-entry="TLS_CERT"]')).toBeNull())
+    noSecrets(b)
+  })
+
+  it('keeps a failed deletion open with an inline error and closes after a successful retry', async () => {
+    const b = setup()
+    let fail = true
+    b.handlers.push(c => c.call === 'request' && c.body.type === 'remove' && fail
+      ? { ok: false, error: { code: 'denied', message: 'Secret deletion was denied.', hints: [] } } : undefined)
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete PSQL_URL?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    const error = await within(dialog).findByRole('alert')
+    expect(error.textContent).toContain('Secret deletion was denied.')
+    expect(error.dataset['slot']).toBe('alert')
+    expect(document.querySelector('[data-sonner-toaster]')).toBeNull()
+    expect(document.querySelector('[data-entry="PSQL_URL"]')).toBeTruthy()
+    fail = false
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(document.querySelector('[data-entry="PSQL_URL"]')).toBeNull()
+    expect(b.requests('remove')).toHaveLength(2)
     noSecrets(b)
   })
 
@@ -820,76 +870,35 @@ describe('environments and entries', () => {
     noSecrets(b)
   })
 
-  it('Copy to uses an accessible destination select and resets overwrite consent when the destination changes', async () => {
-    const b = setup()
-    await waitFor(() => expect(header()).toBe('api'))
-    const openCopy = () => {
-      fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy to' }))
-    }
-    const chooseDestination = async (label: string) => {
-      const trigger = screen.getByRole('combobox', { name: 'Destination' })
-      fireEvent.keyDown(trigger, { key: 'ArrowDown' })
-      const option = await screen.findByRole('option', { name: label })
-      act(() => option.focus())
-      fireEvent.keyDown(option, { key: 'Enter' })
-      await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
-      expect(trigger.textContent).toBe(label)
-    }
-    openCopy()
-    const copyButton = () => screen.getByRole('button', { name: 'Copy secret' }) as HTMLButtonElement
-    const overwrite = () => screen.getByRole('checkbox', { name: 'Replace the PSQL_URL that is already there' }) as HTMLInputElement
-    expect(copyButton().disabled).toBe(true)
-    fireEvent.click(overwrite())
-    expect(copyButton().disabled).toBe(false)
-    await chooseDestination('billing [prod]')
-    expect(screen.queryByRole('checkbox')).toBeNull()
-    expect(copyButton().disabled).toBe(false)
-    await chooseDestination('api [prod]')
-    expect(overwrite().checked).toBe(false)
-    expect(copyButton().disabled).toBe(true)
-    expect(b.requests('copy_value')).toEqual([])
-    await chooseDestination('billing [prod]')
-    fireEvent.click(copyButton())
-    await waitFor(() => expect(b.requests('copy_value')).toEqual([
-      { type: 'copy_value', project: { id: API }, name: 'PSQL_URL', from: 'staging', to: 'prod', toProject: { id: BILLING } },
-    ]))
-    openCopy()
-    fireEvent.click(overwrite())
-    fireEvent.click(copyButton())
-    await waitFor(() => expect(b.requests('copy_value')[1]).toEqual({ type: 'copy_value', project: { id: API }, name: 'PSQL_URL', from: 'staging', to: 'prod', replace: true }))
-    noSecrets(b)
-  })
-
   it.each([
-    { menu: 'Edit', title: 'Edit secret', request: 'set_value', input: 'edit-value', value: DRAFT_VALUE, submit: 'Save changes' },
-    { menu: 'Rename', title: 'Rename secret', request: 'rename', input: 'rename-to', value: 'RENAMED_URL', submit: 'Rename' },
-  ])('$title retains its draft after cancelled or denied approval and closes on successful retry', async ({ menu, title, request, input, value, submit }) => {
+    { input: 'edit-value', value: DRAFT_VALUE },
+    { input: 'edit-name', value: 'RENAMED_URL' },
+  ])('$input retains its draft after cancelled or denied approval and closes on successful retry', async ({ input, value }) => {
     const b = setup()
     let outcome: 'cancelled' | 'denied' | 'success' = 'cancelled'
-    const attempts = () => request === 'set_value' ? b.of('set_value') : b.requests(request)
-    b.handlers.push(c => (request === 'set_value' ? c.call === 'set_value' : c.call === 'request' && c.body.type === request)
+    const attempts = () => b.of('edit_entry')
+    b.handlers.push(c => c.call === 'edit_entry'
       ? outcome === 'cancelled' ? { ok: false, cancelled: true }
         : outcome === 'denied' ? { ok: false, error: { code: 'denied', message: 'Approval denied; your draft is still here.', hints: [] } } : undefined
       : undefined)
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
-    fireEvent.click(screen.getByRole('menuitem', { name: menu }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
     fireEvent.change(screen.getByTestId(input), { target: { value } })
-    const save = screen.getByRole('button', { name: submit }) as HTMLButtonElement
+    const save = screen.getByRole('button', { name: 'Save', exact: true }) as HTMLButtonElement
     fireEvent.click(save)
     await waitFor(() => expect(save.disabled).toBe(false))
     expect(attempts()).toHaveLength(1)
     expect((screen.getByTestId(input) as HTMLInputElement).value).toBe(value)
-    expect(screen.getByRole('dialog', { name: title })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Edit secret' })).toBeTruthy()
     outcome = 'denied'
     fireEvent.click(save)
-    const dialog = screen.getByRole('dialog', { name: title })
+    const dialog = screen.getByRole('dialog', { name: 'Edit secret' })
     await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('Approval denied'))
     expect((within(dialog).getByTestId(input) as HTMLInputElement).value).toBe(value)
     outcome = 'success'
     fireEvent.click(save)
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit secret' })).toBeNull())
     expect(attempts()).toHaveLength(3)
     noSecrets(b)
   })
@@ -901,15 +910,447 @@ describe('environments and entries', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
     fireEvent.change(screen.getByTestId('edit-value'), { target: { value: DRAFT_VALUE } })
     fireEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    await screen.findByRole('button', { name: 'Hide value' })
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit secret' })).toBeNull())
     expect(document.documentElement.outerHTML).not.toContain(DRAFT_VALUE)
     fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
     fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
-    const input = screen.getByLabelText('New value') as HTMLInputElement
+    const input = screen.getByLabelText('Value') as HTMLInputElement
     expect(input.type).toBe('password')
     expect(input.value).toBe('')
+    expect(b.of('edit_entry')).toEqual([])
+    noSecrets(b)
+  })
+})
+
+describe('combined secret editing', () => {
+  async function open(name = 'PSQL_URL'): Promise<HTMLElement> {
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.keyDown(screen.getByRole('button', { name: `More for ${name}` }), { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
+    return screen.getByRole('dialog', { name: 'Edit secret' })
+  }
+  const save = () => screen.getByRole('button', { name: 'Save', exact: true }) as HTMLButtonElement
+
+  it('enables Save only for valid changes, restores its disabled state on revert, and rejects destination collisions', async () => {
+    const b = setup()
+    await open()
+    const name = screen.getByLabelText('Name')
+    const value = screen.getByLabelText('Value')
+    expect(save().disabled).toBe(true)
+    expect(b.of('reveal_edit_value')).toEqual([])
+    fireEvent.change(name, { target: { value: 'RENAMED' } })
+    expect(save().disabled).toBe(false)
+    fireEvent.change(name, { target: { value: 'PSQL_URL' } })
+    expect(save().disabled).toBe(true)
+    fireEvent.change(value, { target: { value: 'replacement' } })
+    expect(save().disabled).toBe(false)
+    fireEvent.change(value, { target: { value: '' } })
+    expect(save().disabled).toBe(true)
+    await chooseAddEnvironment('prod')
+    expect(screen.getByText('PSQL_URL already exists in prod')).toBeTruthy()
+    expect(save().disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('edit-form'))
+    expect(b.of('edit_entry')).toEqual([])
+    fireEvent.change(name, { target: { value: 'NEW_NAME' } })
+    expect(save().disabled).toBe(false)
+    fireEvent.change(name, { target: { value: 'bad-name' } })
+    expect(save().disabled).toBe(true)
+    fireEvent.change(name, { target: { value: 'PSQL_URL' } })
+    await chooseAddEnvironment('staging')
+    expect(save().disabled).toBe(true)
+    noSecrets(b)
+  })
+
+  it.each(['name', 'environment', 'all'] as const)('saves %s changes in one call and follows the saved environment', async change => {
+    const b = setup()
+    const original = structuredClone(b.projects[0]!.entries.find(e => e.name === 'PIN')!)
+    await open('PIN')
+    if (change !== 'environment') fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'NEW_PIN' } })
+    if (change !== 'name') await chooseAddEnvironment('prod')
+    if (change === 'all') fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'new-pin-value' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('edit_entry')).toEqual([{ call: 'edit_entry', projectId: API, env: 'staging', name: 'PIN',
+      ...(change !== 'environment' ? { toName: 'NEW_PIN' } : {}),
+      ...(change !== 'name' ? { toEnv: 'prod' } : {}),
+      ...(change === 'all' ? { value: 'new-pin-value' } : {}),
+    }])
+    expect(b.projects[0]!.entries.filter(e => e.id === original.id)).toHaveLength(1)
+    expect(screen.getByRole('tab', { name: change === 'name' ? 'staging' : 'prod', selected: true })).toBeTruthy()
+    expect(b.of('reveal_edit_value')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('requires approval on every reveal, keeps cancelled or denied values hidden, and detects edits against the revealed original', async () => {
+    const b = setup()
+    let outcome: 'cancelled' | 'denied' | 'success' = 'cancelled'
+    b.handlers.push(c => c.call === 'reveal_edit_value' ? outcome === 'cancelled' ? { ok: false, cancelled: true }
+      : outcome === 'denied' ? { ok: false, error: { code: 'denied', message: 'Reveal denied', hints: [] } } : undefined : undefined)
+    await open()
+    const input = screen.getByLabelText('Value') as HTMLInputElement
+    fireEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Show value' }) as HTMLButtonElement).disabled).toBe(false))
+    expect(input.type).toBe('password')
+    expect(input.value).toBe('')
+    outcome = 'denied'
+    fireEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    await screen.findByText('Reveal denied')
+    expect(input.value).toBe('')
+    outcome = 'success'
+    fireEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    await waitFor(() => expect(input.type).toBe('text'))
+    expect(input.value).toBe(FAKE_VALUE)
+    expect(save().disabled).toBe(true)
+    fireEvent.change(input, { target: { value: 'edited-value' } })
+    expect(save().disabled).toBe(false)
+    fireEvent.change(input, { target: { value: FAKE_VALUE } })
+    expect(save().disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Hide value' }))
+    expect(input.type).toBe('password')
+    fireEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    await waitFor(() => expect(input.type).toBe('text'))
+    expect(b.of('reveal_edit_value')).toHaveLength(4)
+    expect(b.of('reveal_edit_value')[0]).toEqual({ call: 'reveal_edit_value', projectId: API, env: 'staging', name: 'PSQL_URL' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    noSecrets(b)
+  })
+
+  it('edits revealed multiline values without losing line breaks and allows clearing the value', async () => {
+    const b = setup(x => x.handlers.push(c => c.call === 'reveal_edit_value' ? { ok: true, editValue: 'line one\nline two' } : undefined))
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    await screen.findByRole('button', { name: 'Hide value' })
+    const input = screen.getByLabelText('Value') as HTMLTextAreaElement
+    expect(input.tagName).toBe('TEXTAREA')
+    expect(input.value).toBe('line one\nline two')
+    expect(save().disabled).toBe(true)
+    fireEvent.change(input, { target: { value: '' } })
+    expect(save().disabled).toBe(false)
+    fireEvent.click(save())
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('edit_entry')[0]?.value).toBe('')
+    noSecrets(b)
+  })
+
+  it('discards a pending reveal if the app locks before approval finishes', async () => {
+    let finish!: (reply: BridgeReply) => void
+    const pending = new Promise<BridgeReply>(resolve => { finish = resolve })
+    let locked = false
+    const b = setup(x => x.handlers.push(c => c.call === 'reveal_edit_value' ? pending
+      : c.call === 'window_session' && locked ? { ok: true, session: { available: true, unlocked: false, expiresAt: null } } : undefined))
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    await waitFor(() => expect(b.of('reveal_edit_value')).toHaveLength(1))
+    locked = true
+    b.emit({ event: 'window_session', session: { available: true, unlocked: false, expiresAt: null } })
+    await act(async () => { finish({ ok: true, editValue: FAKE_VALUE }); await pending })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByTestId('window-locked')).toBeTruthy()
+    noSecrets(b)
+  })
+})
+
+describe('file import', () => {
+  const rowFor = (name: string): HTMLElement => {
+    const list = screen.getByRole('list', { name: 'Secrets to import' })
+    const row = within(list).getAllByRole('listitem').find(element => (within(element).getByLabelText('Name') as HTMLInputElement).value === name)
+    if (!row) throw new Error(`Missing import row ${name}`)
+    return row
+  }
+  const openImport = async (): Promise<HTMLElement> => {
+    fireEvent.click(screen.getByTestId('import-secrets'))
+    return screen.findByRole('dialog', { name: 'Import secrets' })
+  }
+
+  it('opens the picker from the project toolbar, updates overwrite warnings by environment and submits edited rows atomically', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    const importButton = screen.getByRole('button', { name: 'Import', exact: true })
+    const addButton = screen.getByRole('button', { name: 'Add secret', exact: true })
+    expect(importButton.compareDocumentPosition(addButton) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+    const dialog = await openImport()
+    expect(b.of('choose_import_file')).toEqual([{ call: 'choose_import_file', projectId: API }])
+    expect(within(dialog).getByText('.env.local')).toBeTruthy()
+    expect(within(dialog).getByRole('status').textContent).toBe('2 already exist')
+    expect(within(dialog).getByRole('combobox', { name: 'Environment' }).textContent).toBe('staging')
+    expect(within(rowFor('PSQL_URL')).getByText('This secret already exists in staging and will be overwritten.')).toBeTruthy()
+    expect(within(rowFor('PIN')).getByText('This secret already exists in staging and will be overwritten.')).toBeTruthy()
+    expect(within(rowFor('NEW_TOKEN')).queryByText(/will be overwritten/)).toBeNull()
+    expect((within(rowFor('PSQL_URL')).getByLabelText('Value') as HTMLInputElement).type).toBe('password')
+    expect(b.of('import_values')).toEqual([])
     expect(b.of('set_value')).toEqual([])
+
+    await chooseAddEnvironment('prod')
+    expect(within(dialog).getByRole('status').textContent).toBe('1 already exists')
+    expect(within(rowFor('PIN')).queryByText(/will be overwritten/)).toBeNull()
+    expect(within(rowFor('PSQL_URL')).getByText('This secret already exists in prod and will be overwritten.')).toBeTruthy()
+    fireEvent.change(within(rowFor('NEW_TOKEN')).getByLabelText('Name'), { target: { value: 'EDITED_TOKEN' } })
+    fireEvent.change(within(rowFor('EDITED_TOKEN')).getByLabelText('Value'), { target: { value: '  edited exactly  ' } })
+    fireEvent.click(within(rowFor('SKIP_ME')).getByRole('button', { name: 'Remove SKIP_ME from import' }))
+    expect(within(screen.getByRole('list', { name: 'Secrets to import' })).getAllByRole('listitem')).toHaveLength(3)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 3 secrets' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('import_values')).toEqual([{ call: 'import_values', projectId: API, env: 'prod', entries: [
+      { name: 'PSQL_URL', value: '  imported database  ' }, { name: 'PIN', value: '4321' }, { name: 'EDITED_TOKEN', value: '  edited exactly  ' },
+    ] }])
+    expect(b.of('set_value')).toEqual([])
+    expect(b.nativeSaw).not.toContain('omit-this-value')
+    expect(b.projects.find(p => p.id === API)?.entries.find(e => e.env === 'prod' && e.name === 'PSQL_URL')?.notes).toBe('primary database')
+    expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
+    expect(b.requests('env_default')).toEqual([])
+    expect(document.documentElement.outerHTML).not.toContain('  edited exactly  ')
+    noSecrets(b)
+  })
+
+  it('cancels the picker quietly and defaults each new preview to the currently viewed environment', async () => {
+    const b = setup(x => { x.importFile = null })
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
+    fireEvent.click(screen.getByTestId('import-secrets'))
+    await waitFor(() => expect((screen.getByTestId('import-secrets') as HTMLButtonElement).disabled).toBe(false))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByTestId('notice')).toBeNull()
+    b.importFile = { name: '.env', text: 'NEW_ONE=cancelled-file-draft' }
+    let dialog = await openImport()
+    expect(within(dialog).getByRole('combobox', { name: 'Environment' }).textContent).toBe('prod')
+    await chooseAddEnvironment('staging')
+    fireEvent.change(within(rowFor('NEW_ONE')).getByLabelText('Value'), { target: { value: 'changed-draft' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
+    expect(document.documentElement.outerHTML).not.toContain('changed-draft')
+    dialog = await openImport()
+    expect(within(dialog).getByRole('combobox', { name: 'Environment' }).textContent).toBe('prod')
+    expect((within(rowFor('NEW_ONE')).getByLabelText('Value') as HTMLInputElement).value).toBe('cancelled-file-draft')
+    expect(b.of('import_values')).toEqual([])
+    noSecrets(b)
+  })
+
+  it.each([
+    ['# empty file', 'nothing to import'],
+    ['NEW_ONE="PRIVATE_IMPORT_CONTENT', 'never closes'],
+    ['PRIVATE_IMPORT_CONTENT\nNEW_ONE=value', 'expected NAME=value on line 1'],
+  ])('shows a safe parse error without opening a preview or writing for %j', async (text, message) => {
+    const b = setup(x => { x.importFile = { name: '.env', text } })
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('import-secrets'))
+    await waitFor(() => expect(screen.getByTestId('notice').textContent).toContain(message))
+    expect(screen.queryByRole('dialog', { name: 'Import secrets' })).toBeNull()
+    expect(screen.getByTestId('notice').textContent).not.toContain('PRIVATE_IMPORT_CONTENT')
+    expect(b.of('import_values')).toEqual([])
+    expect(b.of('set_value')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('skips empty values while preserving whitespace, multiline drafts and last-value-wins parsing', async () => {
+    const multiline = '  first line\nsecond line  '
+    const b = setup(x => { x.importFile = { name: '.env', text: 'EMPTY=\nMULTILINE="  first line\nsecond line  "\nDUPLICATE=old\nDUPLICATE=" final "\nSPACES="   "' } })
+    await waitFor(() => expect(header()).toBe('api'))
+    const dialog = await openImport()
+    expect(within(screen.getByRole('list', { name: 'Secrets to import' })).getAllByRole('listitem')).toHaveLength(4)
+    expect((within(rowFor('EMPTY')).getByLabelText('Value') as HTMLInputElement).value).toBe('')
+    expect(within(rowFor('EMPTY')).getByText('This secret is empty. Add a value to import it.')).toBeTruthy()
+    const field = within(rowFor('MULTILINE')).getByLabelText('Value') as HTMLTextAreaElement
+    expect(field.tagName).toBe('TEXTAREA')
+    expect(field.value).toBe(multiline)
+    fireEvent.click(within(rowFor('MULTILINE')).getByRole('button', { name: 'Show value' }))
+    expect(field.value).toBe(multiline)
+    fireEvent.click(within(rowFor('MULTILINE')).getByRole('button', { name: 'Hide value' }))
+    expect(field.value).toBe(multiline)
+    expect((within(rowFor('DUPLICATE')).getByLabelText('Value') as HTMLInputElement).value).toBe(' final ')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 3 secrets' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('import_values')).toEqual([{ call: 'import_values', projectId: API, env: 'staging', entries: [
+      { name: 'MULTILINE', value: multiline }, { name: 'DUPLICATE', value: ' final ' }, { name: 'SPACES', value: '   ' },
+    ] }])
+    expect(document.documentElement.outerHTML).not.toContain('first line')
+    noSecrets(b)
+  })
+
+  it('excludes empty existing secrets from the batch and does not claim they will be overwritten', async () => {
+    const b = setup(x => { x.importFile = { name: '.env', text: 'PSQL_URL=\nNEW_ONE=ready-to-import' } })
+    await waitFor(() => expect(header()).toBe('api'))
+    const dialog = await openImport()
+    const existing = structuredClone(b.projects.find(p => p.id === API)?.entries.find(e => e.env === 'staging' && e.name === 'PSQL_URL'))
+    expect(within(rowFor('PSQL_URL')).getByText('This secret is empty. Add a value to import it.')).toBeTruthy()
+    expect(within(rowFor('PSQL_URL')).queryByText(/will be overwritten/)).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 1 secret' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('import_values')).toEqual([{ call: 'import_values', projectId: API, env: 'staging', entries: [
+      { name: 'NEW_ONE', value: 'ready-to-import' },
+    ] }])
+    expect(b.projects.find(p => p.id === API)?.entries.find(e => e.env === 'staging' && e.name === 'PSQL_URL')).toEqual(existing)
+    noSecrets(b)
+  })
+
+  it('keeps empty rows editable and updates warnings, validation and the count as values change', async () => {
+    const b = setup(x => { x.importFile = { name: '.env', text: 'PSQL_URL=\nNEW_ONE=' } })
+    await waitFor(() => expect(header()).toBe('api'))
+    const dialog = await openImport()
+    const warning = 'This secret is empty. Add a value to import it.'
+    const firstRow = rowFor('PSQL_URL')
+    const secondRow = rowFor('NEW_ONE')
+    const firstValue = within(firstRow).getByLabelText('Value')
+    const secondValue = within(secondRow).getByLabelText('Value')
+    expect(within(dialog).getAllByText(warning)).toHaveLength(2)
+    expect(within(dialog).getByRole('status').textContent).toBe('2 empty')
+    expect(document.getElementById(firstValue.getAttribute('aria-describedby')!)?.textContent).toBe(warning)
+    expect((within(dialog).getByRole('button', { name: 'Import 0 secrets' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('import-form'))
+    expect(b.of('import_values')).toEqual([])
+    fireEvent.change(firstValue, { target: { value: 'filled-draft' } })
+    expect(within(dialog).getByRole('status').textContent).toBe('1 already exists, 1 empty')
+    expect(within(firstRow).queryByText(warning)).toBeNull()
+    expect(within(firstRow).getByText('This secret already exists in staging and will be overwritten.')).toBeTruthy()
+    expect((within(dialog).getByRole('button', { name: 'Import 1 secret' }) as HTMLButtonElement).disabled).toBe(false)
+    // A skipped placeholder must not block the nonempty rows, even after editing its name.
+    fireEvent.change(within(secondRow).getByLabelText('Name'), { target: { value: 'PSQL_URL' } })
+    expect(within(dialog).queryByText('This name appears more than once in the import')).toBeNull()
+    fireEvent.change(secondValue, { target: { value: 'second-draft' } })
+    expect(within(dialog).getByRole('status').textContent).toBe('2 already exist')
+    expect(within(dialog).getAllByText('This name appears more than once in the import')).toHaveLength(2)
+    expect((within(dialog).getByRole('button', { name: 'Import 2 secrets' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(secondValue, { target: { value: '' } })
+    expect(within(dialog).queryByText('This name appears more than once in the import')).toBeNull()
+    fireEvent.change(firstValue, { target: { value: '' } })
+    expect(within(dialog).queryByText(/will be overwritten/)).toBeNull()
+    expect((within(dialog).getByRole('button', { name: 'Import 0 secrets' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(firstValue, { target: { value: 'final-draft' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 1 secret' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('import_values')).toEqual([{ call: 'import_values', projectId: API, env: 'staging', entries: [
+      { name: 'PSQL_URL', value: 'final-draft' },
+    ] }])
+    noSecrets(b)
+  })
+
+  it.each(['\n', '\r\n', '\r'])('preserves exact multiline paste with %j and transfers focus and selection to the textarea', async newline => {
+    const b = setup(x => { x.importFile = { name: '.env', text: 'NEW_ONE=before-replace-after' } })
+    await waitFor(() => expect(header()).toBe('api'))
+    const dialog = await openImport()
+    const input = within(rowFor('NEW_ONE')).getByLabelText('Value') as HTMLInputElement
+    expect(input.tagName).toBe('INPUT')
+    act(() => input.focus())
+    input.setSelectionRange(7, 14)
+    const pasted = `  first${newline}second  `
+    fireEvent.paste(input, { clipboardData: { getData: (type: string) => type === 'text/plain' ? pasted : '' } })
+    const textarea = within(rowFor('NEW_ONE')).getByLabelText('Value') as HTMLTextAreaElement
+    expect(textarea.tagName).toBe('TEXTAREA')
+    const exactValue = `before-${pasted}-after`
+    expect(textarea.value).toBe(exactValue.replace(/\r\n?/g, '\n'))
+    await waitFor(() => expect(document.activeElement).toBe(textarea))
+    const cursor = 7 + pasted.replace(/\r\n?/g, '\n').length
+    expect(textarea.selectionStart).toBe(cursor)
+    expect(textarea.selectionEnd).toBe(cursor)
+    fireEvent.click(within(rowFor('NEW_ONE')).getByRole('button', { name: 'Show value' }))
+    fireEvent.click(within(rowFor('NEW_ONE')).getByRole('button', { name: 'Hide value' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 1 secret' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('import_values')).toEqual([{ call: 'import_values', projectId: API, env: 'staging', entries: [
+      { name: 'NEW_ONE', value: exactValue },
+    ] }])
+    noSecrets(b)
+  })
+
+  it.each(['initial', '"first\nsecond"'])('rejects an edited NUL value inline until corrected in %j', async initial => {
+    const b = setup(x => { x.importFile = { name: '.env', text: `NEW_ONE=${initial}` } })
+    await waitFor(() => expect(header()).toBe('api'))
+    const dialog = await openImport()
+    const field = within(rowFor('NEW_ONE')).getByLabelText('Value') as HTMLInputElement | HTMLTextAreaElement
+    fireEvent.change(field, { target: { value: 'private\0draft' } })
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    const problem = document.getElementById(field.getAttribute('aria-describedby')!)
+    expect(problem?.textContent).toBe('The value cannot contain a NUL character.')
+    expect(problem?.textContent).not.toContain('private')
+    expect((within(dialog).getByRole('button', { name: 'Import 1 secret' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('import-form'))
+    expect(b.of('import_values')).toEqual([])
+    fireEvent.change(field, { target: { value: '  corrected exactly  ' } })
+    expect(field.getAttribute('aria-invalid')).toBe('false')
+    expect(within(dialog).queryByText('The value cannot contain a NUL character.')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 1 secret' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('import_values')).toEqual([{ call: 'import_values', projectId: API, env: 'staging', entries: [
+      { name: 'NEW_ONE', value: '  corrected exactly  ' },
+    ] }])
+    noSecrets(b)
+  })
+
+  it('blocks duplicate edited names and an empty selection, and removes rows independently', async () => {
+    const b = setup(x => { x.importFile = { name: '.env', text: 'FIRST=one\nSECOND=two' } })
+    await waitFor(() => expect(header()).toBe('api'))
+    const dialog = await openImport()
+    fireEvent.change(within(rowFor('SECOND')).getByLabelText('Name'), { target: { value: 'FIRST' } })
+    expect(within(dialog).getAllByText('This name appears more than once in the import')).toHaveLength(2)
+    expect((within(dialog).getByRole('button', { name: 'Import 2 secrets' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('import-form'))
+    expect(b.of('import_values')).toEqual([])
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Remove FIRST from import' })[1]!)
+    expect(within(dialog).queryByText('This name appears more than once in the import')).toBeNull()
+    expect((within(dialog).getByRole('button', { name: 'Import 1 secret' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((within(rowFor('FIRST')).getByLabelText('Value') as HTMLInputElement).value).toBe('one')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove FIRST from import' }))
+    expect(within(dialog).getByText('No secrets selected')).toBeTruthy()
+    expect((within(dialog).getByRole('button', { name: 'Import 0 secrets' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('import-form'))
+    expect(b.of('import_values')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('keeps edited rows and environment after a failed save and succeeds on retry', async () => {
+    const b = setup(x => { x.importFile = { name: '.env', text: 'NEW_ONE=old-draft' } })
+    let fail = true
+    b.handlers.push(c => c.call === 'import_values' && fail ? { ok: false, error: { code: 'io', message: 'The import could not be saved.', hints: [] } } : undefined)
+    await waitFor(() => expect(header()).toBe('api'))
+    const dialog = await openImport()
+    await chooseAddEnvironment('prod')
+    fireEvent.change(within(rowFor('NEW_ONE')).getByLabelText('Value'), { target: { value: 'retained-import-draft' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 1 secret' }))
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('The import could not be saved.'))
+    expect(within(dialog).getByRole('alert').dataset['slot']).toBe('alert')
+    expect(document.querySelector('[data-sonner-toaster]')).toBeNull()
+    expect(within(dialog).getByRole('combobox', { name: 'Environment' }).textContent).toBe('prod')
+    expect((within(rowFor('NEW_ONE')).getByLabelText('Value') as HTMLInputElement).value).toBe('retained-import-draft')
+    expect(b.projects.find(p => p.id === API)?.entries.some(e => e.name === 'NEW_ONE')).toBe(false)
+    fail = false
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 1 secret' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('import_values')).toHaveLength(2)
+    expect(b.of('import_values')[0]).toEqual(b.of('import_values')[1])
+    expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
+    noSecrets(b)
+  })
+
+  it('clears the preview and its drafts when the app locks', async () => {
+    const b = setup(x => { x.importFile = { name: '.env', text: 'NEW_ONE=locked-import-draft' } })
+    await waitFor(() => expect(header()).toBe('api'))
+    await openImport()
+    fireEvent.click(within(rowFor('NEW_ONE')).getByRole('button', { name: 'Show value' }))
+    b.emit({ event: 'window_session', session: { available: true, unlocked: false, expiresAt: null } })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.documentElement.outerHTML).not.toContain('locked-import-draft')
+    expect(b.of('import_values')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('discards a pending picker reply after the app locks', async () => {
+    let finish!: (reply: BridgeReply) => void
+    const pending = new Promise<BridgeReply>(resolve => { finish = resolve })
+    let locked = false
+    const b = setup(x => x.handlers.push(c => c.call === 'choose_import_file' ? pending
+      : c.call === 'window_session' && locked ? { ok: true, session: { available: true, unlocked: false, expiresAt: null } } : undefined))
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('import-secrets'))
+    await waitFor(() => expect(b.of('choose_import_file')).toHaveLength(1))
+    locked = true
+    b.emit({ event: 'window_session', session: { available: true, unlocked: false, expiresAt: null } })
+    await act(async () => { finish({ ok: true, importFile: { name: '.env', text: 'STALE=stale-picker-draft' } }); await pending })
+    await waitFor(() => expect(screen.getByTestId('window-locked')).toBeTruthy())
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.documentElement.outerHTML).not.toContain('stale-picker-draft')
+    expect(b.of('import_values')).toEqual([])
     noSecrets(b)
   })
 })
@@ -1342,6 +1783,30 @@ describe('Sessions', () => {
     await waitFor(() => expect(b.requests('lock')).toEqual([{ type: 'lock' }]))
     await waitFor(() => expect(document.querySelector('[data-grant], [data-token]')).toBeNull())
     expect(screen.queryByTestId('notice')).toBeNull()
+  })
+})
+
+describe('lock confirmation errors', () => {
+  it('keeps a failed lock open with an inline error and closes after a successful retry', async () => {
+    const b = setup()
+    let fail = true
+    b.handlers.push(c => c.call === 'request' && c.body.type === 'lock' && fail
+      ? { ok: false, error: { code: 'io', message: 'The vault could not be locked.', hints: [] } } : undefined)
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('sessions-entry'))
+    fireEvent.click(screen.getByTestId('lock'))
+    const dialog = screen.getByRole('alertdialog', { name: 'Lock now?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lock' }))
+    const error = await within(dialog).findByRole('alert')
+    expect(error.textContent).toContain('The vault could not be locked.')
+    expect(error.dataset['slot']).toBe('alert')
+    expect(document.querySelector('[data-sonner-toaster]')).toBeNull()
+    expect(document.querySelector('[data-grant]')).toBeTruthy()
+    fail = false
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lock' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await waitFor(() => expect(document.querySelector('[data-grant], [data-token]')).toBeNull())
+    expect(b.requests('lock')).toHaveLength(2)
   })
 })
 
