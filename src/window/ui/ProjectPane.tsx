@@ -84,6 +84,13 @@ export function ProjectPane(props: {
 
   const inTab = project.entries.filter(e => e.env === current)
 
+  const startImport = async (event: React.MouseEvent<HTMLButtonElement>): Promise<void> => {
+    event.currentTarget.focus()
+    if (busy || project.id === null) return
+    const file = await actions.chooseImportFile(project.id)
+    if (file !== null) setImporting({ ...file, env: current })
+  }
+
   const addEnv = async (): Promise<void> => {
     const name = envDraft.trim()
     if (busy || nameProblem !== null || envNameProblem(name, allTabs) !== null) return
@@ -119,12 +126,7 @@ export function ProjectPane(props: {
             </div>
             <div className="project-toolbar">
               <Button type="button" variant="secondary" disabled={busy} aria-haspopup="dialog" data-testid="import-secrets"
-                onClick={async event => {
-                  event.currentTarget.focus()
-                  if (project.id === null) return
-                  const file = await actions.chooseImportFile(project.id)
-                  if (file !== null) setImporting({ ...file, env: current })
-                }}><Upload aria-hidden="true" />Import</Button>
+                onClick={startImport}><Upload aria-hidden="true" />Import</Button>
               <Button type="button" disabled={busy} onClick={event => { event.currentTarget.focus(); setAdding(true) }} aria-haspopup="dialog" data-testid="add-secret"><Plus aria-hidden="true" />Add secret</Button>
             </div>
           </div>
@@ -198,11 +200,15 @@ export function ProjectPane(props: {
           </div>
         ) : (
           <div className="empty-tab" data-testid="empty-tab">
-            <h2>{`Add your first secret to ${current}`}</h2>
+            <h2>Empty environment</h2>
             {isDraftProject && <p>This project hasn’t been saved yet. Add a secret to create it.</p>}
-            <Button type="button" variant={isDraftProject ? 'default' : 'outline'} disabled={busy || nameProblem !== null}
-              aria-haspopup="dialog" data-testid={isDraftProject ? 'add-secret' : undefined}
-              onClick={event => { event.currentTarget.focus(); setAdding(true) }}><Plus aria-hidden="true" />{isDraftProject ? 'Add secret' : 'Add a secret'}</Button>
+            <div className="row-actions">
+              {!isDraftProject && <Button type="button" variant="outline" disabled={busy} aria-haspopup="dialog"
+                onClick={startImport}><Upload aria-hidden="true" />Import</Button>}
+              <Button type="button" variant="secondary" disabled={busy || nameProblem !== null}
+                aria-haspopup="dialog" data-testid={isDraftProject ? 'add-secret' : undefined}
+                onClick={event => { event.currentTarget.focus(); setAdding(true) }}><Plus aria-hidden="true" />Add secret</Button>
+            </div>
             {isDraftProject && <div className="row-actions empty-secondary-actions">
               <Button type="button" variant="ghost" disabled={busy || nameProblem !== null} data-testid="create-empty-project"
                 onClick={async () => {

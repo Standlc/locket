@@ -72,7 +72,8 @@ The value eye toggle and Cancel/Save actions remain keyboard accessible. Use `YO
 Tooltips supplement accessible names, open on focus/hover and close on Escape/activation. Dialogs use the base
 background so they match their fields and cards; don't brighten only the modal surface in dark mode.
 Dialogs and confirmation modals use the border token at 50% opacity for a subdued outline in both appearances.
-Import sits immediately before Add secret in the project toolbar. Its native picker starts in the known repository
+Import sits immediately before Add secret in the project toolbar and in saved projects' empty environment cards.
+These cards use the heading "Empty environment", an outlined Import button and a secondary Add secret button. The native picker starts in the known repository
 directory and shows hidden files such as `.env`. The menu's Environment selector applies to all imported rows;
 names and values can be edited, and the secondary destructive trash buttons discard individual drafts.
 Existing names in the selected environment get a theme-aware amber wrapper around the whole row and an overwrite
