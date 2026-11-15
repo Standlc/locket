@@ -205,7 +205,6 @@ textarea { resize: vertical; }
 .entry-copy-icon svg { width: 14px; height: 14px; }
 .entry-copy-control:hover .entry-copy-icon, .entry-copy-control:focus-visible .entry-copy-icon { opacity: 1; }
 .entry-name-row [data-slot="badge"] { flex-shrink: 0; }
-.entry-notes { color: var(--muted); font-size: 11px; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .entry-value { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .entry-value .entry-copy { width: 100%; min-height: 24px; color: var(--muted); font-size: 11px; font-weight: 400; }
 .entry-copy-mask { display: flex; flex: 1; align-items: center; justify-content: space-between; font-family: var(--mono); }
@@ -232,9 +231,7 @@ textarea { resize: vertical; }
 .section-description { font-size: 12px; line-height: 18px; }
 .card { border: 1px solid var(--line); border-radius: 6px; padding: 12px; background: var(--field); }
 .form { display: flex; flex-direction: column; gap: 16px; }
-.add-fields { display: flex; flex-direction: column; padding: 0 10px; border-radius: 8px; background: hsl(var(--ui-field-background)); }
-.add-field { display: flex; flex-direction: column; gap: 6px; padding: 6px 0; }
-.add-field + .add-field { border-top: 1px solid hsl(var(--ui-border) / 0.65); }
+.add-fields-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .field { display: flex; flex-direction: column; gap: 6px; padding: 0; margin: 0; border: 0; min-width: 0; }
 .field > span:first-child, .field > label:first-child, .field legend { font-size: 12px; line-height: 16px; font-weight: 500; }
 .field legend { margin-bottom: 8px; padding: 0; }

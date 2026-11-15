@@ -231,6 +231,16 @@ async function submitAddedSecret(): Promise<void> {
   fireEvent.click(save)
 }
 
+async function chooseAddEnvironment(name: string): Promise<void> {
+  const trigger = screen.getByRole('combobox', { name: 'Environment' })
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+  const option = await screen.findByRole('option', { name, exact: true })
+  act(() => option.focus())
+  fireEvent.keyDown(option, { key: 'Enter' })
+  await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+  expect(trigger.textContent).toBe(name)
+}
+
 function noSecrets(b: FakeBridge): void {
   const dom = document.documentElement.outerHTML
   for (const s of SECRETS) {
@@ -359,12 +369,11 @@ describe('the draft project of a repo without one', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'staging', selected: true })))
     fireEvent.click(screen.getByTestId('add-secret'))
     fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'DATABASE_URL' } })
-    fireEvent.change(screen.getByTestId('add-notes'), { target: { value: 'main db' } })
     await submitAddedSecret()
     await waitFor(() => expect(document.querySelector('[data-entry="DATABASE_URL"]')).toBeTruthy())
     expect(b.of('set_value')).toEqual([{
       call: 'set_value', project: { id: created.id },
-      env: 'staging', name: 'DATABASE_URL', kind: 'value', replace: false, notes: 'main db', value: DRAFT_VALUE,
+      env: 'staging', name: 'DATABASE_URL', kind: 'value', replace: false, value: DRAFT_VALUE,
     }])
     expect(screen.queryByTestId('draft-entry')).toBeNull()
     expect(screen.getByRole('tab', { name: 'staging', selected: true })).toBeTruthy()
@@ -621,23 +630,27 @@ describe('environments and entries', () => {
     noSecrets(b)
   })
 
-  it('Edit changes the value through the native sheet (replace) or the notes through update_entry; Remove confirms first', async () => {
+  it('hides saved notes, edits only the value without overwriting notes, and confirms removal', async () => {
     const b = setup()
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
+    expect(screen.queryByText('primary database')).toBeNull()
+    expect(document.querySelector('.entry-notes, [title="primary database"]')).toBeNull()
     fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
     fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
-    fireEvent.change(screen.getByTestId('edit-notes'), { target: { value: '' } })
-    fireEvent.click(screen.getByTestId('edit-save'))
-    await waitFor(() => expect(b.requests('update_entry')).toEqual([{ type: 'update_entry', project: { id: API }, env: 'prod', name: 'PSQL_URL', notes: null }]))
-
-    fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
-    fireEvent.click(screen.getByTestId('edit-change-value'))
+    expect(screen.queryByLabelText(/Notes/)).toBeNull()
+    const input = screen.getByLabelText('New value') as HTMLInputElement
+    expect(input.type).toBe('password')
+    expect(input.value).toBe('')
+    expect(document.activeElement).toBe(input)
+    expect((screen.getByTestId('edit-save') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.submit(input.closest('form')!)
+    expect(b.of('set_value')).toEqual([])
     fireEvent.change(screen.getByTestId('edit-value'), { target: { value: DRAFT_VALUE } })
     fireEvent.click(screen.getByTestId('edit-save'))
     await waitFor(() => expect(b.of('set_value')).toHaveLength(1))
-    expect(b.of('set_value')[0]).toMatchObject({ project: { id: API }, env: 'prod', name: 'PSQL_URL', replace: true })
+    expect(b.of('set_value')[0]).toEqual({ call: 'set_value', project: { id: API }, env: 'prod', name: 'PSQL_URL', kind: 'value', replace: true, value: DRAFT_VALUE })
+    expect(b.requests('update_entry')).toEqual([])
 
     fireEvent.keyDown(document.querySelector('[data-more="TLS_CERT"]')!, { key: 'ArrowDown' })
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
@@ -663,7 +676,6 @@ describe('environments and entries', () => {
 
     b.handlers.push(c => (c.call === 'set_value' ? { ok: false, cancelled: true } : undefined))
     fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'NEW_ONE' } })
-    fireEvent.change(screen.getByTestId('add-notes'), { target: { value: 'Keep this draft' } })
     await submitAddedSecret()
     await waitFor(() => expect(b.of('set_value')).toHaveLength(1))
     expect(screen.queryByTestId('notice')).toBeNull()
@@ -677,7 +689,6 @@ describe('environments and entries', () => {
     const retained = screen.getByRole('dialog', { name: 'Add a secret' })
     expect(within(retained).getByRole('alert').textContent).toContain('the approval was denied in the panel')
     expect((within(retained).getByTestId('add-name') as HTMLInputElement).value).toBe('NEW_ONE')
-    expect((within(retained).getByTestId('add-notes') as HTMLInputElement).value).toBe('Keep this draft')
     expect(screen.getByText('secrets add NEW_ONE --env staging')).toBeTruthy()
     expect(screen.getByTestId('notice').getAttribute('role')).toBe('alert')
     expect((screen.getByTestId('add-value') as HTMLInputElement).value).toBe(DRAFT_VALUE)
@@ -688,14 +699,84 @@ describe('environments and entries', () => {
     noSecrets(b)
   })
 
+  it('checks duplicate names in the chosen environment, preserves the draft and saves there without changing the default', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('add-secret'))
+    expect(screen.getByRole('combobox', { name: 'Environment' }).textContent).toBe('staging')
+    expect(document.activeElement).toBe(screen.getByTestId('add-name'))
+    fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'PIN' } })
+    fireEvent.change(screen.getByTestId('add-value'), { target: { value: DRAFT_VALUE } })
+    expect(screen.getByText('PIN already exists in staging; use Edit to change it')).toBeTruthy()
+    const save = screen.getByRole('button', { name: 'Save secret' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    await chooseAddEnvironment('prod')
+    expect(screen.queryByText(/already exists/)).toBeNull()
+    expect(save.disabled).toBe(false)
+    expect((screen.getByTestId('add-name') as HTMLInputElement).value).toBe('PIN')
+    expect((screen.getByTestId('add-value') as HTMLInputElement).value).toBe(DRAFT_VALUE)
+    await chooseAddEnvironment('staging')
+    expect(save.disabled).toBe(true)
+    await chooseAddEnvironment('prod')
+    expect(b.of('set_value')).toEqual([])
+    fireEvent.click(save)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('set_value')).toEqual([{ call: 'set_value', project: { id: API }, env: 'prod', name: 'PIN', kind: 'value',
+      replace: false, value: DRAFT_VALUE }])
+    expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
+    expect(document.querySelector('[data-entry="PIN"]')).toBeTruthy()
+    expect(b.requests('env_default')).toEqual([])
+    expect(b.projects.find(p => p.id === API)?.default_env).toBe('staging')
+    noSecrets(b)
+  })
+
+  it('starts on the viewed environment and cancellation leaves the tab unchanged and discards the draft', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
+    fireEvent.click(screen.getByTestId('add-secret'))
+    expect(screen.getByRole('combobox', { name: 'Environment' }).textContent).toBe('prod')
+    await chooseAddEnvironment('staging')
+    fireEvent.change(screen.getByTestId('add-value'), { target: { value: DRAFT_VALUE } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('tab', { name: 'prod', selected: true })).toBeTruthy()
+    fireEvent.click(screen.getByTestId('add-secret'))
+    expect(screen.getByRole('combobox', { name: 'Environment' }).textContent).toBe('prod')
+    expect((screen.getByTestId('add-value') as HTMLInputElement).value).toBe('')
+    expect(b.of('set_value')).toEqual([])
+    noSecrets(b)
+  })
+
+  it('requires a new choice if the selected environment is removed while adding a secret', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByTestId('add-secret'))
+    fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'NEW_TOKEN' } })
+    fireEvent.change(screen.getByTestId('add-value'), { target: { value: DRAFT_VALUE } })
+    b.projects = b.projects.map(p => p.id === API ? { ...p, environments: [{ name: 'prod' }], default_env: null,
+      entries: p.entries.filter(e => e.env === 'prod') } : p)
+    b.emit({ event: 'agent', state: 'up' })
+    await screen.findByText('Choose an environment')
+    const save = screen.getByRole('button', { name: 'Save secret' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('add-form'))
+    expect(b.of('set_value')).toEqual([])
+    expect((screen.getByTestId('add-value') as HTMLInputElement).value).toBe(DRAFT_VALUE)
+    await chooseAddEnvironment('prod')
+    fireEvent.click(save)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('set_value')[0]).toMatchObject({ env: 'prod', name: 'NEW_TOKEN', value: DRAFT_VALUE })
+    noSecrets(b)
+  })
+
   it('adds a secret with a normal password input and sends its exact draft only on Save', async () => {
     const b = setup()
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.click(screen.getByTestId('add-secret'))
     const dialog = screen.getByRole('dialog', { name: 'Add a secret' })
     expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(within(dialog).queryByLabelText(/Notes/)).toBeNull()
     fireEvent.change(screen.getByTestId('add-name'), { target: { value: 'INLINE_SECRET' } })
-    fireEvent.change(screen.getByTestId('add-notes'), { target: { value: 'Password input' } })
     const input = screen.getByLabelText('Value') as HTMLInputElement
     expect(input.type).toBe('password')
     expect((screen.getByRole('button', { name: 'Save secret' }) as HTMLButtonElement).disabled).toBe(true)
@@ -710,7 +791,7 @@ describe('environments and entries', () => {
     fireEvent.submit(screen.getByTestId('add-form'))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(b.of('set_value')).toEqual([{ call: 'set_value', project: { id: API }, env: 'staging', name: 'INLINE_SECRET', kind: 'value',
-      replace: false, notes: 'Password input', value: draft }])
+      replace: false, value: draft }])
     expect(document.documentElement.outerHTML).not.toContain(draft)
     expect(JSON.stringify(b.replies)).not.toContain(draft)
     noSecrets(b)
@@ -781,12 +862,13 @@ describe('environments and entries', () => {
   })
 
   it.each([
-    { menu: 'Edit', title: 'Edit secret', request: 'update_entry', input: 'edit-notes', value: 'Retained notes', submit: 'Save changes' },
+    { menu: 'Edit', title: 'Edit secret', request: 'set_value', input: 'edit-value', value: DRAFT_VALUE, submit: 'Save changes' },
     { menu: 'Rename', title: 'Rename secret', request: 'rename', input: 'rename-to', value: 'RENAMED_URL', submit: 'Rename' },
   ])('$title retains its draft after cancelled or denied approval and closes on successful retry', async ({ menu, title, request, input, value, submit }) => {
     const b = setup()
     let outcome: 'cancelled' | 'denied' | 'success' = 'cancelled'
-    b.handlers.push(c => c.call === 'request' && c.body.type === request
+    const attempts = () => request === 'set_value' ? b.of('set_value') : b.requests(request)
+    b.handlers.push(c => (request === 'set_value' ? c.call === 'set_value' : c.call === 'request' && c.body.type === request)
       ? outcome === 'cancelled' ? { ok: false, cancelled: true }
         : outcome === 'denied' ? { ok: false, error: { code: 'denied', message: 'Approval denied; your draft is still here.', hints: [] } } : undefined
       : undefined)
@@ -797,7 +879,7 @@ describe('environments and entries', () => {
     const save = screen.getByRole('button', { name: submit }) as HTMLButtonElement
     fireEvent.click(save)
     await waitFor(() => expect(save.disabled).toBe(false))
-    expect(b.requests(request)).toHaveLength(1)
+    expect(attempts()).toHaveLength(1)
     expect((screen.getByTestId(input) as HTMLInputElement).value).toBe(value)
     expect(screen.getByRole('dialog', { name: title })).toBeTruthy()
     outcome = 'denied'
@@ -808,32 +890,26 @@ describe('environments and entries', () => {
     outcome = 'success'
     fireEvent.click(save)
     await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).toBeNull())
-    expect(b.requests(request)).toHaveLength(3)
+    expect(attempts()).toHaveLength(3)
     noSecrets(b)
   })
 
-  it('keeps edited notes and the password draft when saving is cancelled, then closes after a successful retry', async () => {
+  it('clears an edit draft on cancellation and reopens with an empty password input', async () => {
     const b = setup()
-    let cancelled = true
-    b.handlers.push(c => c.call === 'set_value' && cancelled ? { ok: false, cancelled: true } : undefined)
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
     fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
-    fireEvent.change(screen.getByTestId('edit-notes'), { target: { value: 'Keep these edited notes' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Change value…' }))
     fireEvent.change(screen.getByTestId('edit-value'), { target: { value: DRAFT_VALUE } })
-    const change = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement
-    fireEvent.click(change)
-    await waitFor(() => expect(change.disabled).toBe(false))
-    expect(b.of('set_value')).toHaveLength(1)
-    const retained = screen.getByRole('dialog', { name: 'Edit secret' })
-    expect((within(retained).getByTestId('edit-notes') as HTMLTextAreaElement).value).toBe('Keep these edited notes')
-    expect(within(retained).queryByRole('radiogroup', { name: 'Secret type' })).toBeNull()
-    expect(within(retained).queryByRole('alert')).toBeNull()
-    cancelled = false
-    fireEvent.click(change)
+    fireEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit secret' })).toBeNull())
-    expect(b.of('set_value')[1]).toMatchObject({ name: 'PSQL_URL', kind: 'value', notes: 'Keep these edited notes', replace: true })
+    expect(document.documentElement.outerHTML).not.toContain(DRAFT_VALUE)
+    fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
+    const input = screen.getByLabelText('New value') as HTMLInputElement
+    expect(input.type).toBe('password')
+    expect(input.value).toBe('')
+    expect(b.of('set_value')).toEqual([])
     noSecrets(b)
   })
 })

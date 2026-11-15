@@ -6,7 +6,7 @@ Textarea, Badge, Dialog, AlertDialog, DropdownMenu, Select, Tooltip and Sonner a
 action icons. Buttons, single-line inputs and selects share a 24px height, 12px text, 16px line height, 8px
 horizontal padding, 6px corners and 1px solid borders. Modals use a 12px radius; dropdown menus, submenus and select menus use a 10px radius. Control geometry lives in `controlBase`/`fieldControl` in `lib/utils.ts`; popup radii live in their components.
 Keep the interface compact and neutral; use 12px body/labels, 11px helper text and consistent section spacing.
-Text fields focus with one neutral border; other controls retain a subtle keyboard ring. Use `destructive`,
+Text fields have no focus border or ring; other controls retain a subtle keyboard ring. Use `destructive`,
 `destructive-outline` or `destructive-ghost` for destructive actions. Outline/ghost hover uses a subtle red tint;
 filled danger buttons use a separate darker red and white text in both themes. AlertDialogAction accepts
 the variant directly; don't layer a second set of button variants through `className`.
@@ -52,14 +52,20 @@ The project header has an icon-only settings button beside the title, with a too
 repository/scope line or default-environment badge. There is no empty metadata row below the title.
 Environment tabs have an 8px gap and no secret counts.
 Text inputs, password inputs, textareas and select triggers share a borderless field fill: zinc-900 in dark mode
-and zinc-100 in light mode. Keep the soft one-pixel focus ring and red invalid-state ring, including while focused.
+and zinc-100 in light mode. Focus adds no border, outline or ring. Keep the red invalid-state ring, including while focused.
 Field backgrounds use their own token; changing them must not recolor cards, dialogs or tables.
 Add a secret is a compact exception: its title is visible and inputs use placeholders and accessible
-names. Name and value share a rounded surface group with one subtle divider; notes sit separately below.
-Its inputs have no focus ring; the value eye
-toggle and Cancel/Save actions remain keyboard accessible. Use `YOUR_VARIABLE` for the name placeholder.
+names. An environment select above the fields uses the muted shadcn `SelectLabel` for its “Environment” menu heading. It starts on
+the currently viewed tab; switching it preserves the draft
+and validates names in the chosen environment. Saving opens that environment without changing the project default;
+cancelling leaves the viewed tab unchanged. Name and value sit side by side with an 8px gap as separate standard 24px inputs,
+with the shared field background, padding, font and rounded corners. Their layout wrapper has no surface styling.
+Validation messages expand their row as needed. Secret notes are hidden in the list and absent
+from Add/Edit; value saves omit notes so existing saved notes are preserved. Edit opens directly on a new-value input.
+The value eye toggle and Cancel/Save actions remain keyboard accessible. Use `YOUR_VARIABLE` for the name placeholder.
 Tooltips supplement accessible names, open on focus/hover and close on Escape/activation. Dialogs use the base
 background so they match their fields and cards; don't brighten only the modal surface in dark mode.
+Dialogs and confirmation modals use the border token at 50% opacity for a subdued outline in both appearances.
 The app opens a native edit session once on launch. Later locks require an explicit Unlock action. The web page
 only receives session state; authentication material remains native. During system authentication an invisible
 focus guard blocks concurrent interaction without another visible approval modal.

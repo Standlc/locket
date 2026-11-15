@@ -193,8 +193,9 @@ async function respond(req) {
       }
       const old = p.entries.findIndex(e => e.env === req.env && e.name === req.name)
       if (old >= 0 && !req.replace) return err('exists', `${req.name} already has a ${req.env} entry in ${p.name}`)
+      const notes = req.notes === undefined && old >= 0 ? p.entries[old].notes : req.notes
       if (old >= 0) p.entries.splice(old, 1)
-      p.entries.push(entry(req.env, req.name, Buffer.from(req.value, 'base64').length < 8 ? 'too_short' : 'masked', req.notes))
+      p.entries.push(entry(req.env, req.name, Buffer.from(req.value, 'base64').length < 8 ? 'too_short' : 'masked', notes))
       sortEntries(p)
       const res = { type: 'project', project: p, created }
       if (req.grant) res.grant = { id: '5a5a5a5a-0000-4000-8000-0000000000aa', kind: 'write', project: label(p), env: req.env, names: 'all', until: 'time',

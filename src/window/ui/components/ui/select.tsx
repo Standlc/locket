@@ -80,7 +80,7 @@ const SelectLabel = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Label>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Label>
 >(({ className, ...props }, ref) => (
-  <SelectPrimitive.Label ref={ref} className={cn("ui-px-2 ui-py-1 ui-text-xs ui-leading-4 ui-font-medium", className)} {...props} />
+  <SelectPrimitive.Label ref={ref} className={cn("ui-px-2 ui-py-1 ui-text-xs ui-leading-4 ui-font-medium ui-text-muted-foreground", className)} {...props} />
 ))
 SelectLabel.displayName = SelectPrimitive.Label.displayName
 

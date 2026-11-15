@@ -15,6 +15,7 @@ import { PasswordInput, secretValueProblem } from './PasswordInput.js'
 import { CopyButton } from './CopyButton.js'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Eye, MoreHorizontal, Plus, Settings2 } from 'lucide-react'
 
 export interface PaneProject {
@@ -80,7 +81,6 @@ export function ProjectPane(props: {
   const envProblem = envDraft.length > 0 ? envNameProblem(envDraft.trim(), allTabs) : null
 
   const inTab = project.entries.filter(e => e.env === current)
-  const target = { projectId: project.id, env: current, createEnv: false }
 
   const addEnv = async (): Promise<void> => {
     const name = envDraft.trim()
@@ -207,10 +207,10 @@ export function ProjectPane(props: {
         {adding && (
           <Dialog title="Add a secret" showClose={false} onClose={() => { if (!busy) setAdding(false) }}>
           <AddSecret
-            env={current} existing={inTab.map(e => e.name)} busy={busy} blocked={nameProblem}
+            initialEnv={current} environments={envNames} entries={project.entries} busy={busy} blocked={nameProblem}
             onCancel={() => setAdding(false)}
-            onSave={async (name, notes, value) => {
-              const ok = await actions.saveValue(target, { name, kind: 'value', notes: notes || undefined, value, replace: false })
+            onSave={async (env, name, value) => {
+              const ok = await actions.saveValue({ projectId: project.id, env, createEnv: false }, { name, kind: 'value', value, replace: false })
               if (ok) setAdding(false)
             }}
           />
@@ -227,44 +227,61 @@ export function ProjectPane(props: {
 }
 
 function AddSecret(props: {
-  env: string
-  existing: string[]
+  initialEnv: string
+  environments: string[]
+  entries: EntrySummary[]
   busy: boolean
   /** The draft project's name problem: nothing can be saved until it is fixed. */
   blocked: string | null
   onCancel: () => void
-  onSave: (name: string, notes: string, value: string) => Promise<void>
+  onSave: (env: string, name: string, value: string) => Promise<void>
 }): React.JSX.Element {
+  const [env, setEnv] = useState(props.initialEnv)
   const [name, setName] = useState('')
-  const [notes, setNotes] = useState('')
   const [value, setValue] = useState('')
   const valueProblem = secretValueProblem(value)
   const valueId = useId()
   const errorId = useId()
-  const problem = entryNameProblem(name) ?? (props.existing.includes(name) ? `${name} already exists in ${props.env}; use Edit to change it` : null)
+  const envErrorId = useId()
+  const hasEnvironment = props.environments.includes(env)
+  const problem = entryNameProblem(name) ?? (props.entries.some(e => e.env === env && e.name === name) ? `${name} already exists in ${env}; use Edit to change it` : null)
   const save = (): void => {
-    if (!props.busy && problem === null && props.blocked === null && valueProblem === null) void props.onSave(name, notes.trim(), value)
+    if (!props.busy && hasEnvironment && problem === null && props.blocked === null && valueProblem === null) void props.onSave(env, name, value)
   }
   return (
     <form className="form add-form" data-testid="add-form" onSubmit={e => { e.preventDefault(); save() }}>
-      <div className="add-fields" role="group" aria-label="Secret">
-        <div className="add-field">
-          <Input autoFocus className="mono ui-bg-transparent ui-px-0 focus-visible:ui-ring-0" aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={props.busy} onChange={e => setName(e.target.value)} {...plainInput}
+      <div>
+        <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={props.busy}>
+          <SelectTrigger aria-label="Environment" data-testid="add-environment" aria-invalid={!hasEnvironment}
+            aria-describedby={!hasEnvironment ? envErrorId : undefined}>
+            <SelectValue placeholder="Environment" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectLabel>Environment</SelectLabel>
+              {props.environments.map(environment => <SelectItem key={environment} value={environment}>{environment}</SelectItem>)}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        {!hasEnvironment && <div className="field-error" id={envErrorId}>Choose an environment</div>}
+      </div>
+      <div className="add-fields-row" role="group" aria-label="Secret">
+        <div className="field">
+          <Input autoFocus data-autofocus aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={props.busy} onChange={e => setName(e.target.value)} {...plainInput}
             aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? errorId : undefined} data-testid="add-name" />
           {name.length > 0 && problem !== null && <div className="field-error" id={errorId}>{problem}</div>}
         </div>
-        <div className="add-field">
-          <PasswordInput id={valueId} className="mono ui-bg-transparent ui-px-0 focus-visible:ui-ring-0" aria-label="Value" value={value} disabled={props.busy} placeholder="Secret value"
+        <div className="field">
+          <PasswordInput id={valueId} aria-label="Value" value={value} disabled={props.busy} placeholder="Secret value"
             onChange={event => setValue(event.target.value)} data-testid="add-value"
             aria-invalid={value.length > 0 && valueProblem !== null}
             aria-describedby={value.length > 0 && valueProblem !== null ? `${valueId}-error` : undefined} />
           {value.length > 0 && valueProblem !== null && <div className="field-error" id={`${valueId}-error`}>{valueProblem}</div>}
         </div>
       </div>
-      <Input className="ui-bg-transparent ui-px-2.5 focus-visible:ui-ring-0" aria-label="Notes" placeholder="Notes (optional)" value={notes} disabled={props.busy} onChange={e => setNotes(e.target.value)} {...plainInput} data-testid="add-notes" />
       <div className="row-actions end">
         <Button type="button" variant="ghost" size="sm" disabled={props.busy} onClick={props.onCancel} data-testid="add-cancel">Cancel</Button>
-        <Button type="submit" size="sm" disabled={props.busy || problem !== null || props.blocked !== null || valueProblem !== null} data-testid="add-enter-value">Save secret</Button>
+        <Button type="submit" size="sm" disabled={props.busy || !hasEnvironment || problem !== null || props.blocked !== null || valueProblem !== null} data-testid="add-enter-value">Save secret</Button>
       </div>
     </form>
   )
@@ -289,7 +306,6 @@ function EntryRow({ entry, project, projects, busy, actions }: {
             <span className="entry-name mono">{entry.name}</span>
           </CopyButton>
         </div>
-        {entry.notes && <div className="entry-notes" title={entry.notes}>{entry.notes}</div>}
         </div>
       </div>
       <Tip content="Reveal value"><Button type="button" variant="ghost" size="icon" className="entry-reveal" disabled={busy} data-reveal={entry.name} aria-label={`Reveal ${entry.name}`}

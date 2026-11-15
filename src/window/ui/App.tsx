@@ -55,7 +55,7 @@ export interface Actions {
   reveal(projectId: string, env: string, name: string, anchor: DOMRect): void
   copy(projectId: string, env: string, name: string): Promise<boolean | null>
   copyName(name: string): Promise<boolean>
-  saveValue(t: SaveTarget, entry: { name: string; kind: EntryKind; notes?: string; replace: boolean; value: string }): Promise<boolean>
+  saveValue(t: SaveTarget, entry: { name: string; kind: EntryKind; replace: boolean; value: string }): Promise<boolean>
   request(body: WindowRequestBody): Promise<WindowResponse | null>
   chooseFolder(): Promise<Extract<WindowResponse, { type: 'dir' }> | null>
 }
@@ -310,7 +310,6 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       if (project === null) return false
       const call: BridgeCall = { call: 'set_value', project, env: t.env, name: entry.name, kind: entry.kind, replace: entry.replace, value: entry.value }
       if (t.createEnv) call.createEnv = true
-      if (entry.notes !== undefined) call.notes = entry.notes
       const r = await act(call)
       if (r === null || !r.ok) return false
       const res = r.response

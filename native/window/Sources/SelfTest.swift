@@ -605,7 +605,6 @@ final class SelfTest {
         _ = await click("[data-testid=add-secret]")
         let passwordReady = await ww.waitFor("document.querySelector('[data-testid=add-value]')?.type === 'password'")
         _ = await type("[data-testid=add-name]", "DATABASE_URL")
-        _ = await type("[data-testid=add-notes]", "the main database")
         let blankBlocked = await js("return document.querySelector('[data-testid=add-enter-value]')?.disabled === true") as? Bool == true
         let draftText = "  " + Self.newValue + "  "
         _ = await type("[data-testid=add-value]", draftText)
@@ -617,11 +616,12 @@ final class SelfTest {
             return [...document.querySelectorAll('[data-testid=add-form] input, [data-testid=add-form] button')]
               .map(el => { const s = getComputedStyle(el); return { name: el.dataset.testid ?? el.getAttribute('aria-label'),
                 height: el.getBoundingClientRect().height, font: s.fontSize, line: s.lineHeight,
-                border: s.borderWidth, borderStyle: s.borderStyle }; });
+                border: s.borderWidth, borderStyle: s.borderStyle,
+                expectedBorder: el.matches('input, [role=combobox]') ? '0px' : '1px' }; });
             """) as? [[String: Any]] ?? []
         check("react.consistent-controls", controls.count == 6 && controls.allSatisfy {
             abs(($0["height"] as? Double ?? 0) - 24) < 0.5 && $0["font"] as? String == "12px"
-            && $0["line"] as? String == "16px" && $0["border"] as? String == "1px" && $0["borderStyle"] as? String == "solid"
+            && $0["line"] as? String == "16px" && $0["border"] as? String == $0["expectedBorder"] as? String && $0["borderStyle"] as? String == "solid"
         }, ["controls": controls])
         _ = await click("[role=dialog] [aria-label='Show value']")
         let eyePreserved = await ww.waitFor("document.querySelector('[data-testid=add-value]')?.type === 'text' && document.querySelector('[data-testid=add-value]')?.value === value", ["value": draftText])
@@ -638,7 +638,7 @@ final class SelfTest {
         let compactPassword = await js("""
             const dialog = document.querySelector('[role=dialog]').getBoundingClientRect();
             const field = document.querySelector('[data-testid=add-value]').getBoundingClientRect();
-            const controls = ['add-name','add-value','add-notes','add-cancel','add-enter-value'].map(id => document.querySelector(`[data-testid=${id}]`));
+            const controls = ['add-environment','add-name','add-value','add-cancel','add-enter-value'].map(id => document.querySelector(`[data-testid=${id}]`));
             const viewport = {left:0,top:0,right:innerWidth,bottom:innerHeight};
             const inside = (a,b) => a.left >= b.left-1 && a.top >= b.top-1 && a.right <= b.right+1 && a.bottom <= b.bottom+1;
             return { fieldHeight:field.height, modalRadius:getComputedStyle(document.querySelector('[role=dialog]')).borderRadius,
@@ -669,7 +669,7 @@ final class SelfTest {
         let passwordSetsBefore = logged("set").count
         _ = await click("[data-testid=add-enter-value]")
         let failedSaveVisible = await ww.waitFor("document.querySelector('[role=dialog]')?.textContent.includes('Save failed (test).') && document.querySelector('[data-testid=add-enter-value]')?.disabled === false")
-        let valueRetained = await js("return document.querySelector('[data-testid=add-value]')?.value === value && document.querySelector('[data-testid=add-name]')?.value === 'DATABASE_URL' && document.querySelector('[data-testid=add-notes]')?.value === 'the main database'", ["value": draftText]) as? Bool == true
+        let valueRetained = await js("return document.querySelector('[data-testid=add-value]')?.value === value && document.querySelector('[data-testid=add-name]')?.value === 'DATABASE_URL' && !document.querySelector('[data-testid=add-notes]')", ["value": draftText]) as? Bool == true
         setMode("normal")
         _ = await click("[data-testid=add-enter-value]")
         let passwordSaved = await ww.waitFor("!document.querySelector('[role=dialog]') && !!document.querySelector('[data-entry=DATABASE_URL]')")
@@ -715,11 +715,8 @@ final class SelfTest {
             """)
         _ = await ww.waitFor("!!document.querySelector('[role=menu]')")
         _ = await js("[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent === 'Edit')?.click(); return true")
-        _ = await ww.waitFor("!!document.querySelector('[data-testid=edit-change-value]')")
-        _ = await click("[data-testid=edit-change-value]")
         let editPassword = await ww.waitFor("document.querySelector('[data-testid=edit-value]')?.type === 'password'")
         _ = await type("[data-testid=edit-value]", Self.newValue)
-        _ = await type("[data-testid=edit-notes]", "")
         let editSetsBefore = logged("set").count
         _ = await click("[data-testid=edit-save]")
         let editSaved = await ww.waitFor("!document.querySelector('[role=dialog]')")
@@ -727,8 +724,8 @@ final class SelfTest {
         let editValue = (editRequest["value"] as? String).flatMap { Data(base64Encoded: $0) }
         check("password-input.edit-stays-in-one-dialog", editPassword && editSaved && logged("set").count == editSetsBefore + 1
               && J.bool(editRequest["replace"]) == true && editRequest["name"] as? String == "DATABASE_URL"
-              && editRequest["notes"] as? String == "" && editValue == Data(Self.newValue.utf8),
-              ["passwordInput": editPassword, "saved": editSaved, "clearedNotes": editRequest["notes"] as? String == ""])
+              && editRequest["notes"] == nil && editValue == Data(Self.newValue.utf8),
+              ["passwordInput": editPassword, "saved": editSaved, "notesOmitted": editRequest["notes"] == nil])
         _ = await click("[data-testid=add-secret]")
         _ = await type("[data-testid=add-value]", Self.newValue)
         _ = await js("document.body.dataset.reloadDraft = 'yes'; setTimeout(() => location.reload(), 0); return true")

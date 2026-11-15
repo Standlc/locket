@@ -1,4 +1,4 @@
-/** Dialogs for one entry: edit (notes, new value), rename, copy to another environment. */
+/** Dialogs for one entry: edit its value, rename, copy to another environment. */
 import { useId, useState } from 'react'
 import type { EntrySummary, ProjectSummary } from '../../protocol.js'
 import type { Actions } from './App.js'
@@ -8,7 +8,6 @@ import { entryNameProblem } from './ProjectPane.js'
 import { PasswordInput, secretValueProblem } from './PasswordInput.js'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 export function EditEntry({ entry, projectId, projectName, busy, actions, onClose }: {
@@ -19,48 +18,31 @@ export function EditEntry({ entry, projectId, projectName, busy, actions, onClos
   actions: Actions
   onClose: () => void
 }): React.JSX.Element {
-  const [notes, setNotes] = useState(entry.notes ?? '')
-  const [changingValue, setChangingValue] = useState(false)
   const [value, setValue] = useState('')
   const valueId = useId()
-  const valueProblem = changingValue ? secretValueProblem(value) : null
-  const changed = changingValue || notes.trim() !== (entry.notes ?? '')
+  const valueProblem = secretValueProblem(value)
   const save = async (): Promise<void> => {
-    if (busy || !changed || valueProblem !== null) return
-    const n = notes.trim()
-    if (changingValue) {
-      if (await actions.saveValue({ projectId, env: entry.env, createEnv: false },
-        { name: entry.name, kind: 'value', notes: n, replace: true, value })) onClose()
-    } else {
-      if (await actions.request({ type: 'update_entry', project: { id: projectId }, env: entry.env, name: entry.name,
-        notes: n.length > 0 ? n : null })) onClose()
-    }
+    if (busy || valueProblem !== null) return
+    if (await actions.saveValue({ projectId, env: entry.env, createEnv: false },
+      { name: entry.name, kind: 'value', replace: true, value })) onClose()
   }
   return (
     <Dialog title="Edit secret" description={<SecretContext name={entry.name} location={`${projectName} / ${entry.env}`} />}
       onClose={() => { if (!busy) onClose() }}>
       <form className="form" onSubmit={event => { event.preventDefault(); void save() }}>
         <div className="modal-body">
-          {changingValue && <div className="field">
+          <div className="field">
             <label htmlFor={valueId}>New value</label>
             <PasswordInput autoFocus id={valueId} className="mono" value={value} disabled={busy} placeholder="Enter a new value"
               onChange={event => setValue(event.target.value)} data-testid="edit-value"
               aria-invalid={value.length > 0 && valueProblem !== null}
               aria-describedby={value.length > 0 && valueProblem !== null ? `${valueId}-error` : undefined} />
             {value.length > 0 && valueProblem !== null && <div className="field-error" id={`${valueId}-error`}>{valueProblem}</div>}
-          </div>}
-          <label className="field">
-            <span>Notes <span className="muted field-optional">Optional</span></span>
-            <Textarea rows={3} placeholder="What is this secret used for?" value={notes} disabled={busy} onChange={e => setNotes(e.target.value)} {...plainInput} data-testid="edit-notes" />
-          </label>
+          </div>
         </div>
-        <div className="modal-actions spread">
-          {!changingValue ? <Button type="button" variant="outline" disabled={busy} data-testid="edit-change-value"
-            onClick={() => setChangingValue(true)}>Change value…</Button> : <span />}
-          <span className="row-actions">
-            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={busy || !changed || valueProblem !== null} data-testid="edit-save">Save changes</Button>
-          </span>
+        <div className="modal-actions">
+          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={busy || valueProblem !== null} data-testid="edit-save">Save changes</Button>
         </div>
       </form>
     </Dialog>
