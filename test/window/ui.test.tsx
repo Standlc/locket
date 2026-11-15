@@ -117,6 +117,8 @@ class FakeBridge implements Bridge {
         return { ok: true }
       case 'copy':
         return { ok: true, response: { type: 'copied', project: { id: c.projectId, name: 'api' }, env: c.env, name: c.name, clearsInSeconds: 30 }, clearsInSeconds: 30 }
+      case 'copy_name':
+        return { ok: true }
       case 'setup':
         this.nativeSaw.push(PASSPHRASE)
         this.status = status({ grants: [], tokens: [] })
@@ -581,23 +583,19 @@ describe('environments and entries', () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 
-  it('shows masked secret rows with one accessible Copy action and a hover label; Reveal and Copy go native with metadata only', async () => {
+  it('shows masked values with the shared copy icon and success checkmark; Reveal and Copy go native with metadata only', async () => {
     const b = setup()
     await waitFor(() => expect(header()).toBe('api'))
-    const shortEntry = document.querySelector('[data-entry="PIN"]') as HTMLElement
-    expect(within(shortEntry).getByText('Short value · output masking unavailable')).toBeTruthy()
-    expect(within(shortEntry).getByTitle('Shorter than 8 bytes: secrets run cannot mask it in output')).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
     const secretRow = document.querySelector('[data-entry="TLS_CERT"]') as HTMLElement
     expect(within(secretRow).queryByText('File')).toBeNull()
     const copyButton = within(secretRow).getByRole('button', { name: 'Copy TLS_CERT', exact: true })
     const mask = copyButton.querySelector('.entry-copy-mask')!
-    const label = copyButton.querySelector('.entry-copy-label')!
     expect(mask.textContent).toBe('••••••••')
-    expect(label.textContent).toBe('Click to copy')
+    expect(copyButton.querySelector('.lucide-copy')).not.toBeNull()
+    expect(copyButton.querySelector('.entry-copy-label')).toBeNull()
     expect(mask.getAttribute('aria-hidden')).toBe('true')
-    expect(label.getAttribute('aria-hidden')).toBe('true')
-    expect(within(secretRow).getAllByRole('button')).toHaveLength(3)
+    expect(within(secretRow).getAllByRole('button')).toHaveLength(4)
     expect(screen.queryByLabelText('hidden value')).toBeNull()
     expect(document.querySelector('.entry-icon, .entries-heading, .table-footer')).toBeNull()
     expect(screen.queryByText('Reveal and copy always ask for approval')).toBeNull()
@@ -607,6 +605,26 @@ describe('environments and entries', () => {
     fireEvent.click(copyButton)
     await waitFor(() => expect(screen.getByTestId('app').getAttribute('aria-busy')).toBe('false'))
     expect(b.of('copy')).toEqual([{ call: 'copy', projectId: API, env: 'prod', name: 'TLS_CERT' }])
+    await waitFor(() => expect(copyButton.querySelector('.lucide-check')).not.toBeNull())
+    expect(mask.textContent).toBe('••••••••')
+    expect(screen.queryByTestId('notice')).toBeNull()
+    noSecrets(b)
+  })
+
+  it('copies only the displayed name through the host and shows a checkmark without entering a busy state', async () => {
+    const b = setup()
+    await waitFor(() => expect(header()).toBe('api'))
+    const button = screen.getByRole('button', { name: 'Copy name PSQL_URL' })
+    act(() => button.focus())
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(button.querySelector('.lucide-copy')).not.toBeNull()
+    fireEvent.click(button)
+    expect(screen.getByTestId('app').getAttribute('aria-busy')).toBe('false')
+    await waitFor(() => expect(button.querySelector('.lucide-check')).not.toBeNull())
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(b.of('copy_name')).toEqual([{ call: 'copy_name', name: 'PSQL_URL' }])
+    expect(b.of('copy')).toEqual([])
+    expect(b.of('reveal')).toEqual([])
     expect(screen.queryByTestId('notice')).toBeNull()
     noSecrets(b)
   })
@@ -627,18 +645,18 @@ describe('environments and entries', () => {
     noSecrets(b)
   })
 
-  it('Edit… changes the value through the native sheet (replace) or the notes through update_entry; Remove… confirms first', async () => {
+  it('Edit changes the value through the native sheet (replace) or the notes through update_entry; Remove confirms first', async () => {
     const b = setup()
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
     fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
     fireEvent.change(screen.getByTestId('edit-notes'), { target: { value: '' } })
     fireEvent.click(screen.getByTestId('edit-save'))
     await waitFor(() => expect(b.requests('update_entry')).toEqual([{ type: 'update_entry', project: { id: API }, env: 'prod', name: 'PSQL_URL', notes: null }]))
 
     fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
     fireEvent.click(screen.getByTestId('edit-change-value'))
     fireEvent.change(screen.getByTestId('edit-value'), { target: { value: DRAFT_VALUE } })
     fireEvent.click(screen.getByTestId('edit-save'))
@@ -646,7 +664,7 @@ describe('environments and entries', () => {
     expect(b.of('set_value')[0]).toMatchObject({ project: { id: API }, env: 'prod', name: 'PSQL_URL', replace: true })
 
     fireEvent.keyDown(document.querySelector('[data-more="TLS_CERT"]')!, { key: 'ArrowDown' })
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove' }))
     expect(b.requests('remove')).toEqual([])
     const confirmation = screen.getByRole('alertdialog')
     expect(document.activeElement).toBe(within(confirmation).getByRole('button', { name: 'Cancel' }))
@@ -750,7 +768,7 @@ describe('environments and entries', () => {
     await waitFor(() => expect(header()).toBe('api'))
     const openCopy = () => {
       fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy to…' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy to' }))
     }
     const chooseDestination = async (label: string) => {
       const trigger = screen.getByRole('combobox', { name: 'Destination' })
@@ -787,8 +805,8 @@ describe('environments and entries', () => {
   })
 
   it.each([
-    { menu: 'Edit…', title: 'Edit secret', request: 'update_entry', input: 'edit-notes', value: 'Retained notes', submit: 'Save changes' },
-    { menu: 'Rename…', title: 'Rename secret', request: 'rename', input: 'rename-to', value: 'RENAMED_URL', submit: 'Rename' },
+    { menu: 'Edit', title: 'Edit secret', request: 'update_entry', input: 'edit-notes', value: 'Retained notes', submit: 'Save changes' },
+    { menu: 'Rename', title: 'Rename secret', request: 'rename', input: 'rename-to', value: 'RENAMED_URL', submit: 'Rename' },
   ])('$title retains its draft after cancelled or denied approval and closes on successful retry', async ({ menu, title, request, input, value, submit }) => {
     const b = setup()
     let outcome: 'cancelled' | 'denied' | 'success' = 'cancelled'
@@ -824,7 +842,7 @@ describe('environments and entries', () => {
     b.handlers.push(c => c.call === 'set_value' && cancelled ? { ok: false, cancelled: true } : undefined)
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.keyDown(document.querySelector('[data-more="PSQL_URL"]')!, { key: 'ArrowDown' })
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
     fireEvent.change(screen.getByTestId('edit-notes'), { target: { value: 'Keep these edited notes' } })
     fireEvent.click(screen.getByRole('button', { name: 'Change value…' }))
     fireEvent.change(screen.getByTestId('edit-value'), { target: { value: DRAFT_VALUE } })

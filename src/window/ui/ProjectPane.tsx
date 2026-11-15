@@ -12,6 +12,7 @@ import { Confirm, Dialog, Menu, Tip, plainInput } from './Parts.js'
 import { CopyEntry, EditEntry, RenameEntry } from './EntryDialogs.js'
 import { ProjectSettings } from './ProjectSettings.js'
 import { PasswordInput, secretValueProblem } from './PasswordInput.js'
+import { CopyButton } from './CopyButton.js'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -108,10 +109,14 @@ export function ProjectPane(props: {
           </div>
         ) : (
           <div className="title-row">
-            <h1 data-testid="project-name">{project.name}</h1>
+            <div className="project-title">
+              <h1 data-testid="project-name">{project.name}</h1>
+              <Tip content="Project settings">
+                <Button type="button" variant="ghost" size="icon" className="ui-shrink-0 ui-text-muted-foreground" onClick={event => { event.currentTarget.focus(); setSettings(true) }} disabled={busy} aria-label="Project settings" aria-haspopup="dialog"
+                  data-testid="project-settings"><Settings2 aria-hidden="true" /></Button>
+              </Tip>
+            </div>
             <div className="project-toolbar">
-              <Button type="button" variant="outline" onClick={event => { event.currentTarget.focus(); setSettings(true) }} disabled={busy} aria-label="Project settings" aria-haspopup="dialog"
-                data-testid="project-settings"><Settings2 aria-hidden="true" /><span>Settings</span></Button>
               <Button type="button" disabled={busy} onClick={event => { event.currentTarget.focus(); setAdding(true) }} aria-haspopup="dialog" data-testid="add-secret"><Plus aria-hidden="true" />Add secret</Button>
             </div>
           </div>
@@ -144,7 +149,7 @@ export function ProjectPane(props: {
               if (target) props.onTab(target)
               e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
             }}>
-            {env}<span className="tab-count" aria-hidden="true">{project.entries.filter(e => e.env === env).length}</span>
+            {env}
             {showDefaultEnvironment && env === project.default_env && <span className="tab-default" title="Default environment" aria-hidden="true" />}
           </button>
         ))}
@@ -289,30 +294,30 @@ function EntryRow({ entry, project, projects, busy, actions }: {
       <div className="entry-main">
         <div className="entry-label">
         <div className="entry-name-row">
-          <div className="entry-name mono" title={entry.name}>{entry.name}</div>
+          <CopyButton key={entry.name} className="entry-name-copy" data-copy-name={entry.name} aria-label={`Copy name ${entry.name}`} onCopy={() => actions.copyName(entry.name)}>
+            <span className="entry-name mono">{entry.name}</span>
+          </CopyButton>
         </div>
         {entry.notes && <div className="entry-notes" title={entry.notes}>{entry.notes}</div>}
-        {entry.masking === 'too_short' && <span className="masking-note" title="Shorter than 8 bytes: secrets run cannot mask it in output">Short value · output masking unavailable</span>}
         </div>
       </div>
       <Tip content="Reveal value"><Button type="button" variant="ghost" size="icon" className="entry-reveal" disabled={busy} data-reveal={entry.name} aria-label={`Reveal ${entry.name}`}
         onClick={e => actions.reveal(id, entry.env, entry.name, e.currentTarget.getBoundingClientRect())}><Eye aria-hidden="true" /></Button></Tip>
       <div className="entry-value">
-        <Button type="button" variant="ghost" className="entry-copy" disabled={busy} data-copy={entry.name} aria-label={`Copy ${entry.name}`}
-          onClick={() => actions.copy(id, entry.env, entry.name)}>
+        <CopyButton className="entry-copy" disabled={busy} data-copy={entry.name} aria-label={`Copy ${entry.name}`}
+          onCopy={() => actions.copy(id, entry.env, entry.name)}>
           <span className="entry-copy-mask" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <span key={i}>•</span>)}</span>
-          <span className="entry-copy-label" aria-hidden="true">Click to copy</span>
-        </Button>
+        </CopyButton>
       </div>
       <div className="entry-actions">
         <Menu open={menu} onOpenChange={setMenu} tooltip="More actions"
           trigger={<Button type="button" variant="ghost" size="icon" aria-label={`More for ${entry.name}`} disabled={busy}
             data-more={entry.name}><MoreHorizontal aria-hidden="true" /></Button>}
           items={[
-              { label: 'Edit…', onSelect: () => setDialog('edit') },
-              { label: 'Rename…', onSelect: () => setDialog('rename') },
-              { label: 'Copy to…', onSelect: () => setDialog('copy') },
-              { label: 'Remove…', danger: true, onSelect: () => setDialog('remove') },
+              { label: 'Edit', onSelect: () => setDialog('edit') },
+              { label: 'Rename', onSelect: () => setDialog('rename') },
+              { label: 'Copy to', onSelect: () => setDialog('copy') },
+              { label: 'Remove', danger: true, onSelect: () => setDialog('remove') },
             ]} />
       </div>
       {dialog === 'edit' && <EditEntry entry={entry} projectId={id} projectName={project.name} busy={busy} actions={actions} onClose={() => setDialog(null)} />}

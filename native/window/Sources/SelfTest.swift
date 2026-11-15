@@ -284,10 +284,10 @@ final class SelfTest {
                      actionable: buttons.every(b => b.tagName === 'BUTTON' && b.getAttribute('aria-label') === 'Copy ' + b.dataset.copy),
                      resting: buttons.every(b => {
                        const mask = b.querySelector('.entry-copy-mask');
-                       const label = b.querySelector('.entry-copy-label');
-                       return mask?.textContent === '••••••••' && label?.textContent === 'Click to copy'
-                         && mask.getAttribute('aria-hidden') === 'true' && label.getAttribute('aria-hidden') === 'true'
-                         && Number(getComputedStyle(mask).opacity) > 0 && Number(getComputedStyle(label).opacity) === 0;
+                       const icon = b.querySelector('.entry-copy-icon');
+                       return mask?.textContent === '••••••••' && !!icon?.querySelector('.lucide-copy')
+                         && !b.querySelector('.entry-copy-label') && mask.getAttribute('aria-hidden') === 'true'
+                         && Number(getComputedStyle(mask).opacity) > 0 && Number(getComputedStyle(icon).opacity) === 0;
                      }) };
             """) as? [String: Any]
         check("react.secret-value-is-copy-action", (J.int(valueButtons?["count"]) ?? 0) > 0
@@ -476,6 +476,30 @@ final class SelfTest {
         _ = await ww.waitFor("document.body.dataset.old !== 'yes' && document.querySelector('[data-testid=project-name]')?.textContent === 'api'", timeout: 8)
         _ = await click("[data-env=prod]")
         _ = await ww.waitFor("!!document.querySelector('[data-reveal=PSQL_URL]')")
+        let nameBoard = NSPasteboard.withUniqueName()
+        let previousNameBoard = bridge.namePasteboard
+        bridge.namePasteboard = nameBoard
+        let generalBeforeNameCopy = NSPasteboard.general.changeCount
+        let readsBeforeNameCopy = logged("get").count
+        _ = await js("document.querySelector('[data-copy-name=PSQL_URL]').focus(); return true")
+        let nameHint = await ww.waitFor("!!document.querySelector('[data-copy-name=PSQL_URL] .lucide-copy') && !document.querySelector('[role=tooltip]')")
+        _ = await click("[data-copy-name=PSQL_URL]")
+        let nameCopied = await ww.waitFor("!!document.querySelector('[data-copy-name=PSQL_URL] .lucide-check') && !document.querySelector('[role=tooltip]')")
+        check("copy_name.native-pasteboard-and-checkmark", nameHint && nameCopied
+              && nameBoard.string(forType: .string) == "PSQL_URL" && logged("get").count == readsBeforeNameCopy
+              && NSPasteboard.general.changeCount == generalBeforeNameCopy,
+              ["copyIcon": nameHint, "copied": nameCopied, "snapshots": await both("window-copy-name")])
+        let nameLayout = await js("const el = document.querySelector('.entry-name'); const style = getComputedStyle(el); return style.textOverflow !== 'ellipsis' && style.whiteSpace === 'nowrap' && el.scrollWidth <= el.clientWidth")
+        check("copy_name.full-name-on-one-line", nameLayout as? Bool == true)
+        var invalidNamesRefused = true
+        for invalid in ["", "NOT A NAME", "API_KEY\n", "API_KEY=value", String(repeating: "A", count: Validate.maxName + 1)] {
+            let reply = await call(["call": "copy_name", "name": invalid])
+            invalidNamesRefused = invalidNamesRefused && J.bool(reply["ok"]) == false
+        }
+        check("copy_name.rejects-invalid-names", invalidNamesRefused && nameBoard.string(forType: .string) == "PSQL_URL")
+        _ = await js("document.querySelector('[data-copy-name=PSQL_URL]').blur(); return true")
+        bridge.namePasteboard = previousNameBoard
+        nameBoard.releaseGlobally()
         let revealedBefore = canned.revealed.count
         _ = await click("[data-reveal=PSQL_URL]")
         _ = await ww.waitFor("true", timeout: 0.1)
@@ -690,7 +714,7 @@ final class SelfTest {
             trigger.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown',bubbles:true,cancelable:true}));
             """)
         _ = await ww.waitFor("!!document.querySelector('[role=menu]')")
-        _ = await js("[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent === 'Edit…')?.click(); return true")
+        _ = await js("[...document.querySelectorAll('[role=menuitem]')].find(el => el.textContent === 'Edit')?.click(); return true")
         _ = await ww.waitFor("!!document.querySelector('[data-testid=edit-change-value]')")
         _ = await click("[data-testid=edit-change-value]")
         let editPassword = await ww.waitFor("document.querySelector('[data-testid=edit-value]')?.type === 'password'")

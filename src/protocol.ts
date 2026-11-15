@@ -449,6 +449,8 @@ export type BridgeCall =
   | { call: 'reveal'; projectId: string; env: string; name: string; anchor: BridgeRect }
   /** Native: `get` purpose copy with deliver 'clipboard': the agent writes the pasteboard; reply: clearsInSeconds. */
   | { call: 'copy'; projectId: string; env: string; name: string }
+  /** Copy a displayed secret name, without reading its value or requesting authentication. */
+  | { call: 'copy_name'; name: string }
   /**
    * Save a user-entered UTF-8 value through the native host; reply: metadata response (`project`).
    * `project: {create}` saves the first secret of a draft project (the "Create project" entry), `createEnv` the first

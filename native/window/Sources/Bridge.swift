@@ -60,6 +60,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     private(set) var refusals: [String] = []
     private(set) var dropped: [String] = []
     var recordReplies = false
+    /// Tests substitute a private pasteboard so copying names never changes the user's clipboard.
+    var namePasteboard: NSPasteboard = .general
     private(set) var replies: [String] = []
     private(set) var pushes: [String] = []
 
@@ -169,6 +171,16 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             } else {
                 Task { @MainActor in self.send(await self.copy(projectId, env, name), replyHandler) }
             }
+        case "copy_name":
+            guard pageReady, body["documentId"] as? String == documentId else {
+                return refuse(replyHandler, "the page is no longer current")
+            }
+            guard let name = J.string(body["name"], max: Validate.maxName),
+                  name.range(of: "\\A[A-Za-z_][A-Za-z0-9_]*\\z", options: .regularExpression) != nil
+            else { return refuse(replyHandler, "copy_name needs a valid secret name") }
+            namePasteboard.clearContents()
+            send(namePasteboard.setString(name, forType: .string) ? Self.okReply()
+                 : Self.errorReply("internal", "The name could not be copied."), replyHandler)
         case "set_value":
             guard pageReady, body["documentId"] as? String == documentId else {
                 return refuse(replyHandler, "the page is no longer current")

@@ -2,7 +2,7 @@
 enum WebPins {
     static let sha256: [String: String] = [
         "index.html": "32aaaf8f5a867aa71c2556e8048766e52355684616334e19853be484a5e3cb17",
-        "app.js": "fcae3a4cdb7f5e7dc096ad690f40f261de0af3b59d2d2b4be2f6485c9f5c73e4",
-        "app.css": "17e86ee84eb67b6291dde14191b68510a06984d9c5034efddc5c0b134a93840b",
+        "app.js": "a6d85f111e170fd9a73d46afbd9c6b837b7d2955a1b9d505f00f0e3ec87a7cee",
+        "app.css": "7b193e9a0fe286469fea8856bf0bdfda40783ef93dce7b895c655bd6f24a41ee",
     ]
 }

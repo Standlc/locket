@@ -53,7 +53,8 @@ export interface SaveTarget {
 
 export interface Actions {
   reveal(projectId: string, env: string, name: string, anchor: DOMRect): void
-  copy(projectId: string, env: string, name: string): void
+  copy(projectId: string, env: string, name: string): Promise<boolean | null>
+  copyName(name: string): Promise<boolean>
   saveValue(t: SaveTarget, entry: { name: string; kind: EntryKind; notes?: string; replace: boolean; value: string }): Promise<boolean>
   request(body: WindowRequestBody): Promise<WindowResponse | null>
   chooseFolder(): Promise<Extract<WindowResponse, { type: 'dir' }> | null>
@@ -289,8 +290,18 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
     reveal(projectId, env, name, anchor) {
       void act({ call: 'reveal', projectId, env, name, anchor: { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height } })
     },
-    copy(projectId, env, name) {
-      void act({ call: 'copy', projectId, env, name })
+    async copy(projectId, env, name) {
+      const reply = await act({ call: 'copy', projectId, env, name })
+      return reply === null || 'cancelled' in reply ? null : reply.ok
+    },
+    async copyName(name) {
+      // Name metadata needs no vault operation or busy overlay; feedback stays beside the name.
+      const reply = await bridge.call({ call: 'copy_name', name })
+      if (!reply.ok) {
+        const notice = errorNotice(reply)
+        if (notice !== null) setNotice(notice)
+      }
+      return reply.ok
     },
     async saveValue(t, entry) {
       const project = t.projectId !== null
@@ -325,7 +336,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       if (r === null || !r.ok || r.response?.type !== 'dir') return null
       return r.response
     },
-  }), [act, absorb, draft, select])
+  }), [act, absorb, bridge, draft, select])
 
   // ---------------------------------------------------------------------------------------------- what to show
 
