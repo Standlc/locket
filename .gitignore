@@ -5,7 +5,19 @@ dist/
 .DS_Store
 /docs/
 .env*
-# Native build output (rebuilt by each build.sh; the generated src/native/*-hashes.ts and the snapshots are committed)
+# Photos and screenshots (including uppercase extensions).
+*.[pP][nN][gG]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[gG][iI][fF]
+*.[wW][eE][bB][pP]
+*.[aA][vV][iI][fF]
+*.[hH][eE][iI][cC]
+*.[hH][eE][iI][fF]
+*.[bB][mM][pP]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+# Native build output (rebuilt by each build.sh; the generated src/native/*-hashes.ts are committed)
 native/spike/.build/
 native/spike/bin/
 native/helper/.build/
