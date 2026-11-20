@@ -6,6 +6,6 @@
 export const HELPER_VERSION = '0.4.0'
 
 export const HELPER_SHA256: Readonly<Record<string, string>> = {
-  'arm64': '15ab1d1b8865a5bd7a1bcb1f18a73b47f6c4fcae5ba3cced6d291dbae3d39734',
-  'x64': 'e39e819881c3443554b19ab7d2316932901a78351c027d40c2a16299ae060fff',
+  'arm64': '77be5c633d45a673e21a8fa07c3b30f381f2b69daac366de301ebe7f69d13f70',
+  'x64': '614a9d55f338f43618972acf5c1e0babf51b158b2fc5c9ec1c16a23ad2d73d6b',
 }

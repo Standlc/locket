@@ -140,13 +140,7 @@ enum Validate {
         return out
     }
 
-    /// BridgeRect in CSS pixels.
-    static func rect(_ v: Any?) -> NSRect? {
-        guard let o = v as? [String: Any], let x = J.number(o["x"]), let y = J.number(o["y"]),
-              let w = J.number(o["width"]), let h = J.number(o["height"]), w >= 0, h >= 0,
-              abs(x) < 1e6, abs(y) < 1e6, w < 1e6, h < 1e6 else { return nil }
-        return NSRect(x: x, y: y, width: w, height: h)
-    }
+
 }
 
 /// The response filter (ARCHITECTURE §15.2): only WindowResponse types reach the page; any other type, or any response

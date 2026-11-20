@@ -13,13 +13,14 @@ import { EditEntry } from './EntryDialogs.js'
 import { ProjectSettings } from './ProjectSettings.js'
 import { PasswordInput, secretValueProblem } from './PasswordInput.js'
 import { CopyButton } from './CopyButton.js'
+import { EntryValue } from './EntryValue.js'
 import { ImportSecrets } from './ImportSecrets.js'
 import { scopeSummary } from './format.js'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Eye, MoreHorizontal, Plus, Settings2, Upload } from 'lucide-react'
+import { MoreHorizontal, Plus, Settings2, Upload } from 'lucide-react'
 
 export interface PaneProject {
   key: string
@@ -270,6 +271,7 @@ function AddSecret(props: {
   const valueId = useId()
   const errorId = useId()
   const envErrorId = useId()
+  const envId = useId()
   const hasEnvironment = props.environments.includes(env)
   const problem = entryNameProblem(name) ?? (props.entries.some(e => e.env === env && e.name === name) ? `${name} already exists in ${env}; use Edit to change it` : null)
   const save = (): void => {
@@ -277,9 +279,10 @@ function AddSecret(props: {
   }
   return (
     <form className="form add-form" data-testid="add-form" onSubmit={e => { e.preventDefault(); save() }}>
-      <div>
+      <div className="field">
+        <label className="muted ui-pl-2" htmlFor={envId}>Environment</label>
         <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={props.busy}>
-          <SelectTrigger aria-label="Environment" data-testid="add-environment" aria-invalid={!hasEnvironment}
+          <SelectTrigger id={envId} aria-label="Environment" data-testid="add-environment" aria-invalid={!hasEnvironment}
             aria-describedby={!hasEnvironment ? envErrorId : undefined}>
             <SelectValue placeholder="Environment" />
           </SelectTrigger>
@@ -334,14 +337,7 @@ function EntryRow({ entry, project, busy, actions }: {
         </div>
         </div>
       </div>
-      <div className="entry-value">
-        <Tip content="Reveal value"><Button type="button" variant="ghost" size="icon" className="entry-reveal" disabled={busy} data-reveal={entry.name} aria-label={`Reveal ${entry.name}`}
-          onClick={e => actions.reveal(id, entry.env, entry.name, e.currentTarget.getBoundingClientRect())}><Eye aria-hidden="true" /></Button></Tip>
-        <CopyButton className="entry-copy" disabled={busy} data-copy={entry.name} aria-label={`Copy ${entry.name}`}
-          onCopy={() => actions.copy(id, entry.env, entry.name)}>
-          <span className="entry-copy-mask" aria-hidden="true">{Array.from({ length: 8 }, (_, i) => <span key={i}>•</span>)}</span>
-        </CopyButton>
-      </div>
+      <EntryValue key={`${entry.env}:${entry.name}:${entry.updated_at}`} projectId={id} entry={entry} busy={busy} actions={actions} />
       <div className="entry-actions">
         <Menu open={menu} onOpenChange={setMenu} tooltip="More actions"
           trigger={<Button type="button" variant="ghost" size="icon" aria-label={`More for ${entry.name}`} disabled={busy}

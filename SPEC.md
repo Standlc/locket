@@ -20,7 +20,7 @@ The user never opens Keychain Access; macOS authenticates, the tool owns storage
 
 | Topic | Decision |
 |---|---|
-| Interface | CLI, plus one native Mac window (`Load Secrets.app`: React in a WebKit view; typed values in password inputs; stored-value reveal and passphrases in native controls). The TUI is gone. |
+| Interface | CLI, plus one native Mac window (`Load Secrets.app`: React in a WebKit view; typed values in password inputs; stored values revealed inline after native approval; passphrases in native controls). The TUI is gone. |
 | Platform, language | macOS only (arm64, x64). TypeScript on Node 22+; Swift for the helper and the window app. |
 | Key protection | Unchanged: a Secure Enclave key behind Touch ID (login-password fallback) wraps the vault key; a mandatory passphrase wraps the same key for recovery and SSH. |
 | Storage | One encrypted vault file, format 2. The keychain holds nothing. |
@@ -362,8 +362,9 @@ shell or the agent that typed `secrets`.
   Project settings do not expose association changes. **Add** in the environment dialog immediately saves and selects that environment. There is no second
   create-empty step. Adding an environment to a CLI-suggested project creates both atomically.
 - Opening the app authenticates once for editing; saving and organizing secrets do not prompt again. Reveal and
-  copy ask for fresh Touch ID every time, directly through the system prompt. Stored-value reveals and
-  passphrases use native controls. New values are typed in standard masked web inputs, sent only on Save.
+  the Copy action ask for fresh Touch ID every time, directly through the system prompt. Stored values reveal in
+  inline row text with ellipsis truncation, a Hide toggle and a 5-second expiry; passphrases use native controls. New values
+  are typed in standard masked web inputs, sent only on Save.
 - Sessions: live user grants and agent tokens (who, project, environment, names, expiry) with revoke, and Lock.
 - No vault yet: the window shows setup (passphrase, then Touch ID). A format-1 vault: the window points to `secrets
   migrate`.
@@ -522,7 +523,7 @@ Every item docs/v2-decisions.md marked *(spec decides)*, plus the gaps it left, 
 | `grants` | `secrets grants ls/revoke` (tokens included) | The decided name |
 | Bare `secrets` | Opens the window only on a terminal; `secrets window` explicitly | Scripts and agents never open a window by accident |
 | Window host | `Load Secrets.app` in the per-arch npm package next to the helper, launched with `open -a`; a separate bundle id for dev builds | Real name and icon, single instance and activation from LaunchServices, launchd as its parent (window spike) |
-| Window values | Newly typed drafts use shadcn password inputs and are sent only on Save; stored-value reveal and passphrase entry stay native; copy is done by the agent | Drafts exist in the web view while the form is open and clear on dismissal, success or session loss. Stored values and authentication credentials are never returned to the page |
+| Window values | Newly typed drafts use shadcn password inputs and are sent only on Save; approved stored values reveal as inline row text with ellipsis truncation or in the Edit field; passphrases stay native and the Copy action uses the agent | Drafts clear on dismissal, success or session loss. Row reveals also clear on Hide, Escape, 5-second expiry, navigation or hiding the window. Reveal replies are bounded and redacted from diagnostics; authentication credentials never return to the page |
 | Window first secret | A draft project or environment is created together with its first secret, in one approval | As cheap as `secrets add` in a fresh repo |
 | Window opened from the Dock | Default vault, last project; starts the agent with the command the last `secrets` launch saved | It is a real app; people reopen it from the Dock |
 | Window and the daemon's idle exit | The window's polls keep the daemon alive while it is visible; the window restarts it when it is gone | The window must never show "agent not running" while it is in use |

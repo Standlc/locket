@@ -2,11 +2,11 @@
 /**
  * The window UI (src/window/ui) under jsdom with a fake bridge: selection, the draft project and draft tab flows,
  * + New project with choose_folder, tabs and entries, Sessions, setup, the migration notice, the agent being down,
- * error and cancelled replies, the approval overlay, and that saved vault values and authentication secrets never
- * reach the DOM or replies. New user-entered drafts cross to native only on Save.
+ * error and cancelled replies, the approval overlay, and explicitly approved inline/edit reveals. Authentication
+ * secrets never reach the DOM or replies. New user-entered drafts cross to native only on Save.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type {
   BridgeCall, BridgeEvent, BridgeReply, GrantView, ProjectSummary, StatusResponse, TokenView, WindowRequestBody,
 } from '../../src/protocol.js'
@@ -18,7 +18,7 @@ const NOW = Date.parse('2026-11-08T10:00:00.000Z')
 const API = '11111111-1111-4111-8111-111111111111'
 const BILLING = '22222222-2222-4222-8222-222222222222'
 const GLOBAL = '44444444-4444-4444-8444-444444444444'
-/** What the fake native side holds and must never hand to the page. */
+/** The fake stored value is returned only through an explicitly approved reveal. */
 const FAKE_VALUE = 'postgres://app:FAKE-VALUE-7f3a9c@db.internal/api'
 const DRAFT_VALUE = 'typed-new-secret-exactly'
 const PASSPHRASE = 'correct horse battery staple (test)'
@@ -60,8 +60,8 @@ function status(over: Partial<StatusResponse> = {}): StatusResponse {
 type Handler = (c: BridgeCall) => BridgeReply | undefined | Promise<BridgeReply | undefined>
 
 /**
- * A fake host. Native-only work (reveal, the passphrase sheet, setup) "happens" here with the fake
- * secrets above, exactly as the real host keeps them: only metadata goes back to the page.
+ * A fake host. Authentication stays native; only explicit reveal calls can return the fake stored value.
+ * Diagnostics redact revealed text, as the real host does.
  */
 class FakeBridge implements Bridge {
   calls: BridgeCall[] = []
@@ -88,7 +88,10 @@ class FakeBridge implements Bridge {
   async call(c: BridgeCall): Promise<BridgeReply> {
     this.calls.push(structuredClone(c))
     const r = await this.answer(c)
-    this.replies.push(structuredClone(r.ok && r.editValue !== undefined ? { ...r, editValue: '[redacted]' } : r))
+    this.replies.push(structuredClone(r.ok ? { ...r,
+      ...(r.editValue !== undefined ? { editValue: '[redacted]' } : {}),
+      ...(r.revealedValue !== undefined ? { revealedValue: '[redacted]' } : {}),
+    } : r))
     return r
   }
 
@@ -113,9 +116,7 @@ class FakeBridge implements Bridge {
       case 'ready': return { ok: true, selection: this.selection }
       case 'window_session': return { ok: true, session: { unlocked: true, available: true, expiresAt: null } }
       case 'remember_selection': return { ok: true }
-      case 'reveal':
-        this.nativeSaw.push(FAKE_VALUE)          // shown in the native popover
-        return { ok: true }
+      case 'reveal': return { ok: true, revealedValue: FAKE_VALUE, hidesInSeconds: 5 }
       case 'copy':
         return { ok: true, response: { type: 'copied', project: { id: c.projectId, name: 'api' }, env: c.env, name: c.name, clearsInSeconds: 30 }, clearsInSeconds: 30 }
       case 'reveal_edit_value': return { ok: true, editValue: FAKE_VALUE }
@@ -286,7 +287,7 @@ const header = (): string | null => screen.queryByTestId('project-name')?.textCo
 
 // jsdom does not implement layout scrolling; Radix scrolls the focused menu/select item into view.
 beforeAll(() => { HTMLElement.prototype.scrollIntoView ??= () => undefined })
-afterEach(() => cleanup())
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('selection', () => {
   it('opens on the project the host selected, with its default environment', async () => {
@@ -594,7 +595,7 @@ describe('environments and entries', () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 
-  it('shows masked values with the shared copy icon and success checkmark; Reveal and Copy go native with metadata only', async () => {
+  it('reveals inline text and keeps masked copies authenticated with inline feedback', async () => {
     const b = setup()
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
@@ -612,7 +613,15 @@ describe('environments and entries', () => {
     expect(screen.queryByText('Reveal and copy always ask for approval')).toBeNull()
     fireEvent.click(document.querySelector('[data-reveal="PSQL_URL"]')!)
     await waitFor(() => expect(b.of('reveal')).toHaveLength(1))
-    expect(b.of('reveal')[0]).toEqual({ call: 'reveal', projectId: API, env: 'prod', name: 'PSQL_URL', anchor: { x: 0, y: 0, width: 0, height: 0 } })
+    expect(b.of('reveal')[0]).toEqual({ call: 'reveal', projectId: API, env: 'prod', name: 'PSQL_URL' })
+    const revealed = await screen.findByText(FAKE_VALUE)
+    expect(revealed.matches('input, textarea')).toBe(false)
+    expect(revealed.textContent).toBe(FAKE_VALUE)
+    expect(revealed.closest('[data-entry]')?.getAttribute('data-entry')).toBe('PSQL_URL')
+    expect(revealed.closest('button')).toBe(screen.getByRole('button', { name: 'Copy PSQL_URL', exact: true }))
+    expect(screen.getByRole('button', { name: 'Hide PSQL_URL' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: 'Hide PSQL_URL' }))
+    expect(screen.queryByText(FAKE_VALUE)).toBeNull()
     fireEvent.click(copyButton)
     await waitFor(() => expect(screen.getByTestId('app').getAttribute('aria-busy')).toBe('false'))
     expect(b.of('copy')).toEqual([{ call: 'copy', projectId: API, env: 'prod', name: 'TLS_CERT' }])
@@ -640,20 +649,87 @@ describe('environments and entries', () => {
     noSecrets(b)
   })
 
-  it('reports native reveal-popover copy failures, keeps success and cancellation quiet, and never repeats the native operation', async () => {
+  it('auto-hides inline values after 5 seconds and requires a fresh reveal each time', async () => {
     const b = setup()
     await waitFor(() => expect(header()).toBe('api'))
-    b.emit({ event: 'copy_result', name: 'PSQL_URL', reply: { ok: true, clearsInSeconds: 15 } })
-    expect(screen.queryByTestId('notice')).toBeNull()
-    b.emit({ event: 'copy_result', name: 'PSQL_URL', reply: { ok: false, cancelled: true } })
-    expect(screen.queryByTestId('notice')).toBeNull()
-    b.emit({ event: 'copy_result', name: 'PSQL_URL', reply: { ok: false,
-      error: { code: 'denied', message: 'Copy was not authorized.', hints: ['Try again to authenticate.'] } } })
-    const error = await screen.findByRole('alert')
-    expect(error.textContent).toContain('Copy was not authorized.')
-    expect(error.textContent).toContain('Try again to authenticate.')
-    expect(b.of('copy')).toEqual([])
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reveal PSQL_URL' })) })
+    expect(screen.getByText(FAKE_VALUE).textContent).toBe(FAKE_VALUE)
+    act(() => { vi.advanceTimersByTime(4_999) })
+    expect(screen.queryByText(FAKE_VALUE)).not.toBeNull()
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(screen.queryByText(FAKE_VALUE)).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reveal PSQL_URL' })) })
+    expect(b.of('reveal')).toHaveLength(2)
+    fireEvent.click(screen.getByText(FAKE_VALUE))
+    expect(screen.queryByText(FAKE_VALUE)).toBeNull()
+    await act(async () => {})
+    expect(b.of('copy')).toHaveLength(1)
     noSecrets(b)
+  })
+
+  it.each(['escape', 'blur', 'hidden', 'environment', 'project', 'lock', 'disconnect'] as const)(
+    'clears inline values on %s', async reason => {
+      const b = setup()
+      await waitFor(() => expect(header()).toBe('api'))
+      fireEvent.click(screen.getByRole('button', { name: 'Reveal PSQL_URL' }))
+      await screen.findByText(FAKE_VALUE)
+      if (reason === 'escape') fireEvent.keyDown(document, { key: 'Escape' })
+      if (reason === 'blur') fireEvent.blur(window)
+      if (reason === 'hidden') {
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+        fireEvent(document, new Event('visibilitychange'))
+      }
+      if (reason === 'environment') fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
+      if (reason === 'project') b.emit({ event: 'select', selection: { kind: 'project', projectId: BILLING } })
+      if (reason === 'lock') b.emit({ event: 'window_session', session: { unlocked: false, available: true, expiresAt: null } })
+      if (reason === 'disconnect') b.emit({ event: 'agent', state: 'down' })
+      expect(screen.queryByText(FAKE_VALUE)).toBeNull()
+      noSecrets(b)
+    },
+  )
+
+  it.each(['cancelled', 'denied'] as const)('keeps %s reveals masked', async reason => {
+    const b = setup(b => b.handlers.push(c => c.call === 'reveal' ? reason === 'cancelled'
+      ? { ok: false, cancelled: true }
+      : { ok: false, error: { code: 'denied', message: 'Reveal was not authorized.', hints: [] } } : undefined))
+    await waitFor(() => expect(header()).toBe('api'))
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reveal PSQL_URL' })) })
+    expect(screen.queryByText(FAKE_VALUE)).toBeNull()
+    expect(b.of('reveal')).toHaveLength(1)
+    if (reason === 'cancelled') expect(screen.queryByRole('alert')).toBeNull()
+    else expect((await screen.findByRole('alert')).textContent).toContain('Reveal was not authorized.')
+    noSecrets(b)
+  })
+
+  it.each(['environment', 'lock', 'hidden'] as const)('discards an approval reply after %s changes', async reason => {
+    let finish!: (reply: BridgeReply) => void
+    const pending = new Promise<BridgeReply>(resolve => { finish = resolve })
+    const b = setup(b => b.handlers.push(c => c.call === 'reveal' ? pending : undefined))
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByRole('button', { name: 'Reveal PSQL_URL' }))
+    if (reason === 'environment') fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
+    if (reason === 'lock') b.emit({ event: 'window_session', session: { unlocked: false, available: true, expiresAt: null } })
+    if (reason === 'hidden') {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      fireEvent(document, new Event('visibilitychange'))
+    }
+    const reply: BridgeReply = { ok: true, revealedValue: FAKE_VALUE, hidesInSeconds: 5 }
+    await act(async () => { finish(reply); await pending })
+    expect(screen.queryByText(FAKE_VALUE)).toBeNull()
+    expect(reply.revealedValue).toBe('')
+    noSecrets(b)
+  })
+
+  it('preserves the full value behind the single-line text preview', async () => {
+    const value = 'first line\n' + 'long-value'.repeat(1000) + '\nlast line'
+    const b = setup(b => b.handlers.push(c => c.call === 'reveal' ? { ok: true, revealedValue: value, hidesInSeconds: 5 } : undefined))
+    await waitFor(() => expect(header()).toBe('api'))
+    fireEvent.click(screen.getByRole('button', { name: 'Reveal PSQL_URL' }))
+    const revealed = await screen.findByText(value, { normalizer: text => text })
+    expect(revealed.matches('input, textarea')).toBe(false)
+    expect(revealed.textContent).toBe(value)
+    expect(b.of('edit_entry')).toEqual([])
   })
 
   it('hides saved notes, edits without overwriting notes, and confirms deletion', async () => {
@@ -1839,8 +1915,8 @@ describe('whole-window states', () => {
   })
 })
 
-describe('saved values and authentication secrets stay native', () => {
-  it('after reveal, copy, a draft save and a sessions round trip, stored values never appear in the DOM or replies', async () => {
+describe('saved values require explicit approval and authentication secrets stay native', () => {
+  it('after reveal, copy, a draft save and a sessions round trip, stored values are cleared from the DOM and diagnostics', async () => {
     const b = setup()
     await waitFor(() => expect(header()).toBe('api'))
     fireEvent.click(screen.getByRole('tab', { name: 'prod' }))
@@ -1853,7 +1929,7 @@ describe('saved values and authentication secrets stay native', () => {
     await waitFor(() => expect(b.of('set_value')).toHaveLength(1))
     fireEvent.click(screen.getByTestId('sessions-entry'))
     await waitFor(() => expect(b.requests('grants_list').length).toBeGreaterThan(0))
-    expect(b.nativeSaw).toContain(FAKE_VALUE)
+    expect(b.of('reveal')).toHaveLength(1)
     expect(b.nativeSaw).toContain(DRAFT_VALUE)
     noSecrets(b)
     // After the draft closes, only metadata fields remain.

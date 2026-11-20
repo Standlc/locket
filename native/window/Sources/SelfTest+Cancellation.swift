@@ -7,18 +7,17 @@ extension SelfTest {
         }
         let unlock: [String: Any] = ["call": "window_session", "action": "unlock"]
         let asksBefore = canned.asks.count
-        let revealsBefore = canned.revealed.count
         let pasteboardBefore = NSPasteboard.general.changeCount
         setMode("auth-cancelled")
         for body in [unlock] + reads {
             let reply = await call(body)
             check("authentication.cancelled-\(body["call"] as? String ?? "?")",
                   J.bool(reply["ok"]) == false && J.bool(reply["cancelled"]) == true
-                  && reply["error"] == nil && reply["editValue"] == nil && reply["response"] == nil
+                  && reply["error"] == nil && reply["revealedValue"] == nil && reply["editValue"] == nil && reply["response"] == nil
                   && !approval.busy && !ww.shield.active, ["reply": reply])
         }
         check("authentication.cancellation-has-no-side-effects", canned.asks.count == asksBefore
-              && canned.revealed.count == revealsBefore && NSPasteboard.general.changeCount == pasteboardBefore)
+              && NSPasteboard.general.changeCount == pasteboardBefore)
 
         // Exercise the full page → native → daemon → page path, including error toast rendering.
         for (mode, message) in [("auth-cancelled", ""), ("auth-timeout", "no answer within 60 s")] {

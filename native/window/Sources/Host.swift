@@ -36,7 +36,7 @@ final class Host {
                        inspectable: (opts.inspectable || development != nil) && Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true,
                        development: development)
         if live {
-            presenter = LivePresenter(window: ww.window, webView: ww.webView)
+            presenter = LivePresenter(window: ww.window)
         } else {
             let canned = CannedPresenter()
             canned.snapshots = opts.snapshots
@@ -111,10 +111,8 @@ final class Host {
     }
 
     private func observeLocks() {
-        let close: @Sendable (Notification) -> Void = { [weak self] n in
-            let why = n.name.rawValue
+        let close: @Sendable (Notification) -> Void = { [weak self] _ in
             DispatchQueue.main.async { MainActor.assumeIsolated {
-                self?.presenter.closeReveal(why)
                 self?.bridge.endWindowSession()
             } }
         }

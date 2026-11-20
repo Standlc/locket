@@ -2,7 +2,7 @@
  * The window UI (ARCHITECTURE §15.4): one window for the whole vault. State comes from the agent through the native
  * bridge (`status`, `list`, `grants_list`, polled every 2 s while visible and after every operation); the page keeps
  * only what the user is doing (selection, drafts, open forms), including newly typed or selected import-file
- * drafts until their form closes. Edit may receive a saved value only after fresh native reveal approval;
+ * drafts until their form closes. Rows and Edit receive saved values only after fresh native reveal approval;
  * passphrases and tokens stay native, and ordinary agent replies are metadata only.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -55,7 +55,7 @@ export interface SaveTarget {
 }
 
 export interface Actions {
-  reveal(projectId: string, env: string, name: string, anchor: DOMRect): void
+  reveal(projectId: string, env: string, name: string): Promise<{ value: string; hidesInSeconds: number } | null>
   copy(projectId: string, env: string, name: string): Promise<boolean | null>
   copyName(name: string): Promise<boolean>
   saveValue(t: SaveTarget, entry: { name: string; kind: EntryKind; replace: boolean; value: string }): Promise<boolean>
@@ -193,7 +193,6 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
     const off = bridge.subscribe((e: BridgeEvent) => {
       if (e.event === 'select') setPendingSel(e.selection)
       else if (e.event === 'approval') setWaiting(e.state === 'waiting')
-      else if (e.event === 'copy_result') setNotice(e.reply.ok ? null : errorNotice(e.reply))
       else if (e.event === 'window_session') {
         epoch.current++
         setWindowSession(e.session)
@@ -294,8 +293,16 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
   }, [])
 
   const actions: Actions = useMemo(() => ({
-    reveal(projectId, env, name, anchor) {
-      void act({ call: 'reveal', projectId, env, name, anchor: { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height } })
+    async reveal(projectId, env, name) {
+      const mine = epoch.current + 1
+      const r = await act({ call: 'reveal', projectId, env, name })
+      try {
+        if (mine !== epoch.current || r === null || !r.ok || typeof r.revealedValue !== 'string'
+          || viewRef.current.kind !== 'project' || viewRef.current.id !== projectId) return null
+        return { value: r.revealedValue, hidesInSeconds: Math.min(r.hidesInSeconds ?? 5, 5) }
+      } finally {
+        if (r?.ok && r.revealedValue !== undefined) r.revealedValue = ''
+      }
     },
     async copy(projectId, env, name) {
       const reply = await act({ call: 'copy', projectId, env, name })

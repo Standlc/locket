@@ -190,9 +190,9 @@ if part 1 "app unlock, editing and direct Touch ID for reads"; then
   pause "Ready?"
   verdict "M19b click during the Touch ID sheet"
 
-  step "M19c: activation afterwards, the reveal popover"
+  step "M19c: activation afterwards, the inline reveal"
   todo "Reveal again and approve normally"
-  expect "a native popover by the button shows demo-token-value-0123456789, not selectable, closes on a click elsewhere" \
+  expect "inline text on the row shows demo-token-value-0123456789; text is selectable and uses an ellipsis when too long; Hide or Escape masks it again; it expires after 5 seconds" \
          "write down which app is active after the sheet closes (Load Secrets re-activates itself when the reply arrives)"
   pause "Ready?"
   verdict "M19c activation after approval"
@@ -200,8 +200,8 @@ if part 1 "app unlock, editing and direct Touch ID for reads"; then
   step "M19d: copy goes through the agent"
   todo "Click to copy on DEMO_TOKEN, approve; paste into TextEdit; wait 30 s, paste again"
   expect "the first paste is demo-token-value-0123456789; after 30 s the clipboard is empty"
-  todo "Reveal DEMO_TOKEN again, then hover and click its visible value (or press Return/Space while it is focused)"
-  expect "the value highlights on hover, closes on activation and requests fresh Touch ID for Copy; cancelling keeps the value hidden"
+  todo "Reveal DEMO_TOKEN again, then click its separate copy icon (or activate that button with Return/Space)"
+  expect "the row masks the value and requests fresh Touch ID for Copy; cancelling keeps the value hidden"
   pause "Ready?"
   verdict "M19d copy and clear"
 
@@ -404,7 +404,7 @@ if part 5 "the window with a fake agent (MANUAL M1-M18)"; then
   m M10 "force-click or three-finger tap a project name" "no Look Up, nothing selected"
   m M11 "drag a Finder file onto the window; drag a project name towards TextEdit" "no drop indicator; nothing dragged out"
   m M12 "Safari > Develop > (this Mac)" "the window's page is not listed (release-like build); with 'launch --inspectable' (dev only) it is"
-  m M13 "api, tab prod, Reveal PSQL_URL; then Reveal STRIPE_KEY" "a native non-selectable popover with postgres://app:FAKE-VALUE-…; closes on click elsewhere, after 30 s, and on screen lock; STRIPE_KEY asks for the passphrase first, no duration pop-up"
+  m M13 "api, tab prod, Reveal PSQL_URL; then Reveal STRIPE_KEY" "inline row text with postgres://app:FAKE-VALUE-…; clears on Hide, after 5 s, and on screen lock; STRIPE_KEY asks for the passphrase first, no duration pop-up"
   m M14 "+ Add secret NEW_ONE, enter the value in the same dialog and test the eye toggle; then Save secret" "one dialog for name and value; eye preserves text; no smart substitutions; Save keeps errors inline and opens no second value or authentication dialog"
   m M15 "while the passphrase field has focus, in another terminal: ioreg -l -w 0 | grep -o '\"kCGSSessionSecureInputPID\"=[0-9]*'" "the window's pid (secure input); write down whether an AutoFill key icon or suggestion appears (decides: AutoFill)"
   m M16 "type 'wrong passphrase', Approve; then any other passphrase, 15 minutes, Approve" "'Wrong passphrase. 2 attempts left.', then 'Saved NEW_ONE in staging'; the fake log's retries carry auth and the grant; the page never saw them"

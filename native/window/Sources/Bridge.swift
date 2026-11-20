@@ -9,13 +9,13 @@ import WebKit
 /// native → UI: `window.__secretsBridge.receive(event)` through callAsyncJavaScript with the event as an argument, into
 /// the queue the document-start user script installs. Neither path is subject to the page's CSP.
 ///
-/// Typed/imported values are sent only on Save. Stored values enter the edit form only through reveal_edit_value
-/// after fresh native approval; ordinary reveal uses a native popover, copy is written by the agent, and generic
+/// Typed/imported values are sent only on Save. Stored values enter rows or the edit form only through dedicated
+/// reveal calls after fresh native approval; copy is written by the agent, and generic
 /// responses pass PageFilter. Passphrases and tokens stay native; value text is never recorded in diagnostics.
 @MainActor
 final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     static let name = "secrets"
-    static let revealSeconds = 30
+    static let revealSeconds = 5
 
     /// Installed at document start in the page world, main frame only.
     static func bootstrap(_ documentId: String) -> String { """
@@ -89,10 +89,11 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
 
     private func send(_ reply: [String: Any], _ handler: @MainActor @Sendable (Any?, String?) -> Void) {
         if recordReplies {
-            // Explicit file previews and approved edit reveals must not retain their text in diagnostics.
+            // Explicit file previews and approved reveals must not retain their text in diagnostics.
             var recorded = reply
             if recorded["importFile"] != nil { recorded["importFile"] = ["redacted": true] }
             if recorded["editValue"] != nil { recorded["editValue"] = "[redacted]" }
+            if recorded["revealedValue"] != nil { recorded["revealedValue"] = "[redacted]" }
             replies.append(Log.json(recorded))
         }
         handler(reply, nil)
@@ -166,18 +167,12 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 return refuse(replyHandler, e.message)
             } catch { return refuse(replyHandler, "invalid request") }
             Task { @MainActor in self.send(await self.request(clean), replyHandler) }
-        case "reveal", "copy":
+        case "copy":
             guard let projectId = WindowState.validId(body["projectId"]),
                   let env = J.string(body["env"], max: Validate.maxName), !env.isEmpty,
                   let name = J.string(body["name"], max: Validate.maxName), !name.isEmpty
             else { return refuse(replyHandler, "\(call) needs projectId, env and name") }
-            if call == "reveal" {
-                let anchor = Validate.rect(body["anchor"])
-                guard body["anchor"] == nil || anchor != nil else { return refuse(replyHandler, "anchor must be {x, y, width, height}") }
-                Task { @MainActor in self.send(await self.reveal(projectId, env, name, anchor), replyHandler) }
-            } else {
-                Task { @MainActor in self.send(await self.copy(projectId, env, name), replyHandler) }
-            }
+            Task { @MainActor in self.send(await self.copy(projectId, env, name), replyHandler) }
         case "copy_name":
             guard pageReady, body["documentId"] as? String == documentId else {
                 return refuse(replyHandler, "the page is no longer current")
@@ -188,18 +183,19 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             namePasteboard.clearContents()
             send(namePasteboard.setString(name, forType: .string) ? Self.okReply()
                  : Self.errorReply("internal", "The name could not be copied."), replyHandler)
-        case "reveal_edit_value":
+        case "reveal", "reveal_edit_value":
             guard pageReady, body["documentId"] as? String == documentId else {
                 return refuse(replyHandler, "the page is no longer current")
             }
             guard let projectId = WindowState.validId(body["projectId"]),
                   let env = try? Validate.str(body, "env"), let name = try? Validate.str(body, "name") else {
-                return refuse(replyHandler, "reveal_edit_value needs projectId, env and name")
+                return refuse(replyHandler, "\(call) needs projectId, env and name")
             }
             let requestedDocument = documentId
             let requestedEpoch = sessionLockEpoch
             Task { @MainActor in
-                self.send(await self.revealEditValue(projectId, env, name, document: requestedDocument, epoch: requestedEpoch), replyHandler)
+                self.send(await self.revealValue(projectId, env, name, document: requestedDocument, epoch: requestedEpoch,
+                                                forEditing: call == "reveal_edit_value"), replyHandler)
             }
         case "edit_entry":
             guard pageReady, body["documentId"] as? String == documentId else {
@@ -358,45 +354,10 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         if Self.sessionWrites.contains(type) { return await write(body) }
         if Validate.neverApproval.contains(type) {
             let r = await link.send(body, timeout: AgentLink.pollTimeoutSeconds)
-            if type == "lock" { presenter.closeReveal("lock"); sessionLocked(); onLock() }
+            if type == "lock" { sessionLocked(); onLock() }
             return pageReply(r)
         }
         return outcomeReply(await approval.run(body))
-    }
-
-    func reveal(_ projectId: String, _ env: String, _ name: String, _ anchor: NSRect?) async -> [String: Any] {
-        let o = await approval.run(["type": "get", "project": ["id": projectId], "env": env, "name": name, "purpose": "reveal"])
-        guard case .response(let res) = o, res["type"] as? String == "value" else {
-            if case .response(let res) = o, res["type"] as? String != "error" {
-                // Anything but the value or an error: refused like any response the page must not get.
-                return pageReply(.success(res))
-            }
-            return outcomeReply(o)
-        }
-        guard let b64 = res["value"] as? String, var value = Data(base64Encoded: b64) else {
-            return Self.errorReply("internal", "unreadable value from the agent")
-        }
-        let shown = (res["name"] as? String) ?? name
-        presenter.reveal(name: shown, value: value, anchor: anchor, seconds: Self.revealSeconds) { [weak self] in
-            guard let self else { return }
-            Task { @MainActor in
-                let result = await self.copy(projectId, env, name)
-                // Native interaction returns only the same safe copy feedback as the page's own button. Never
-                // forward a response payload or the displayed value through this event.
-                var reply: [String: Any]
-                if J.bool(result["ok"]) == true {
-                    reply = Self.okReply(["clearsInSeconds": J.int(result["clearsInSeconds"]) ?? 30])
-                } else if J.bool(result["cancelled"]) == true {
-                    reply = Self.cancelledReply
-                } else if let error = result["error"] as? [String: Any], let code = error["code"] as? String,
-                          let message = error["message"] as? String {
-                    reply = Self.errorReply(code, message, error["hints"] as? [String] ?? [])
-                } else { reply = Self.errorReply("internal", "The copy request could not be completed.") }
-                self.push(["event": "copy_result", "name": name, "reply": reply])
-            }
-        }
-        value.zero()
-        return Self.okReply()
     }
 
     func copy(_ projectId: String, _ env: String, _ name: String) async -> [String: Any] {
@@ -407,8 +368,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         return outcomeReply(o)
     }
 
-    /// The sole stored-value reply to the page: explicit reveal in Edit, after fresh native authentication.
-    func revealEditValue(_ projectId: String, _ env: String, _ name: String, document: String, epoch: Int) async -> [String: Any] {
+    /// Dedicated, bounded stored-value replies after fresh authentication, scoped to the current page and session.
+    func revealValue(_ projectId: String, _ env: String, _ name: String, document: String, epoch: Int, forEditing: Bool) async -> [String: Any] {
         func current() -> Bool { pageReady && documentId == document && sessionLockEpoch == epoch && !sessionLatched }
         guard current() else { return Self.cancelledReply }
         let outcome = await approval.run(["type": "get", "project": ["id": projectId], "env": env, "name": name, "purpose": "reveal"])
@@ -418,7 +379,14 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             return Self.errorReply("internal", "Unreadable value from the agent.")
         }
         defer { data.zero() }
-        guard data.count <= SetValueCall.maxValueBytes, let text = String(data: data, encoding: .utf8) else {
+        guard data.count <= SetValueCall.maxValueBytes else {
+            return Self.errorReply("invalid_request", "The value is larger than 1 MiB.")
+        }
+        let text = String(data: data, encoding: .utf8)
+        if !forEditing {
+            return Self.okReply(["revealedValue": text ?? "Binary value · \(data.count) bytes", "hidesInSeconds": Self.revealSeconds])
+        }
+        guard let text else {
             return Self.errorReply("invalid_request", "This value cannot be edited as text.")
         }
         return Self.okReply(["editValue": text])

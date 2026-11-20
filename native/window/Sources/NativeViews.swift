@@ -1,6 +1,6 @@
 import AppKit
 
-/// Native passphrase/setup sheets and stored-value reveal popovers. New secret values use the page's standard
+/// Native passphrase/setup sheets. New secret values use the page's standard
 /// password input. Controllers build and read their views; the live presenter shows them, and the test presenter
 /// fills and renders them offscreen.
 @MainActor
@@ -296,109 +296,5 @@ final class SetupSheet: NSObject {
     func clear() {
         first.stringValue = ""
         second.stringValue = ""
-    }
-}
-
-// MARK: Reveal popover
-
-/// A native, non-selectable value surface. Every activation requests a new authenticated copy by metadata; it
-/// never puts its displayed text on the pasteboard. The whole wrapped value is clickable and keyboard accessible.
-@MainActor
-final class RevealCopyControl: NSControl {
-    let field: NSTextField
-    var onCopy: (() -> Void)?
-    private var tracking: NSTrackingArea?
-    private(set) var hovered = false
-
-    init(name: String, shown: String) {
-        field = NSTextField(wrappingLabelWithString: shown)
-        super.init(frame: .zero)
-        field.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        field.isSelectable = false
-        field.lineBreakMode = .byCharWrapping
-        field.maximumNumberOfLines = 14
-        field.preferredMaxLayoutWidth = UI.contentWidth - 44
-        field.translatesAutoresizingMaskIntoConstraints = false
-        let icon = NSImageView(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)!)
-        icon.contentTintColor = .secondaryLabelColor
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.setAccessibilityElement(false)
-        addSubview(field)
-        addSubview(icon)
-        translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: UI.contentWidth),
-            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            field.trailingAnchor.constraint(equalTo: icon.leadingAnchor, constant: -10),
-            field.topAnchor.constraint(equalTo: topAnchor, constant: 8),
-            field.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            icon.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            icon.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-            icon.widthAnchor.constraint(equalToConstant: 14), icon.heightAnchor.constraint(equalToConstant: 14),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
-        ])
-        setAccessibilityRole(.button)
-        setAccessibilityLabel("Copy \(name)")
-        setAccessibilityValue(shown)
-        setAccessibilityHelp("Authenticate to copy this secret.")
-        toolTip = "Copy \(name)"
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override var acceptsFirstResponder: Bool { true }
-    override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
-    override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-    override func updateTrackingAreas() {
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        tracking = area
-        addTrackingArea(area)
-        super.updateTrackingAreas()
-    }
-    override func mouseEntered(with event: NSEvent) { hovered = true; needsDisplay = true }
-    override func mouseExited(with event: NSEvent) { hovered = false; needsDisplay = true }
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
-        if hovered { NSColor.labelColor.withAlphaComponent(0.055).setFill(); path.fill() }
-        if window?.firstResponder === self { NSColor.labelColor.withAlphaComponent(0.28).setStroke(); path.lineWidth = 1; path.stroke() }
-    }
-    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self); performClick(nil) }
-    override func keyDown(with event: NSEvent) {
-        if [36, 49, 76].contains(event.keyCode) { performClick(nil) } else { super.keyDown(with: event) }
-    }
-    override func performClick(_ sender: Any?) { guard isEnabled else { return }; onCopy?() }
-    override func accessibilityPerformPress() -> Bool { guard isEnabled else { return false }; performClick(nil); return true }
-    func clear() { field.stringValue = ""; setAccessibilityValue(""); onCopy = nil; isEnabled = false }
-}
-
-@MainActor
-enum RevealView {
-    static let maxShownBytes = 8 * 1024
-
-    /// The value stays native and non-selectable; copying goes through the host's fresh authentication path.
-    static func make(name: String, value: Data, onCopy: @escaping () -> Void) -> (NSView, RevealCopyControl) {
-        let shown: String
-        var truncated = false
-        if value.count <= maxShownBytes, let s = String(data: value, encoding: .utf8) {
-            shown = s
-        } else if value.count > maxShownBytes, let s = String(data: value.prefix(maxShownBytes), encoding: .utf8) {
-            shown = s
-            truncated = true
-        } else {
-            shown = "Binary value · \(value.count) bytes"
-        }
-        let control = RevealCopyControl(name: name, shown: shown)
-        control.onCopy = onCopy
-        var content: [NSView] = [
-            UI.heading(name),
-            UI.separator(), control,
-        ]
-        if truncated { content.append(UI.label("Preview truncated · \(value.count) bytes total", secondary: true, size: 11)) }
-        let v = UI.sheet(content)
-        return (v, control)
     }
 }

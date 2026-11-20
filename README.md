@@ -72,7 +72,8 @@ Authenticate once when the app opens. Click `+ Environment`, type `staging`, and
 **Add secret** opens one dialog with a standard shadcn password input. The eye toggle shows or hides the value you’re typing;
 **Save secret** saves it directly. Adding, editing,
 moving and deleting need no further authentication in the unlocked app. Reveal and Copy ask for Touch ID every time,
-directly in the system prompt. Closing the app, locking the vault or Mac, or sleeping ends this edit session.
+directly in the system prompt. Reveal shows the value as inline text, with an ellipsis when it does not fit; click Hide to mask it again,
+or wait 5 seconds. Closing the app, locking the vault or Mac, or sleeping ends this edit session.
 `secrets` with no arguments opens the window only on a terminal
 (scripts get the help); `secrets window` opens it from anywhere.
 

@@ -90,18 +90,6 @@ final class SelfTest {
 
     func logged(_ type: String) -> [[String: Any]] { daemonLog().filter { $0["type"] as? String == type } }
 
-    func copyEvents() -> [[String: Any]] {
-        bridge.pushes.compactMap { J.parse(Data($0.utf8)) }.filter { $0["event"] as? String == "copy_result" }
-    }
-
-    func waitForCopy(after count: Int) async -> [String: Any] {
-        for _ in 0..<60 {
-            if copyEvents().count > count { return copyEvents().last ?? [:] }
-            try? await Task.sleep(nanoseconds: 50_000_000)
-        }
-        return [:]
-    }
-
     @discardableResult
     func js(_ s: String, _ args: [String: Any] = [:]) async -> Any? { try? await ww.js(s, args) }
 
@@ -351,7 +339,7 @@ final class SelfTest {
             ["call": "request", "body": ["type": "project_remove", "project": ["id": Self.api], "deleteEntries": 1]],
             ["call": "request"], ["call": "nope"], [String: Any](), "a string", NSNull(), 42,
             ["call": "reveal", "projectId": "../x", "env": "prod", "name": "A"],
-            ["call": "reveal", "projectId": Self.api, "env": "prod", "name": "A", "anchor": ["x": "1"]],
+            ["call": "reveal", "projectId": Self.api, "env": "prod", "name": ""],
             ["call": "copy", "projectId": Self.api, "env": "", "name": "A"],
             ["call": "set_value", "project": ["id": Self.api], "env": "prod", "name": "X", "kind": "secret", "replace": false],
             ["call": "set_value", "project": ["create": ["name": "x", "scopes": [Any]()]], "env": "prod", "name": "X", "kind": "value", "replace": false],
@@ -503,27 +491,12 @@ final class SelfTest {
         _ = await js("document.querySelector('[data-copy-name=PSQL_URL]').blur(); return true")
         bridge.namePasteboard = previousNameBoard
         nameBoard.releaseGlobally()
-        let revealedBefore = canned.revealed.count
-        _ = await click("[data-reveal=PSQL_URL]")
-        _ = await ww.waitFor("true", timeout: 0.1)
-        var waited = 0
-        while canned.revealed.count == revealedBefore && waited < 50 { try? await Task.sleep(nanoseconds: 100_000_000); waited += 1 }
-        let gets = logged("get")
-        let lastGet = gets.last ?? [:]
-        let html1 = await html()
-        check("reveal.native-only", canned.revealed.last == "PSQL_URL" && lastGet["purpose"] as? String == "reveal" && lastGet["deliver"] == nil
-              && leaks(html1).isEmpty, ["renderedNatively": canned.revealed, "get": ["purpose": lastGet["purpose"] ?? NSNull(), "name": lastGet["name"] ?? NSNull()],
-                                       "domContainsValue": !leaks(html1).isEmpty, "snapshot": "native-reveal-popover"])
-
-        canned.passphrases = [Self.passphrase]
-        let r2 = await call(["call": "reveal", "projectId": Self.api, "env": "prod", "name": "STRIPE_KEY", "anchor": ["x": 10, "y": 20, "width": 60, "height": 22]])
-        check("reveal.needs-unlock-once-no-durations", (r2["ok"] as? Bool) == true && r2["response"] == nil && canned.asks.last?.canGrant == false
-              && canned.revealed.last == "STRIPE_KEY", ["reply": r2, "sheetTitle": canned.asks.last?.title ?? "", "snapshot": "native-passphrase-sheet-once"])
+        await revealChecks()
 
         let pb = NSPasteboard.general.changeCount
         let copyRequestsBefore = logged("get").count
         _ = await click("[data-copy=STRIPE_KEY]")
-        waited = 0
+        var waited = 0
         while logged("get").count == copyRequestsBefore && waited < 50 { try? await Task.sleep(nanoseconds: 100_000_000); waited += 1 }
         let copiedQuietly = await ww.waitFor("document.querySelector('[data-testid=app]')?.getAttribute('aria-busy') === 'false' && !document.querySelector('[data-testid=notice]')")
         let lastCopy = logged("get").last ?? [:]
@@ -535,58 +508,6 @@ final class SelfTest {
         ])
 
         await cancellationChecks()
-
-        // Clicking the revealed value closes it, then asks the agent to authenticate a separate clipboard copy.
-        // The canned presenter drives the real native control; the real pasteboard stays unchanged throughout.
-        setMode("copy-passphrase")
-        canned.passphrases = [Self.passphrase]
-        _ = await call(["call": "reveal", "projectId": Self.api, "env": "prod", "name": "PSQL_URL"])
-        let revealedControl = canned.revealControl
-        let entered = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
-                                             windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
-        revealedControl?.mouseEntered(with: entered)
-        let hoverReady = revealedControl?.hovered == true && revealedControl?.acceptsFirstResponder == true && canned.revealAccessible
-        let copyGetsBefore = logged("get").count
-        let copyAsksBefore = canned.asks.count
-        let copyEventsBefore = copyEvents().count
-        let mouse = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                       windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        revealedControl?.mouseDown(with: mouse)
-        let nativeCopy = await waitForCopy(after: copyEventsBefore)
-        let nativeReply = nativeCopy["reply"] as? [String: Any]
-        let copyGets = Array(logged("get").dropFirst(copyGetsBefore))
-        check("reveal.click-copies-with-fresh-auth", hoverReady && canned.revealControl == nil && revealedControl?.isEnabled == false
-              && revealedControl?.accessibilityValue() as? String == ""
-              && nativeCopy["name"] as? String == "PSQL_URL" && J.bool(nativeReply?["ok"]) == true && nativeReply?["response"] == nil
-              && copyGets.count == 2 && copyGets.allSatisfy { $0["purpose"] as? String == "copy" && $0["deliver"] as? String == "clipboard"
-                  && $0["name"] as? String == "PSQL_URL" && ($0["project"] as? [String: Any])?["id"] as? String == Self.api && $0["env"] as? String == "prod" }
-              && copyGets.first?["auth"] == nil && canned.asks.count == copyAsksBefore + 1 && canned.asks.last?.canGrant == false
-              && NSPasteboard.general.changeCount == pb && leaks(Log.json(nativeCopy)).isEmpty,
-              ["hoverAndKeyboard": hoverReady, "copyRequests": copyGets.count, "event": nativeCopy, "revealedValueClosed": canned.revealControl == nil])
-
-        canned.passphrases = [nil]
-        _ = await call(["call": "reveal", "projectId": Self.api, "env": "prod", "name": "PSQL_URL"])
-        let cancelEventsBefore = copyEvents().count
-        let space = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
-                                    context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)!
-        canned.revealControl?.keyDown(with: space)
-        let cancelledCopy = await waitForCopy(after: cancelEventsBefore)
-        check("reveal.keyboard-copy-cancelled", J.bool((cancelledCopy["reply"] as? [String: Any])?["cancelled"]) == true
-              && canned.revealControl == nil && NSPasteboard.general.changeCount == pb && leaks(Log.json(cancelledCopy)).isEmpty,
-              ["event": cancelledCopy])
-
-        setMode("copy-denied")
-        _ = await call(["call": "reveal", "projectId": Self.api, "env": "prod", "name": "PSQL_URL"])
-        let deniedEventsBefore = copyEvents().count
-        let pressed = canned.revealControl?.accessibilityPerformPress() == true
-        let deniedCopy = await waitForCopy(after: deniedEventsBefore)
-        let deniedReply = deniedCopy["reply"] as? [String: Any]
-        check("reveal.accessible-copy-denied", pressed && J.bool(deniedReply?["ok"]) == false
-              && (deniedReply?["error"] as? [String: Any])?["code"] as? String == "denied" && deniedReply?["response"] == nil
-              && canned.revealControl == nil && NSPasteboard.general.changeCount == pb && leaks(Log.json(deniedCopy)).isEmpty,
-              ["event": deniedCopy])
-        setMode("normal")
-        canned.passphrases = [Self.passphrase]
 
         // ------------------------------------------------------------------------------------------------ shadcn overlays under the real CSP
         _ = await js("""
@@ -930,7 +851,7 @@ final class SelfTest {
         // ------------------------------------------------------------------------------------------------ fresh read authentication uses only a transparent focus guard
         let yields0 = approval.yields
         setMode("slow-read")
-        _ = await js("window.__slow = window.webkit.messageHandlers.secrets.postMessage({ call: 'reveal', projectId: p, env: 'prod', name: 'PSQL_URL' }).then(r => JSON.stringify(r))", ["p": Self.api])
+        _ = await js("window.__slow = window.webkit.messageHandlers.secrets.postMessage({ call: 'reveal', documentId: window.__secretsBridge.documentId, projectId: p, env: 'prod', name: 'PSQL_URL' }).then(r => JSON.stringify(r))", ["p": Self.api])
         let overlay = await ww.waitFor("!!document.querySelector('[data-testid=approval]')", timeout: 1.2)
         let shieldOn = ww.shield.active
         let concurrent = await call(["call": "reveal", "projectId": Self.api, "env": "prod", "name": "PSQL_URL"])

@@ -21,8 +21,10 @@ it has no brand header, search field, or project-total count. Per-project secret
 and add button align with the project rows. Project and Sessions navigation share the same 24px row style as inputs.
 Environment tabs reuse the project tabs' rounded selection, hover surface and normal font weight
 in a horizontally scrolling row; selection never changes label width. Secret rows
-have no column labels or decorative key icons. Names stay on one line. Clicking a secret name copies just its name through the native host, without authentication. Names and masked values share a container that gains a background and a copy icon on hover or keyboard focus; the icon becomes a checkmark after success and resets on pointer leave or blur. The value stays masked while copying, and its 24px control supports keyboard activation. The native revealed value is also clickable; it clears and closes before
-requesting a fresh authenticated clipboard copy. Native copy feedback contains only metadata, never plaintext.
+have no column labels or decorative key icons. Names stay on one line. Clicking a secret name copies just its name through the native host, without authentication. Names, masked values and revealed values use the same CopyButton, which gains a background and a copy icon on hover or keyboard focus; the icon becomes a checkmark after success and resets on pointer leave or blur. The value stays masked while copying, and its 24px control supports keyboard activation. Revealing a value shows selectable plain text inline in its row, with a Hide toggle and the same copy control as the masked value. The text sizes to its content, aligns right, and grows leftward up to the name; overflow is clipped with an ellipsis. The copy icon appears only while hovering the value controls or focusing Copy with the keyboard.
+Multiline values display on one line; the underlying text and authenticated copy retain the complete value. Reveals expire after 5 seconds and clear
+on Hide, Escape, window blur, page hiding, navigation, entry changes or session loss. Clicking the value or its copy icon clears the
+revealed value and requests fresh authentication; copy feedback contains only metadata.
 Show notification toasts only for operation errors. Successful actions, warnings and cancelled approvals stay quiet;
 inline field validation and disconnected-agent screens retain their context. Omit repeated approval reminders and decorative instructional footers.
 Settings disclose project and environment details on demand; repository associations are fixed and have no editor. `Dialog`, `Confirm` and `Menu` in `Parts.tsx` wrap the real shadcn/Radix components:
@@ -58,7 +60,7 @@ Text inputs, password inputs, textareas and select triggers share a borderless f
 and zinc-100 in light mode. Focus adds no border, outline or ring. Keep the red invalid-state ring, including while focused.
 Field backgrounds use their own token; changing them must not recolor cards, dialogs or tables.
 Add a secret and Edit secret are compact exceptions: their titles are visible and inputs use placeholders and accessible
-names. An environment select above the fields uses the muted shadcn `SelectLabel` for its “Environment” menu heading. It starts on
+names. Add a secret shows a muted “Environment” label above its environment selector. An environment select above the fields uses the muted shadcn `SelectLabel` for its “Environment” menu heading. It starts on
 the currently viewed tab; switching it preserves the draft
 and validates names in the chosen environment. Saving opens that environment without changing the project default;
 cancelling leaves the viewed tab unchanged. Name and value sit side by side with an 8px gap as separate standard 24px inputs,
@@ -94,8 +96,8 @@ focus guard blocks concurrent interaction without another visible approval modal
 Add and Edit use `PasswordInput`, wrapping the same shadcn `Input` as other fields with `type="password"`
 and a Lucide eye toggle. Draft text stays in local React form state and crosses the bridge only on Save. Failed
 saves retain it; successful saves, dismissal and session loss clear it. File import is a narrow exception allowing
-only the user's explicitly chosen UTF-8 file to become new draft state. The dedicated edit reveal can return a
-stored value after native approval; it is redacted from diagnostics and discarded on dismissal or session loss.
+only the user's explicitly chosen UTF-8 file to become new draft state. The dedicated row and edit reveals can return a
+bounded stored value after native approval; it is redacted from diagnostics and discarded when its component closes or the session ends.
 Authentication material never returns to React. Native value overlays and second value sheets are removed, so ordinary WebKit or
 browser screenshots capture the complete form. Both appearances follow macOS; motion respects reduced motion.
 

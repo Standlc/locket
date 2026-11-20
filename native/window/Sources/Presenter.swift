@@ -1,30 +1,21 @@
 import AppKit
 
-/// The native UI the bridge drives. Live: sheets on the window, a popover, NSOpenPanel. Canned (native/window/test.sh
+/// The native UI the bridge drives. Live: sheets on the window and NSOpenPanel. Canned (native/window/test.sh
 /// only, refused for the default home): the same controllers filled with fixed input and rendered offscreen.
 @MainActor
 protocol Presenter: AnyObject {
     func askPassphrase(_ ask: PassphraseAsk) async -> PassphraseAnswer?
     func askNewPassphrase() async -> String?
-    /// Shows the value in a popover anchored at `anchor` (CSS pixels of the web view) and returns at once; the caller
-    /// zeroes `value` afterwards (the popover keeps only the displayed string, cleared when it closes).
-    func reveal(name: String, value: Data, anchor: NSRect?, seconds: Int, onCopy: @escaping () -> Void)
-    func closeReveal(_ why: String)
     func chooseFolder() async -> String?
     func chooseImportFile(directory: String?) async -> String?
 }
 
 @MainActor
-final class LivePresenter: NSObject, Presenter, NSPopoverDelegate {
+final class LivePresenter: NSObject, Presenter {
     let window: NSWindow
-    let webView: NSView
-    private var popover: NSPopover?
-    private var revealControl: RevealCopyControl?
-    private var revealTimer: DispatchWorkItem?
 
-    init(window: NSWindow, webView: NSView) {
+    init(window: NSWindow) {
         self.window = window
-        self.webView = webView
     }
 
     private func sheetWindow(_ view: NSView, first: NSView) -> NSWindow {
@@ -89,49 +80,6 @@ final class LivePresenter: NSObject, Presenter, NSPopoverDelegate {
         }
     }
 
-    func reveal(name: String, value: Data, anchor: NSRect?, seconds: Int, onCopy: @escaping () -> Void) {
-        closeReveal("replaced")
-        let (view, control) = RevealView.make(name: name, value: value) { [weak self] in
-            self?.closeReveal("copy")
-            onCopy()
-        }
-        let vc = NSViewController()
-        vc.view = view
-        let p = NSPopover()
-        p.contentViewController = vc
-        p.behavior = .transient                      // closes on any click outside
-        p.delegate = self
-        var r = anchor ?? NSRect(x: webView.bounds.midX, y: webView.bounds.midY, width: 1, height: 1)
-        if !webView.isFlipped { r.origin.y = webView.bounds.height - r.origin.y - r.height }
-        p.show(relativeTo: r, of: webView, preferredEdge: .maxY)
-        popover = p
-        revealControl = control
-        p.contentViewController?.view.window?.makeFirstResponder(control)
-        let item = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.closeReveal("timeout") } }
-        revealTimer = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(seconds), execute: item)
-    }
-
-    func closeReveal(_ why: String) {
-        revealTimer?.cancel()
-        revealTimer = nil
-        revealControl?.clear()
-        revealControl = nil
-        if let p = popover {
-            popover = nil
-            p.close()
-            Log.event("reveal_closed", ["why": why])
-        }
-    }
-
-    nonisolated func popoverDidClose(_ notification: Notification) {
-        MainActor.assumeIsolated {
-            revealControl?.clear()
-            revealControl = nil
-            popover = nil
-        }
-    }
-
     func chooseFolder() async -> String? {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -175,9 +123,6 @@ final class CannedPresenter: Presenter {
     private(set) var importDirectories: [String?] = []
     private(set) var calls: [String] = []
     private(set) var asks: [PassphraseAsk] = []
-    private(set) var revealed: [String] = []
-    private(set) var revealControl: RevealCopyControl?
-    private(set) var revealAccessible = false
     private(set) var grantItems: [String] = []
     private var passphraseIndex = 0
 
@@ -221,28 +166,6 @@ final class CannedPresenter: Presenter {
         s.clear()
         return a
     }
-
-    func reveal(name: String, value: Data, anchor: NSRect?, seconds: Int, onCopy: @escaping () -> Void) {
-        closeReveal("replaced")
-        calls.append("reveal")
-        revealed.append(name)
-        let (view, control) = RevealView.make(name: name, value: value) { [weak self] in
-            self?.closeReveal("copy")
-            onCopy()
-        }
-        revealControl = control
-        revealAccessible = (control.accessibilityValue() as? String) == control.field.stringValue
-        snap(view, "native-reveal-popover")
-        let entered = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
-                                             windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
-        control.mouseEntered(with: entered)
-        snap(view, "native-reveal-popover-hover")
-        control.mouseExited(with: entered)
-        control.field.stringValue = ""
-        control.setAccessibilityValue("")
-    }
-
-    func closeReveal(_ why: String) { revealControl?.clear(); revealControl = nil }
 
     func chooseFolder() async -> String? {
         calls.append("folder")

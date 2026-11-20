@@ -410,8 +410,8 @@ export function isResponse(x: unknown): x is Response {
 
 // ---------------------------------------------------------------------------
 // Window bridge (React UI ⇄ native window host). ARCHITECTURE "The window" is normative.
-// The UI holds typed/imported drafts and values explicitly revealed for editing after fresh native approval.
-// Ordinary reveal, clipboard copy and passphrase entry stay native.
+// The UI holds typed/imported drafts and explicitly revealed values after fresh native approval.
+// Clipboard operations and passphrase entry stay native.
 
 /** Omit over each member of a union. */
 export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
@@ -433,9 +433,6 @@ export type WindowRequestBody = DistributiveOmit<Extract<Request, { type: Window
  */
 export type WindowResponse = Extract<Response, { type: 'ok' | 'project' | 'list' | 'dir' | 'status' | 'grants' | 'revoked' | 'setup' | 'copied' }>
 
-/** A rectangle in the web view's CSS pixels (getBoundingClientRect), for anchoring native popovers. */
-export interface BridgeRect { x: number; y: number; width: number; height: number }
-
 /** Drafts from one file explicitly selected in the native picker; never read from the saved vault. */
 export interface ImportFile { name: string; text: string }
 export interface ImportEntry { name: string; value: string }
@@ -446,8 +443,8 @@ export type BridgeCall =
   /** Native app authentication/status. No passphrase or reusable credential crosses this bridge. */
   | { call: 'window_session'; action: 'status' | 'unlock' }
   | { call: 'request'; body: WindowRequestBody }                        // reply: response (never needs_unlock)
-  /** Native: `get` purpose reveal, then a native popover anchored at `anchor`; the value never enters the web view. */
-  | { call: 'reveal'; projectId: string; env: string; name: string; anchor: BridgeRect }
+  /** Fresh native approval to show a bounded value inline; reply: revealedValue and hidesInSeconds. */
+  | { call: 'reveal'; projectId: string; env: string; name: string }
   /** Native: `get` purpose copy with deliver 'clipboard': the agent writes the pasteboard; reply: clearsInSeconds. */
   | { call: 'copy'; projectId: string; env: string; name: string }
   /** Copy a displayed secret name, without reading its value or requesting authentication. */
@@ -485,15 +482,13 @@ export type BridgeCall =
   | { call: 'remember_selection'; projectId: string | null }
 
 export type BridgeReply =
-  | { ok: true; response?: WindowResponse; selection?: WindowSelection; clearsInSeconds?: number; session?: WindowSessionState; importFile?: ImportFile; editValue?: string }
+  | { ok: true; response?: WindowResponse; selection?: WindowSelection; clearsInSeconds?: number; session?: WindowSessionState; importFile?: ImportFile; editValue?: string; revealedValue?: string; hidesInSeconds?: number }
   | { ok: false; error: { code: ErrorCode; message: string; hints: string[] } }
   | { ok: false; cancelled: true }
 
 /** native → UI, delivered with callAsyncJavaScript as `window.__secretsBridge.receive(event)` (queued until the UI subscribes). */
 export type BridgeEvent =
   | { event: 'window_session'; session: WindowSessionState }
-  /** A copy initiated from the native reveal popover completed. No secret value crosses into the page. */
-  | { event: 'copy_result'; name: string; reply: BridgeReply }
   /** A second `secrets` invocation brought the window forward. */
   | { event: 'select'; selection: WindowSelection }
   /** A request of this window waits for the user in a panel or a native sheet. */

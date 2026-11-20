@@ -1091,7 +1091,7 @@ and exit codes. `npm run test:dev` validates actual WebKit HMR offscreen in temp
 Shared UI primitives use shadcn/ui (owned React source), Radix Slot and Lucide icons. Tailwind 3.4 + PostCSS build
 the CSS in both dev and production, retaining the Safari 15 target; utilities and theme variables use `ui-` /
 `--ui-` prefixes during adoption alongside the existing layout CSS. New values use normal password inputs;
-authentication stays native, and the edit form can receive a stored value only after fresh native reveal approval.
+authentication stays native, and rows or the edit form receive stored values only after fresh native reveal approval.
 
 ### 15.2 Bridge
 
@@ -1122,13 +1122,14 @@ changes nothing for other clients: a CLI request that needs approval while the w
 which floats above the window. Closing the window closes its sockets: the agent drops the request and kills the
 panel.
 
-Passphrases and tokens are never returned to the web view. Newly typed values, explicitly approved edit reveals,
-and drafts from a selected import file live in local form state until the form is cleared:
-- `reveal`: `get` purpose `reveal`, then a native popover anchored at the given rect showing the value in a
-  monospace, non-selectable view; it closes after 30 s, on any click outside, and on vault or screen lock. Reply
-  `{ok: true}`. Clicking/keyboard-activating the native value clears and closes it, then calls the same
-  authenticated `copy` path by project/environment/name. A `copy_result` event carries only safe success/error/
-  cancellation metadata; it never carries the revealed text or a raw agent response.
+Passphrases and tokens are never returned to the web view. Newly typed values, explicitly approved reveals,
+and drafts from a selected import file live in local component state until cleared:
+- `reveal`: fresh native approval through `get` purpose `reveal`, then a bounded `revealedValue` and
+  `hidesInSeconds: 5` reply. The row shows selectable plain text on one line, right-aligned and truncated with an
+  ellipsis when it exceeds the space before the name, with a Hide toggle and the same Copy button, hover background and icon as the masked value. Hide, Escape, 5-second expiry, window blur,
+  hiding the page, navigation, changed entry metadata, and session loss discard the value. Pending replies for
+  a hidden or replaced row are discarded. Document and session epochs are checked before and after native
+  approval; diagnostics redact the revealed text. Every new reveal requires fresh approval.
 - `copy`: `get` purpose `copy` with `deliver: 'clipboard'`: the agent writes the pasteboard (§10) and answers
   `copied`; the value never enters the window process. Reply `clearsInSeconds`.
 - `reveal_edit_value`: fresh native approval through `get` purpose `reveal`, then a bounded UTF-8 `editValue`
@@ -1490,9 +1491,8 @@ root re-check §9.5 step 5, version recovery §13, the no-window fallback §15.3
   interaction during authentication, without adding a visible approval modal. A second approval-needing request
   while one is pending gets `invalid_request`. `setup`
   goes through the approval loop too (enrolment shows the agent's panel).
-- The reveal popover truncates a value over 8 KiB and shows a binary value only as its size. Editing, the value sheet
-  is titled "New value for NAME in PROJECT [ENV]"; the multi-line editor turns on secure input and disables Copy, Cut
-  and Services.
+- Inline reveal accepts UTF-8 text up to 1 MiB without truncation; binary values are represented only by their
+  size. Edit uses the shared masked web field and supports multiline text after fresh native approval.
 - Layout: project rename/remove, default environment and environments are in a "Settings…" dialog; each
   entry's Edit and Delete are in a ⋯ menu. Edit changes name, environment and an optional replacement value in one
   atomic `update_entry` request through `edit_entry`; an untouched value preserves the stored value. Save requires a
