@@ -26,3 +26,7 @@ native/window/.build/
 native/window/bin/
 packages/*/bin/
 packages/*/app/
+
+# Temporary native build files left by interrupted builds.
+native/helper/Sources/SigningTeam.swift.tmp
+native/window/Sources/WebPins.swift.tmp

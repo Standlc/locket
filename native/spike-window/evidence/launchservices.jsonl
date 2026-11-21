@@ -1,4 +1,0 @@
-{"bundle":"/Users/stanislasdelacomble/me/load-secrets/native/spike-window/.build/LoadSecretsWindowSpike-bg.app","bundleId":"com.load-secrets.window-spike-bg","event":"serving","loaded":true,"name":"Load Secrets","pid":61962,"ppid":1,"socket":"/tmp/lsN0Wq/home/window.sock","visible":false}
-{"count":1,"event":"reopen","hasVisibleWindows":false}
-{"api":"NSApp.activate() + window.makeKeyAndOrderFront","called":false,"event":"activate","isActiveBefore":false,"reason":"show"}
-{"context":{"cwd":"/Users/me/src/api","project":null,"repo":null},"event":"show","peerPid":62057,"selection":{"project":"api"}}
