@@ -61,7 +61,7 @@ function ImportValue(props: { id: string; value: string; disabled: boolean; inva
     <Textarea ref={textarea} {...plainInput} {...common} autoComplete="off" rows={2}
       className={shown ? 'import-value-textarea' : 'import-value-textarea import-value-masked'}
       onChange={event => props.onChange(event.target.value)} />
-    <Tip content={label}><Button type="button" variant="ghost" size="icon" className="password-toggle"
+    <Tip content={label}><Button type="button" variant="ghost" size="icon" className="password-toggle hover:ui-bg-transparent"
       disabled={props.disabled} aria-label={label} aria-pressed={shown}
       onMouseDown={event => event.preventDefault()} onClick={() => setShown(current => !current)}>
       {shown ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
@@ -83,27 +83,26 @@ export function ImportSecrets({ project, file, initialEnv, busy, actions, onClos
   const cancel = useRef<HTMLButtonElement>(null)
   const removeButtons = useRef(new Map<number, HTMLButtonElement>())
   const hasEnvironment = project.environments.some(environment => environment.name === env)
-  const importRows = rows.filter(row => row.value !== '')
   const existingNames = new Set(project.entries.filter(entry => hasEnvironment && entry.env === env).map(entry => entry.name))
-  const overwriteCount = importRows.filter(row => existingNames.has(row.name)).length
-  const emptyCount = rows.length - importRows.length
+  const overwriteCount = rows.filter(row => existingNames.has(row.name)).length
+  const emptyCount = rows.filter(row => row.value === '').length
   const warningSummary = [
     overwriteCount > 0 ? `${overwriteCount} already ${overwriteCount === 1 ? 'exists' : 'exist'}` : null,
     emptyCount > 0 ? `${emptyCount} empty` : null,
   ].filter(Boolean).join(', ')
   const names = new Map<string, number>()
-  for (const row of importRows) names.set(row.name, (names.get(row.name) ?? 0) + 1)
+  for (const row of rows) names.set(row.name, (names.get(row.name) ?? 0) + 1)
   const encoder = new TextEncoder()
   const sizes = rows.map(row => encoder.encode(row.value).byteLength)
   const totalSize = sizes.reduce((sum, size) => sum + size, 0)
   const formProblem = totalSize > MAX_IMPORT_VALUE_BYTES ? 'The selected values exceed the 1 MiB import limit.'
-    : importRows.length > MAX_IMPORT_ENTRIES ? `Import at most ${MAX_IMPORT_ENTRIES} secrets at a time.` : null
+    : rows.length > MAX_IMPORT_ENTRIES ? `Import at most ${MAX_IMPORT_ENTRIES} secrets at a time.` : null
   const problems = rows.map((row, index) => ({
-    name: row.value === '' ? null : nameProblem(row.name, (names.get(row.name) ?? 0) > 1),
+    name: nameProblem(row.name, (names.get(row.name) ?? 0) > 1),
     value: row.value.includes('\0') ? 'The value cannot contain a NUL character.'
       : (sizes[index] ?? 0) > MAX_VALUE_BYTES ? 'The value is larger than 1 MiB.' : null,
   }))
-  const canImport = importRows.length > 0 && hasEnvironment && formProblem === null && problems.every(problem => problem.name === null && problem.value === null)
+  const canImport = rows.length > 0 && hasEnvironment && formProblem === null && problems.every(problem => problem.name === null && problem.value === null)
   const update = (id: number, patch: Partial<ImportEntry>): void => setRows(current => current.map(row => row.id === id ? { ...row, ...patch } : row))
   const remove = (id: number): void => {
     const index = rows.findIndex(row => row.id === id)
@@ -113,16 +112,17 @@ export function ImportSecrets({ project, file, initialEnv, busy, actions, onClos
   }
   const save = async (): Promise<void> => {
     if (busy || !canImport) return
-    if (await actions.importValues(project.id, env, importRows.map(({ name, value }) => ({ name, value })))) onClose()
+    if (await actions.importValues(project.id, env, rows.map(({ name, value }) => ({ name, value })))) onClose()
   }
   return <Dialog title="Import secrets" description={file.name} wide showClose={false} onClose={() => { if (!busy) onClose() }}
     headerAside={warningSummary ? <Badge variant="secondary" className="ui-rounded-full ui-bg-[var(--warn-bg)] ui-text-[var(--warn)]" role="status">
       {warningSummary}
     </Badge> : undefined}>
-    <form className="form" data-testid="import-form" aria-busy={busy} onSubmit={event => { event.preventDefault(); void save() }}>
-      <div>
+    <form className="form import-form" data-testid="import-form" aria-busy={busy} onSubmit={event => { event.preventDefault(); void save() }}>
+      <div className="field">
+        <label className="muted" htmlFor={`${prefix}-env`}>Environment</label>
         <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={busy}>
-          <SelectTrigger aria-label="Environment" aria-invalid={!hasEnvironment} aria-describedby={!hasEnvironment ? `${prefix}-env-error` : undefined} data-testid="import-environment">
+          <SelectTrigger id={`${prefix}-env`} aria-label="Environment" aria-invalid={!hasEnvironment} aria-describedby={!hasEnvironment ? `${prefix}-env-error` : undefined} data-testid="import-environment">
             <SelectValue placeholder="Environment" />
           </SelectTrigger>
           <SelectContent><SelectGroup><SelectLabel>Environment</SelectLabel>
@@ -131,42 +131,46 @@ export function ImportSecrets({ project, file, initialEnv, busy, actions, onClos
         </Select>
         {!hasEnvironment && <div className="field-error" id={`${prefix}-env-error`}>Choose an environment</div>}
       </div>
-      <div className="import-scroll">
-        <div className="import-rows" role="list" aria-label="Secrets to import">
-          {rows.length === 0 && <p className="muted import-empty">No secrets selected</p>}
-          {rows.map((row, index) => {
-            const problem = problems[index]!
-            const overwrite = existingNames.has(row.name)
-            const warning = row.value === '' ? 'This secret is empty. Add a value to import it.'
-              : overwrite ? `This secret already exists in ${env} and will be overwritten.` : null
-            const rowId = `${prefix}-${row.id}`
-            return <div key={row.id} className={`import-item${warning !== null ? ' import-item-warning' : ''}`} role="listitem" data-import-row={row.id}>
-              {warning !== null && <p className="import-row-warning" id={`${rowId}-warning`}>{warning}</p>}
-              <div className="import-row-fields">
-                <div className="field">
-                  <Input aria-label="Name" placeholder="YOUR_VARIABLE" value={row.name} disabled={busy} {...plainInput}
-                    onChange={event => update(row.id, { name: event.target.value })} aria-invalid={problem.name !== null}
-                    aria-describedby={problem.name !== null ? `${rowId}-name-error` : warning !== null ? `${rowId}-warning` : undefined} />
-                  {problem.name !== null && <div className="field-error" id={`${rowId}-name-error`}>{problem.name}</div>}
+      <fieldset className="field">
+        <legend className="muted">Secrets</legend>
+        <div className="import-scroll">
+          <div className="import-rows" role="list" aria-label="Secrets to import">
+            {rows.length === 0 && <p className="muted import-empty">No secrets selected</p>}
+            {rows.map((row, index) => {
+              const problem = problems[index]!
+              const overwrite = existingNames.has(row.name)
+              const warning = overwrite
+                ? 'Conflict. The secret will be overwritten'
+                : row.value === '' ? 'Empty secret' : null
+              const rowId = `${prefix}-${row.id}`
+              return <div key={row.id} className="import-item" role="listitem" data-import-row={row.id}>
+                <div className={`import-row-fields${warning !== null ? ' import-item-warning' : ''}`}>
+                  {warning !== null && <p className="import-row-warning" id={`${rowId}-warning`}>{warning}</p>}
+                  <div className="field">
+                    <Input aria-label="Name" placeholder="YOUR_VARIABLE" value={row.name} disabled={busy} {...plainInput}
+                      onChange={event => update(row.id, { name: event.target.value })} aria-invalid={problem.name !== null}
+                      aria-describedby={problem.name !== null ? `${rowId}-name-error` : warning !== null ? `${rowId}-warning` : undefined} />
+                    {problem.name !== null && <div className="field-error" id={`${rowId}-name-error`}>{problem.name}</div>}
+                  </div>
+                  <div className="field">
+                    <ImportValue id={`${rowId}-value`} value={row.value} disabled={busy} invalid={problem.value !== null}
+                      describedBy={problem.value !== null ? `${rowId}-value-error` : warning !== null ? `${rowId}-warning` : undefined}
+                      onChange={value => update(row.id, { value })} />
+                    {problem.value !== null && <div className="field-error" id={`${rowId}-value-error`}>{problem.value}</div>}
+                  </div>
                 </div>
-                <div className="field">
-                  <ImportValue id={`${rowId}-value`} value={row.value} disabled={busy} invalid={problem.value !== null}
-                    describedBy={problem.value !== null ? `${rowId}-value-error` : warning !== null ? `${rowId}-warning` : undefined}
-                    onChange={value => update(row.id, { value })} />
-                  {problem.value !== null && <div className="field-error" id={`${rowId}-value-error`}>{problem.value}</div>}
-                </div>
-                <Tip content="Remove from import"><Button type="button" variant="destructive-secondary" size="icon" disabled={busy}
+                <Tip content="Remove from import"><Button type="button" variant="ghost-muted" size="icon" disabled={busy}
                   ref={element => { if (element) removeButtons.current.set(row.id, element); else removeButtons.current.delete(row.id) }}
                   aria-label={`Remove ${row.name || `secret ${index + 1}`} from import`} onClick={() => remove(row.id)}><Trash2 aria-hidden="true" /></Button></Tip>
               </div>
-            </div>
-          })}
+            })}
+          </div>
         </div>
-      </div>
+      </fieldset>
       {formProblem !== null && <div className="field-error" role="alert">{formProblem}</div>}
       <div className="modal-actions">
-        <Button ref={cancel} type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-        <Button type="submit" disabled={busy || !canImport}>Import {importRows.length} {importRows.length === 1 ? 'secret' : 'secrets'}</Button>
+        <Button ref={cancel} type="button" variant="ghost-muted" disabled={busy} onClick={onClose}>Cancel</Button>
+        <Button type="submit" disabled={busy || !canImport}>Import {rows.length} {rows.length === 1 ? 'secret' : 'secrets'}</Button>
       </div>
     </form>
   </Dialog>

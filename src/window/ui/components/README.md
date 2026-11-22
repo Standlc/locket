@@ -7,9 +7,8 @@ action icons. Buttons, single-line inputs and selects share a 24px height, 12px 
 horizontal padding, 6px corners and 1px solid borders. Modals use a 12px radius; dropdown menus, submenus and select menus use a 10px radius. Control geometry lives in `controlBase`/`fieldControl` in `lib/utils.ts`; popup radii live in their components.
 Keep the interface compact and neutral; use 12px body/labels, 11px helper text and consistent section spacing.
 Text fields have no focus border or ring; other controls retain a subtle keyboard ring. Use `destructive`,
-`destructive-outline` or `destructive-ghost` for destructive actions. Outline/ghost hover uses a subtle red tint;
-`destructive-secondary` is the tinted secondary action used to remove an unsaved import row.
-filled danger buttons use a separate darker red and white text in both themes. AlertDialogAction accepts
+`destructive-outline` or `destructive-ghost` for destructive actions. Outline/ghost hover uses a subtle red tint.
+Filled danger buttons use a separate darker red and white text in both themes. AlertDialogAction accepts
 the variant directly; don't layer a second set of button variants through `className`.
 
 The interface puts projects in the sidebar, environments in keyboard-navigable tabs, and **Add secret** in the
@@ -56,11 +55,12 @@ The project header shows the repository scope in a round badge beside the title,
 button with a tooltip and accessible name. The badge reuses the sidebar's scope summary, truncates long labels and
 shows the full summary on hover or keyboard focus. There is no metadata row below the title or default-environment badge.
 Environment tabs have an 8px gap and no secret counts.
-Text inputs, password inputs, textareas and select triggers share a borderless field fill: zinc-900 in dark mode
-and zinc-100 in light mode. Focus adds no border, outline or ring. Keep the red invalid-state ring, including while focused.
+Text inputs, password inputs, textareas and selects share a borderless field fill. In light mode it is zinc-100.
+In dark mode it blends 7% of the foreground color over the surface beneath each field.
+Focus adds no border, outline or ring. Keep the red invalid-state ring, including while focused.
 Field backgrounds use their own token; changing them must not recolor cards, dialogs or tables.
 Add a secret and Edit secret are compact exceptions: their titles are visible and inputs use placeholders and accessible
-names. Add a secret shows a muted “Environment” label above its environment selector. An environment select above the fields uses the muted shadcn `SelectLabel` for its “Environment” menu heading. It starts on
+names. Both show a muted “Environment” label above the selector. The selector uses the muted shadcn `SelectLabel` for its “Environment” menu heading. It starts on
 the currently viewed tab; switching it preserves the draft
 and validates names in the chosen environment. Saving opens that environment without changing the project default;
 cancelling leaves the viewed tab unchanged. Name and value sit side by side with an 8px gap as separate standard 24px inputs,
@@ -72,22 +72,22 @@ Name, environment and value changes save atomically; name collisions block savin
 native approval on each show, then loads it into the editable field. Cancellation leaves it masked. Unedited values
 are omitted on Save; multiline values retain their line breaks. Moving follows the destination tab after success.
 The value eye toggle and Cancel/Save actions remain keyboard accessible. Use `YOUR_VARIABLE` for the name placeholder.
-Tooltips supplement accessible names, open on focus/hover and close on Escape/activation. Dialogs use the base
-background so they match their fields and cards; don't brighten only the modal surface in dark mode.
+Tooltips supplement accessible names, open on focus/hover and close on Escape/activation. Dialogs and app sheets use
+the same `ui-bg-popover` background as dropdown menus in both themes.
 Dialogs and confirmation modals use the border token at 50% opacity for a subdued outline in both appearances.
 Import sits immediately before Add secret in the project toolbar and in saved projects' empty environment cards.
 These cards use the heading "Empty environment", an outlined Import button and a secondary Add secret button. The native picker starts in the known repository
 directory and shows hidden files such as `.env`. The menu's Environment selector applies to all imported rows;
-names and values can be edited, and the secondary destructive trash buttons discard individual drafts.
-Existing names in the selected environment get a theme-aware amber wrapper around the whole row and an overwrite
-warning. The wrapper extends 2px around the row. A round amber header badge summarizes existing nonempty secrets
+names and values can be edited, and the `ghost-muted` trash buttons discard individual drafts. Rows and columns use the same 8px gap.
+Existing names in the selected environment get an overwrite warning. An amber wrapper encloses the warning and
+both inputs with 2px of padding on all sides. The trash button sits 8px to its right. A round amber header badge summarizes overwrites
 and empty rows, omits zero counts, updates as the preview changes, and disappears when no warnings remain. Switching environments
 recomputes those warnings. Imported values stay masked; multiline values use a
 masked textarea to preserve line breaks. Saving sends one atomic import; failures retain the preview, while cancel,
-lock, navigation and success discard it. Empty values stay editable with the warning "This secret is empty. Add a
-value to import it." They are excluded from the import and button count until filled, including when a secret
-already exists. Whitespace-only values are preserved. Duplicate names in a file use the last value, and duplicate
-edited names among nonempty rows block saving. Parsing uses the CLI's browser-safe `.env` parser with stricter file errors.
+lock, navigation and success discard it. Empty values count toward the import total and are saved as empty strings.
+New empty secrets show “Empty secret”. All overwrites show “Conflict. The secret will be overwritten”.
+Whitespace-only values are preserved. Duplicate names in a file use the last value, and duplicate
+edited names block saving. Parsing uses the CLI's browser-safe `.env` parser with stricter file errors.
 No imported drafts are stored in logs, URLs or local storage. Old projects without a known local checkout fall back
 to the file picker's normal location; choosing a project folder or using the CLI from its repository records a hint.
 The app opens a native edit session once on launch. Later locks require an explicit Unlock action. The web page

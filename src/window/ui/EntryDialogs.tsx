@@ -48,9 +48,10 @@ export function EditEntry({ entry, project, busy, actions, onClose }: {
   return (
     <Dialog title="Edit secret" showClose={false} onClose={() => { if (!busy) onClose() }}>
       <form className="form add-form" data-testid="edit-form" onSubmit={event => { event.preventDefault(); void save() }}>
-        <div>
+        <div className="field">
+          <label className="muted" htmlFor={`${id}-env`}>Environment</label>
           <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={busy}>
-            <SelectTrigger aria-label="Environment" aria-invalid={!hasEnvironment} aria-describedby={!hasEnvironment ? `${id}-env-error` : undefined}>
+            <SelectTrigger id={`${id}-env`} aria-label="Environment" aria-invalid={!hasEnvironment} aria-describedby={!hasEnvironment ? `${id}-env-error` : undefined}>
               <SelectValue placeholder="Environment" />
             </SelectTrigger>
             <SelectContent>
@@ -62,7 +63,8 @@ export function EditEntry({ entry, project, busy, actions, onClose }: {
           </Select>
           {!hasEnvironment && <div className="field-error" id={`${id}-env-error`}>Choose an environment</div>}
         </div>
-        <div className="add-fields-row" role="group" aria-label="Secret">
+        <fieldset className="field add-fields-row">
+          <legend className="muted">Secret</legend>
           <div className="field">
             <Input autoFocus data-autofocus aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={busy} {...plainInput}
               onChange={event => setName(event.target.value)} data-testid="edit-name"
@@ -75,9 +77,9 @@ export function EditEntry({ entry, project, busy, actions, onClose }: {
               aria-invalid={valueProblem !== null} aria-describedby={valueProblem !== null ? `${id}-value-error` : undefined} />
             {valueProblem !== null && <div className="field-error" id={`${id}-value-error`}>{valueProblem}</div>}
           </div>
-        </div>
+        </fieldset>
         <div className="row-actions end">
-          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost-muted" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
           <Button type="submit" size="sm" disabled={!canSave} data-testid="edit-save">Save</Button>
         </div>
       </form>

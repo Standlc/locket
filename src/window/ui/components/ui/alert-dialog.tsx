@@ -36,7 +36,7 @@ const AlertDialogContent = React.forwardRef<
       data-slot="alert-dialog-content"
       ref={ref}
       className={cn(
-        "ui-fixed ui-left-[50%] ui-top-[50%] ui-z-50 ui-grid ui-w-[calc(100%-32px)] ui-max-w-[400px] ui-max-h-[calc(100vh-48px)] ui-overflow-y-auto ui-translate-x-[-50%] ui-translate-y-[-50%] ui-gap-4 ui-border ui-border-solid ui-border-border/50 ui-bg-background ui-p-5 ui-shadow-lg ui-duration-200 data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0 data-[state=closed]:ui-zoom-out-95 data-[state=open]:ui-zoom-in-95 data-[state=closed]:ui-slide-out-to-left-1/2 data-[state=closed]:ui-slide-out-to-top-[48%] data-[state=open]:ui-slide-in-from-left-1/2 data-[state=open]:ui-slide-in-from-top-[48%] ui-rounded-xl",
+        "ui-fixed ui-left-[50%] ui-top-[50%] ui-z-50 ui-grid ui-w-[calc(100%-32px)] ui-max-w-[400px] ui-max-h-[calc(100vh-48px)] ui-overflow-y-auto ui-translate-x-[-50%] ui-translate-y-[-50%] ui-gap-4 ui-border ui-border-solid ui-border-border/50 ui-bg-popover ui-p-5 ui-shadow-lg ui-duration-200 data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0 data-[state=closed]:ui-zoom-out-95 data-[state=open]:ui-zoom-in-95 data-[state=closed]:ui-slide-out-to-left-1/2 data-[state=closed]:ui-slide-out-to-top-[48%] data-[state=open]:ui-slide-in-from-left-1/2 data-[state=open]:ui-slide-in-from-top-[48%] ui-rounded-xl",
         className
       )}
       {...props}
@@ -119,7 +119,7 @@ const AlertDialogCancel = React.forwardRef<
     data-slot="button"
     ref={ref}
     className={cn(
-      buttonVariants({ variant: "outline", size }),
+      buttonVariants({ variant: "ghost-muted", size }),
       className
     )}
     {...props}

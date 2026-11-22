@@ -1215,11 +1215,11 @@ share the same 24px height and selected style. Main: project title with icon-onl
 buttons with muted `(default)` text, and secret rows with name, masked value, Reveal and a More menu. No column
 headers, notes or decorative row icons. **Add secret** opens an environment selector and side-by-side name/password
 inputs; the value is entered through `set_value`. **Import**, to its left, first opens the native file picker, then
-an editable preview of all parsed secrets with an environment selector and a secondary destructive trash button
-on each row. Existing names in the selected environment get a theme-aware amber row wrapper and an explicit
-overwrite warning. Empty values get "This secret is empty. Add a value to import it." and are excluded from the
-import count and save until filled; they never overwrite an existing value. Whitespace-only values are preserved.
-Changing environments, names or values recomputes warnings. Import commits only remaining nonempty rows in one
+an editable preview of all parsed secrets with an environment selector and a muted ghost trash button
+on each row. Existing names in the selected environment get a theme-aware amber wrapper around the inputs and an explicit
+overwrite warning. An empty value is imported as an empty string. The overwrite warning takes precedence
+over the empty-value warning. Whitespace-only values are preserved.
+Changing environments, names or values recomputes warnings. Import commits all remaining rows in one
 operation and selects the destination environment on success.
 
 Drafts keep the window as cheap as the CLI (one approval for project, environment and first secret, as `secrets add`

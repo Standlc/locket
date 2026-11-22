@@ -5,6 +5,8 @@
 //
 // AppKit's hit testing of the strip and the traffic lights cannot run on a hidden window: the page side is checked
 // here (Chromium's hit test, no page control under the strip), the native side is a manual step.
+import { writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { expect, test } from '../fixtures/app.js'
 import type { Harness } from '../fixtures/app.js'
@@ -118,4 +120,45 @@ test('the add form: 24 px controls with 12 px text, also in the minimum window',
     }
   })
   expect(fit).toEqual({ fieldHeight: 24, radius: '12px', fits: true, hidden: [] })
+})
+
+test('import warnings pad the inputs by 2 px and keep the trash button outside with a classic scrollbar', async ({ harness }) => {
+  const h = await harness()
+  const page = await onProd(h)
+  const file = path.join(h.root, 'warnings.env')
+  const entries = Array.from({ length: 24 }, (_, i) => `EMPTY_${i}=`)
+  await writeFile(file, [...entries, 'PSQL_URL="first\nsecond"'].join('\n'))
+  await h.app.evaluate(async ({ BrowserWindow }, file) => {
+    (globalThis as unknown as { __lsTest: { importFile: string } }).__lsTest.importFile = file
+    await BrowserWindow.getAllWindows()[0]!.webContents.insertCSS(
+      '.import-scroll { scrollbar-gutter: stable; } .import-scroll::-webkit-scrollbar { width: 15px; }',
+    )
+  }, file)
+  await page.getByTestId('import-secrets').click()
+  const warning = page.locator('.import-item-warning').last()
+  await settled(page, '[role=dialog]')
+  await warning.scrollIntoViewIfNeeded()
+  const edges = await warning.evaluate(wrapper => {
+    const row = wrapper.closest('[role=listitem]')!
+    const scroll = row.closest<HTMLElement>('.import-scroll')!
+    const field = document.querySelector('[data-testid=import-environment]')!.getBoundingClientRect()
+    const box = wrapper.getBoundingClientRect()
+    const message = wrapper.querySelector('.import-row-warning')!.getBoundingClientRect()
+    const input = wrapper.querySelector('input[aria-label="Name"]')!.getBoundingClientRect()
+    const value = wrapper.querySelector('textarea[aria-label="Value"]')!.getBoundingClientRect()
+    const remove = row.querySelector('button[aria-label^="Remove "]')!.getBoundingClientRect()
+    const y = remove.top + remove.height / 2
+    return {
+      scrolled: scroll.scrollTop > 0, scrollbar: scroll.offsetWidth - scroll.clientWidth,
+      left: field.left - box.left, right: remove.right - field.right,
+      padding: { top: message.top - box.top, right: box.right - value.right, bottom: box.bottom - value.bottom, left: input.left - box.left },
+      buttonGap: remove.left - box.right, buttonOffset: remove.top - input.top,
+      leftVisible: document.elementFromPoint(input.left - 0.5, y) === wrapper,
+      rightVisible: document.elementFromPoint(value.right + 0.5, y) === wrapper,
+    }
+  })
+  expect(edges).toEqual({
+    scrolled: true, scrollbar: 15, left: 0, right: 0, padding: { top: 2, right: 2, bottom: 2, left: 2 },
+    buttonGap: 8, buttonOffset: 0, leftVisible: true, rightVisible: true,
+  })
 })

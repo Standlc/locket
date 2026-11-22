@@ -46,7 +46,7 @@ export function EntryValue({ projectId, entry, busy, actions }: {
 
   return <div className="entry-value" data-revealed={revealed !== null || undefined}>
     <Tip content={revealed === null ? 'Reveal value' : 'Hide value'}>
-      <Button type="button" variant="ghost" size="icon" className="entry-reveal" disabled={busy && revealed === null}
+      <Button type="button" variant="ghost" size="icon" className="entry-reveal hover:ui-bg-transparent" disabled={busy && revealed === null}
         data-reveal={entry.name} aria-label={`${revealed === null ? 'Reveal' : 'Hide'} ${entry.name}`} aria-pressed={revealed !== null}
         onClick={() => void toggle()}>{revealed === null ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}</Button>
     </Tip>

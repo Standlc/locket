@@ -56,7 +56,7 @@ export function PasswordInput({ onReveal, onValueChange, ...props }: Omit<Compon
           }
           props.onPaste?.(event)
         }} />}
-    <Tip content={label}><Button type="button" variant="ghost" size="icon" className="password-toggle"
+    <Tip content={label}><Button type="button" variant="ghost" size="icon" className="password-toggle hover:ui-bg-transparent"
       disabled={props.disabled || revealing} aria-label={label} aria-pressed={shown}
       onMouseDown={event => event.preventDefault()} onClick={async () => {
         if (shown) { setShown(false); return }

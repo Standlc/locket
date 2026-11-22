@@ -507,6 +507,17 @@ describe('entry writes (§9.1: a write grant covers them in its project and envi
     expect(h.audits.filter(a => a.op === 'import' && a.outcome === 'prompt')).toHaveLength(1)
   })
 
+  it('import: saves a new empty value and clears an existing value in the same batch', async () => {
+    const h = await harness(world)
+    const result = expectType(await h.core.handle(rq('import', {
+      entries: [{ name: 'EMPTY', value: '' }, { name: 'DB_URL', value: '' }], auth: { passphrase: PW },
+    }, human())), 'project')
+    expect(result.imported).toEqual({ created: ['EMPTY'], updated: ['DB_URL'] })
+    const read = expectType(await h.core.handle(run({ only: ['EMPTY', 'DB_URL'], auth: { passphrase: PW } })), 'run')
+    expect(read.values.map(({ name, value }) => [name, unb64(value)]).sort())
+      .toEqual([['DB_URL', ''], ['EMPTY', '']])
+  })
+
   it('update_entry, remove and rename: pinned errors first, then needs_unlock write; covered by a write grant', async () => {
     const h = await harness(world)
     expectError(await h.core.handle(rq('update_entry', { name: 'NOPE', notes: 'x' }, human())), 'not_found', 'no entry named NOPE in api')

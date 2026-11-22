@@ -182,7 +182,7 @@ export function ProjectPane(props: {
           <form className="form" aria-busy={busy} onSubmit={event => { event.preventDefault(); void addEnv() }}>
             <div className="modal-body">
               <label className="field">
-                <span>New environment</span>
+                <span className="muted">New environment</span>
                 <Input aria-label="New environment" placeholder="development" value={envDraft} disabled={busy}
                   aria-invalid={envProblem !== null} aria-describedby={[isDraftProject ? `${tabId}-env-hint` : '', envProblem !== null ? `${tabId}-env-error` : ''].filter(Boolean).join(' ') || undefined}
                   onChange={event => setEnvDraft(event.target.value)} {...plainInput} data-testid="new-env-input" />
@@ -191,7 +191,7 @@ export function ProjectPane(props: {
               {isDraftProject && <p className="field-hint" id={`${tabId}-env-hint`}>Creates {project.name} and this environment.</p>}
             </div>
             <div className="modal-actions">
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => { setAddingEnv(false); setEnvDraft('') }}>Cancel</Button>
+              <Button type="button" variant="ghost-muted" disabled={busy} onClick={() => { setAddingEnv(false); setEnvDraft('') }}>Cancel</Button>
               <Button type="submit" disabled={busy || nameProblem !== null || envNameProblem(envDraft.trim(), allTabs) !== null}>Add</Button>
             </div>
           </form>
@@ -280,7 +280,7 @@ function AddSecret(props: {
   return (
     <form className="form add-form" data-testid="add-form" onSubmit={e => { e.preventDefault(); save() }}>
       <div className="field">
-        <label className="muted ui-pl-2" htmlFor={envId}>Environment</label>
+        <label className="muted" htmlFor={envId}>Environment</label>
         <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={props.busy}>
           <SelectTrigger id={envId} aria-label="Environment" data-testid="add-environment" aria-invalid={!hasEnvironment}
             aria-describedby={!hasEnvironment ? envErrorId : undefined}>
@@ -295,7 +295,8 @@ function AddSecret(props: {
         </Select>
         {!hasEnvironment && <div className="field-error" id={envErrorId}>Choose an environment</div>}
       </div>
-      <div className="add-fields-row" role="group" aria-label="Secret">
+      <fieldset className="field add-fields-row">
+        <legend className="muted">Secret</legend>
         <div className="field">
           <Input autoFocus data-autofocus aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={props.busy} onChange={e => setName(e.target.value)} {...plainInput}
             aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? errorId : undefined} data-testid="add-name" />
@@ -308,9 +309,9 @@ function AddSecret(props: {
             aria-describedby={value.length > 0 && valueProblem !== null ? `${valueId}-error` : undefined} />
           {value.length > 0 && valueProblem !== null && <div className="field-error" id={`${valueId}-error`}>{valueProblem}</div>}
         </div>
-      </div>
+      </fieldset>
       <div className="row-actions end">
-        <Button type="button" variant="ghost" size="sm" disabled={props.busy} onClick={props.onCancel} data-testid="add-cancel">Cancel</Button>
+        <Button type="button" variant="ghost-muted" size="sm" disabled={props.busy} onClick={props.onCancel} data-testid="add-cancel">Cancel</Button>
         <Button type="submit" size="sm" disabled={props.busy || !hasEnvironment || problem !== null || props.blocked !== null || valueProblem !== null} data-testid="add-enter-value">Save secret</Button>
       </div>
     </form>

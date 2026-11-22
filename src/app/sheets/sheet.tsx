@@ -52,7 +52,7 @@ function Buttons({ approve, onCancel }: { approve: string; onCancel(): void }): 
   return <>
     <hr className="ui-m-0 ui-border-0 ui-border-t ui-border-solid ui-border-border" />
     <div className="ui-flex ui-justify-end ui-gap-2">
-      <Button type="button" variant="outline" onClick={onCancel} data-testid="sheet-cancel">Cancel</Button>
+      <Button type="button" variant="ghost-muted" onClick={onCancel} data-testid="sheet-cancel">Cancel</Button>
       <Button type="submit" data-testid="sheet-approve">{approve}</Button>
     </div>
   </>

@@ -76,7 +76,7 @@ export function NewProject({ projects, busy, actions, onCancel, onCreated }: {
           {name.length > 0 && problem !== null && <div className="field-error" id="new-project-name-error">{problem}</div>}
         </div>
         <div className="modal-actions">
-          <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+          <Button type="button" variant="ghost-muted" disabled={busy} onClick={onCancel}>Cancel</Button>
           <Button type="submit" disabled={!canCreate} data-testid="new-continue">Create project</Button>
         </div>
       </form>

@@ -1152,8 +1152,8 @@ describe('file import', () => {
     expect(within(dialog).getByText('.env.local')).toBeTruthy()
     expect(within(dialog).getByRole('status').textContent).toBe('2 already exist')
     expect(within(dialog).getByRole('combobox', { name: 'Environment' }).textContent).toBe('staging')
-    expect(within(rowFor('PSQL_URL')).getByText('This secret already exists in staging and will be overwritten.')).toBeTruthy()
-    expect(within(rowFor('PIN')).getByText('This secret already exists in staging and will be overwritten.')).toBeTruthy()
+    expect(within(rowFor('PSQL_URL')).getByText('Conflict. The secret will be overwritten')).toBeTruthy()
+    expect(within(rowFor('PIN')).getByText('Conflict. The secret will be overwritten')).toBeTruthy()
     expect(within(rowFor('NEW_TOKEN')).queryByText(/will be overwritten/)).toBeNull()
     expect((within(rowFor('PSQL_URL')).getByLabelText('Value') as HTMLInputElement).type).toBe('password')
     expect(b.of('import_values')).toEqual([])
@@ -1162,7 +1162,7 @@ describe('file import', () => {
     await chooseAddEnvironment('prod')
     expect(within(dialog).getByRole('status').textContent).toBe('1 already exists')
     expect(within(rowFor('PIN')).queryByText(/will be overwritten/)).toBeNull()
-    expect(within(rowFor('PSQL_URL')).getByText('This secret already exists in prod and will be overwritten.')).toBeTruthy()
+    expect(within(rowFor('PSQL_URL')).getByText('Conflict. The secret will be overwritten')).toBeTruthy()
     fireEvent.change(within(rowFor('NEW_TOKEN')).getByLabelText('Name'), { target: { value: 'EDITED_TOKEN' } })
     fireEvent.change(within(rowFor('EDITED_TOKEN')).getByLabelText('Value'), { target: { value: '  edited exactly  ' } })
     fireEvent.click(within(rowFor('SKIP_ME')).getByRole('button', { name: 'Remove SKIP_ME from import' }))
@@ -1220,14 +1220,14 @@ describe('file import', () => {
     noSecrets(b)
   })
 
-  it('skips empty values while preserving whitespace, multiline drafts and last-value-wins parsing', async () => {
+  it('imports empty values while preserving whitespace, multiline drafts and last-value-wins parsing', async () => {
     const multiline = '  first line\nsecond line  '
     const b = setup(x => { x.importFile = { name: '.env', text: 'EMPTY=\nMULTILINE="  first line\nsecond line  "\nDUPLICATE=old\nDUPLICATE=" final "\nSPACES="   "' } })
     await waitFor(() => expect(header()).toBe('api'))
     const dialog = await openImport()
     expect(within(screen.getByRole('list', { name: 'Secrets to import' })).getAllByRole('listitem')).toHaveLength(4)
     expect((within(rowFor('EMPTY')).getByLabelText('Value') as HTMLInputElement).value).toBe('')
-    expect(within(rowFor('EMPTY')).getByText('This secret is empty. Add a value to import it.')).toBeTruthy()
+    expect(within(rowFor('EMPTY')).getByText('Empty secret')).toBeTruthy()
     const field = within(rowFor('MULTILINE')).getByLabelText('Value') as HTMLTextAreaElement
     expect(field.tagName).toBe('TEXTAREA')
     expect(field.value).toBe(multiline)
@@ -1236,68 +1236,57 @@ describe('file import', () => {
     fireEvent.click(within(rowFor('MULTILINE')).getByRole('button', { name: 'Hide value' }))
     expect(field.value).toBe(multiline)
     expect((within(rowFor('DUPLICATE')).getByLabelText('Value') as HTMLInputElement).value).toBe(' final ')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 3 secrets' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 4 secrets' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(b.of('import_values')).toEqual([{ call: 'import_values', projectId: API, env: 'staging', entries: [
-      { name: 'MULTILINE', value: multiline }, { name: 'DUPLICATE', value: ' final ' }, { name: 'SPACES', value: '   ' },
+      { name: 'EMPTY', value: '' }, { name: 'MULTILINE', value: multiline }, { name: 'DUPLICATE', value: ' final ' }, { name: 'SPACES', value: '   ' },
     ] }])
     expect(document.documentElement.outerHTML).not.toContain('first line')
     noSecrets(b)
   })
 
-  it('excludes empty existing secrets from the batch and does not claim they will be overwritten', async () => {
-    const b = setup(x => { x.importFile = { name: '.env', text: 'PSQL_URL=\nNEW_ONE=ready-to-import' } })
-    await waitFor(() => expect(header()).toBe('api'))
-    const dialog = await openImport()
-    const existing = structuredClone(b.projects.find(p => p.id === API)?.entries.find(e => e.env === 'staging' && e.name === 'PSQL_URL'))
-    expect(within(rowFor('PSQL_URL')).getByText('This secret is empty. Add a value to import it.')).toBeTruthy()
-    expect(within(rowFor('PSQL_URL')).queryByText(/will be overwritten/)).toBeNull()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 1 secret' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(b.of('import_values')).toEqual([{ call: 'import_values', projectId: API, env: 'staging', entries: [
-      { name: 'NEW_ONE', value: 'ready-to-import' },
-    ] }])
-    expect(b.projects.find(p => p.id === API)?.entries.find(e => e.env === 'staging' && e.name === 'PSQL_URL')).toEqual(existing)
-    noSecrets(b)
-  })
-
-  it('keeps empty rows editable and updates warnings, validation and the count as values change', async () => {
+  it('imports an all-empty batch and identifies the existing value it will clear', async () => {
     const b = setup(x => { x.importFile = { name: '.env', text: 'PSQL_URL=\nNEW_ONE=' } })
     await waitFor(() => expect(header()).toBe('api'))
     const dialog = await openImport()
-    const warning = 'This secret is empty. Add a value to import it.'
-    const firstRow = rowFor('PSQL_URL')
-    const secondRow = rowFor('NEW_ONE')
-    const firstValue = within(firstRow).getByLabelText('Value')
-    const secondValue = within(secondRow).getByLabelText('Value')
-    expect(within(dialog).getAllByText(warning)).toHaveLength(2)
-    expect(within(dialog).getByRole('status').textContent).toBe('2 empty')
-    expect(document.getElementById(firstValue.getAttribute('aria-describedby')!)?.textContent).toBe(warning)
-    expect((within(dialog).getByRole('button', { name: 'Import 0 secrets' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.submit(screen.getByTestId('import-form'))
-    expect(b.of('import_values')).toEqual([])
-    fireEvent.change(firstValue, { target: { value: 'filled-draft' } })
-    expect(within(dialog).getByRole('status').textContent).toBe('1 already exists, 1 empty')
-    expect(within(firstRow).queryByText(warning)).toBeNull()
-    expect(within(firstRow).getByText('This secret already exists in staging and will be overwritten.')).toBeTruthy()
-    expect((within(dialog).getByRole('button', { name: 'Import 1 secret' }) as HTMLButtonElement).disabled).toBe(false)
-    // A skipped placeholder must not block the nonempty rows, even after editing its name.
-    fireEvent.change(within(secondRow).getByLabelText('Name'), { target: { value: 'PSQL_URL' } })
-    expect(within(dialog).queryByText('This name appears more than once in the import')).toBeNull()
-    fireEvent.change(secondValue, { target: { value: 'second-draft' } })
-    expect(within(dialog).getByRole('status').textContent).toBe('2 already exist')
-    expect(within(dialog).getAllByText('This name appears more than once in the import')).toHaveLength(2)
-    expect((within(dialog).getByRole('button', { name: 'Import 2 secrets' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(secondValue, { target: { value: '' } })
-    expect(within(dialog).queryByText('This name appears more than once in the import')).toBeNull()
-    fireEvent.change(firstValue, { target: { value: '' } })
-    expect(within(dialog).queryByText(/will be overwritten/)).toBeNull()
-    expect((within(dialog).getByRole('button', { name: 'Import 0 secrets' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(firstValue, { target: { value: 'final-draft' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 1 secret' }))
+    const picker = within(dialog).getByRole('combobox', { name: 'Environment' })
+    expect((within(dialog).getByText('Environment', { selector: 'label' }) as HTMLLabelElement).control).toBe(picker)
+    const value = within(rowFor('PSQL_URL')).getByLabelText('Value')
+    expect(document.getElementById(value.getAttribute('aria-describedby')!)?.textContent)
+      .toBe('Conflict. The secret will be overwritten')
+    expect(within(rowFor('NEW_ONE')).getByText('Empty secret')).toBeTruthy()
+    expect(within(dialog).getByRole('status').textContent).toBe('1 already exists, 2 empty')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import 2 secrets' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(b.of('import_values')).toEqual([{ call: 'import_values', projectId: API, env: 'staging', entries: [
-      { name: 'PSQL_URL', value: 'final-draft' },
+      { name: 'PSQL_URL', value: '' }, { name: 'NEW_ONE', value: '' },
+    ] }])
+    noSecrets(b)
+  })
+
+  it('validates names on empty rows and updates warnings as the draft changes', async () => {
+    const b = setup(x => { x.importFile = { name: '.env', text: 'PSQL_URL=\nNEW_ONE=' } })
+    await waitFor(() => expect(header()).toBe('api'))
+    const dialog = await openImport()
+    fireEvent.change(within(rowFor('PSQL_URL')).getByLabelText('Value'), { target: { value: 'filled-draft' } })
+    expect(within(dialog).getByRole('status').textContent).toBe('1 already exists, 1 empty')
+    expect(within(rowFor('PSQL_URL')).getByText('Conflict. The secret will be overwritten')).toBeTruthy()
+
+    const name = within(rowFor('NEW_ONE')).getByLabelText('Name')
+    const submit = within(dialog).getByRole('button', { name: 'Import 2 secrets' }) as HTMLButtonElement
+    fireEvent.change(name, { target: { value: '' } })
+    expect(within(dialog).getByText('Enter a name')).toBeTruthy()
+    expect(submit.disabled).toBe(true)
+    fireEvent.change(name, { target: { value: 'PSQL_URL' } })
+    expect(within(dialog).getAllByText('This name appears more than once in the import')).toHaveLength(2)
+    expect(submit.disabled).toBe(true)
+    fireEvent.submit(screen.getByTestId('import-form'))
+    expect(b.of('import_values')).toEqual([])
+    fireEvent.change(name, { target: { value: 'RENAMED' } })
+    fireEvent.click(submit)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(b.of('import_values')).toEqual([{ call: 'import_values', projectId: API, env: 'staging', entries: [
+      { name: 'PSQL_URL', value: 'filled-draft' }, { name: 'RENAMED', value: '' },
     ] }])
     noSecrets(b)
   })

@@ -107,7 +107,7 @@ export function ProjectSettings({ project, projects, busy, actions, onClose }: {
                           <Input id={`settings-env-name-${e.name}`} autoFocus disabled={busy} value={renaming.to} onChange={ev => setRenaming({ from: e.name, to: ev.target.value })} {...plainInput} aria-label="New name"
                             aria-invalid={renameProblem !== null} aria-describedby={renameProblem !== null ? renameErrorId : undefined} />
                           <Button type="submit" disabled={busy || renameProblem !== null || renaming.to.trim() === e.name}>Rename</Button>
-                          <Button type="button" variant="ghost" disabled={busy} onClick={() => { setRenaming(null); setRestoreFocus(`rename:${e.name}`) }}>Cancel</Button>
+                          <Button type="button" variant="ghost-muted" disabled={busy} onClick={() => { setRenaming(null); setRestoreFocus(`rename:${e.name}`) }}>Cancel</Button>
                         </form>
                         {renameProblem !== null && <div className="field-error" id={renameErrorId}>{renameProblem}</div>}
                         </div>
@@ -181,7 +181,7 @@ function InjectAs({ env, value, busy, onSave, onCancel }: { env: string; value: 
       <Input id={inputId} autoFocus disabled={busy} className="mono" placeholder="APP_ENV" value={v} onChange={e => setV(e.target.value)} {...plainInput} aria-label={`Variable for ${env}`}
         aria-invalid={bad} aria-describedby={bad ? errorId : hintId} />
       <Button type="submit" disabled={busy || bad}>Save</Button>
-      <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+      <Button type="button" variant="ghost-muted" disabled={busy} onClick={onCancel}>Cancel</Button>
     </form>
     <p className="field-hint" id={hintId}>Commands receive <code>{t.length > 0 && !bad ? t : 'APP_ENV'}={env}</code>. Leave blank to stop passing this variable.</p>
     {bad && <div className="field-error" id={errorId}>Use letters, digits and underscores; start with a letter or underscore.</div>}
