@@ -1,21 +1,33 @@
 import Darwin
 import Foundation
+import Security
 
-/// The `se-agree` launcher check (ARCHITECTURE §12.1), run before anything else: before the request is read, the key
-/// blob loaded or any UI shown. The helper reads its parent with the same kernel calls as `peer` and requires:
+/// The `se-agree` launcher check (ARCHITECTURE §12.1, docs/electron-app.md §5.1), run before anything else: before
+/// the request is read, the key blob loaded or any UI shown. The helper reads its parent with the same kernel calls as
+/// `peer` and requires:
 ///
 /// - the parent's uniqueid equals the helper's own puniqueid: it is the process that started the helper, not a
 ///   successor that inherited the pid or a process that adopted it;
-/// - the parent runs as this user, and its environment is readable and has no `NODE_OPTIONS` and no `DYLD_*`
-///   variable (both inject code into node; the agent always runs with the allow-listed helperEnv());
-/// - its argv is exactly `NODE ENTRY` where ENTRY is absolute and its realpath is the agent entry of the helper's own
-///   installation, derived from the helper's own realpath (never from input):
-///     `<root>/node_modules/@load-secrets/darwin-<arch>/bin/` → `<root>/dist/agent/main.js`, or hoisted
-///     `<prefix>/node_modules/@load-secrets/darwin-<arch>/bin/` → `<prefix>/node_modules/load-secrets/dist/agent/main.js`;
-///     the dev build `<repo>/native/helper/bin/` → `<repo>/dist/agent/main.js`, or `NODE --import LOADER
-///     <repo>/src/agent/main.ts` where LOADER (a path or a file: URL) is `<repo>/node_modules/tsx/dist/loader.mjs`
-///     (what src/agent/client.ts spawns; the only accepted flags, dev only);
-/// - the parent is still the same process image (uniqueid and pidversion) after its arguments were read.
+/// - the parent runs as this user, and its whole environment area is readable and passes EnvironmentRules for the
+///   installation: never a `NODE_*` (NODE_OPTIONS, NODE_COMPILE_CACHE, …) or `DYLD_*` variable, and in a release
+///   exactly the names the agent is started with (the agent always runs with the allow-listed helperEnv()). The area
+///   is read whole or not at all (PeerIdentity.procArgs `.whole`): one larger than kern.argmax (a read would return
+///   only its last bytes, which can be made to read as a forged command line), or a read of another size than the
+///   kernel reported, is refused;
+/// - its command line is the agent of the helper's own installation (Installation.swift), derived from the helper's
+///   own real path (never from input):
+///     release, `BUNDLE/Contents/Helpers/` → argv exactly `NODE BUNDLE/Contents/Resources/cli/dist/agent/main.js`,
+///     argv[1] byte for byte (what the CLI and the app pass: a real path) and with no link on its path now; the
+///     parent's executable (proc_pidpath, real path) is `BUNDLE/Contents/Helpers/node`; the running parent is valid
+///     against TEAM and `com.load-secrets.node` (CodeSigning.validGuest: CS_VALID, CS_RUNTIME, not CS_DEBUGGED,
+///     entitlements exactly CodeSigning.nodeEntitlements); and BUNDLE on disk passes a strict static validation
+///     against TEAM and `com.load-secrets.app` (CodeSigning.staticFlags: every sealed resource, Resources/cli
+///     included). A helper built without TEAM refuses;
+///     the dev build `<repo>/native/helper/bin/` (never in the release flavour) → `NODE <repo>/dist/agent/main.js`,
+///     or `NODE --import LOADER <repo>/src/agent/main.ts` where LOADER (a path or a file: URL) is
+///     `<repo>/node_modules/tsx/dist/loader.mjs` (what src/agent/client.ts spawns; the only accepted flags, dev
+///     only), compared by real path, on any node;
+/// - the parent is still the same process image (uniqueid and pidversion, and the same executable) after these reads.
 ///
 /// This keeps other code from using *our* helper to put a convincing panel in front of a Touch ID whose result
 /// unlocks the vault. It is not a wall: the key blob in the vault file is usable by any process of this user, so code
@@ -24,37 +36,6 @@ enum LauncherCheck {
     struct Outcome {
         let ok: Bool
         let why: String?
-    }
-
-    #if arch(arm64)
-    static let packageDir = "darwin-arm64"
-    #else
-    static let packageDir = "darwin-x64"
-    #endif
-
-    /// The command lines the parent may have: `NODE <one of js>`, or (dev build) `NODE --import <loader> <ts>`.
-    struct Entries: Equatable {
-        var js: [String]
-        var ts: String?
-        var loader: String?
-    }
-
-    /// Derived from the helper's real path only.
-    static func entries(forHelperAt helper: String) -> Entries? {
-        let bin = (helper as NSString).deletingLastPathComponent
-        let package = "/node_modules/@load-secrets/\(packageDir)/bin"
-        if bin.hasSuffix(package) {
-            let root = String(bin.dropLast(package.count))
-            return Entries(js: [root + "/dist/agent/main.js", root + "/node_modules/load-secrets/dist/agent/main.js"],
-                           ts: nil, loader: nil)
-        }
-        let dev = "/native/helper/bin"
-        if bin.hasSuffix(dev) {
-            let repo = String(bin.dropLast(dev.count))
-            return Entries(js: [repo + "/dist/agent/main.js"], ts: repo + "/src/agent/main.ts",
-                           loader: repo + "/node_modules/tsx/dist/loader.mjs")
-        }
-        return nil
     }
 
     private static func refuse(_ why: String) -> Outcome { Outcome(ok: false, why: why) }
@@ -72,46 +53,85 @@ enum LauncherCheck {
         guard let exe = PeerIdentity.path(getpid()), let helper = realPath(exe) else {
             return refuse("cannot read the helper's own path")
         }
-        guard let entries = entries(forHelperAt: helper) else {
+        guard let installation = Installation.of(helper: helper) else {
             return refuse("this helper is not inside a load-secrets installation (\(helper))")
         }
-
-        var nodeOptions = false
-        var dyld = false
-        let (read, e) = PeerIdentity.procArgs(me.ppid) { env in
-            if env.starts(with: "NODE_OPTIONS=".utf8) || env.elementsEqual("NODE_OPTIONS".utf8) { nodeOptions = true }
-            if env.starts(with: "DYLD_".utf8) { dyld = true }
+        var team: String?
+        if case .release = installation {
+            team = CodeSigning.team
+            if team == nil {
+                return refuse("this helper was built without a Team ID (ad hoc), so it cannot verify the agent's node")
+            }
         }
-        guard let args = read else { return refuse("cannot read the parent's command line (errno \(e))") }
+
+        var scan = EnvironmentRules.Scan(EnvironmentRules.agent(installation))
+        let (read, e) = PeerIdentity.procArgs(me.ppid, onEnv: { scan.add($0, trailing: false) },
+                                              onTrailing: { scan.add($0, trailing: true) })
+        guard let args = read else { return refuse(PeerIdentity.unreadableWhy(e)) }
         guard args.envCount > 0 else { return refuse("the parent's environment cannot be read") }
-        if nodeOptions { return refuse("NODE_OPTIONS is set in the parent's environment") }
-        if dyld { return refuse("a DYLD_ variable is set in the parent's environment") }
+        if let why = scan.problem { return refuse(why) }
 
         let argv = args.argv
-        guard args.argc == argv.count, argv.allSatisfy({ $0.utf8.count < PeerIdentity.maxStringBytes }) else {
+        guard args.complete, args.argc == argv.count, argv.allSatisfy({ $0.utf8.count < PeerIdentity.maxStringBytes }) else {
             return refuse("the parent's command line is not `node <agent entry>`")
         }
-        switch argv.count {
-        case 2:
-            guard sameFile(argv[1], entries.js) else {
-                return refuse("the parent does not run the load-secrets agent of this installation")
+        if let why = commandLineProblem(argv, installation: installation) { return refuse(why) }
+
+        var parentExecutable: String?
+        if case .release(let bundle) = installation, let team {
+            guard let path = PeerIdentity.path(me.ppid), let real = realPath(path),
+                  real == realPath(Installation.node(bundle)) else {
+                return refuse("the parent is not the node of this installation")
             }
-        case 4 where argv[1] == "--import" && entries.ts != nil && entries.loader != nil:
-            guard let loader = loaderPath(argv[2]), sameFile(loader, [entries.loader!]) else {
-                return refuse("the parent imports a loader other than this repository's tsx")
+            parentExecutable = real
+            guard let requirement = CodeSigning.requirement(identifier: Installation.nodeIdentifier, team: team) else {
+                return refuse("cannot build the code requirement for the agent's node")
             }
-            guard sameFile(argv[3], [entries.ts!]) else {
-                return refuse("the parent does not run the load-secrets agent of this installation")
+            guard let before = try? PeerIdentity.info(me.ppid), before.uniqueid == parent.uniqueid,
+                  before.pidversion == parent.pidversion,
+                  CodeSigning.validGuest(.pid(me.ppid), requirement: requirement, entitlements: CodeSigning.nodeEntitlements) != nil else {
+                return refuse("the parent's node is not validly signed by this installation's team")
             }
-        default:
-            return refuse("the parent's command line is not `node <agent entry>`")
+            guard CodeSigning.bundleValid(bundle, team: team) else {
+                return refuse("this installation's bundle does not pass a strict validation against its team")
+            }
         }
 
         guard let again = try? PeerIdentity.info(me.ppid), again.uniqueid == parent.uniqueid,
               again.pidversion == parent.pidversion else {
             return refuse("the parent process changed while it was being checked")
         }
+        if let parentExecutable {
+            guard let path = PeerIdentity.path(me.ppid), realPath(path) == parentExecutable else {
+                return refuse("the parent process changed while it was being checked")
+            }
+        }
         return Outcome(ok: true, why: nil)
+    }
+
+    /// nil when `argv` (complete, each bounded) is the agent command line of `installation`; else why not.
+    static func commandLineProblem(_ argv: [String], installation: Installation) -> String? {
+        let wrong = "the parent's command line is not `node <agent entry>`"
+        let other = "the parent does not run the load-secrets agent of this installation"
+        switch installation {
+        case .release(let bundle):
+            guard argv.count == 2 else { return wrong }
+            let entry = Installation.agentEntry(bundle)
+            let exact = argv[1].utf8.elementsEqual(entry.utf8) && realPath(entry)?.utf8.elementsEqual(entry.utf8) == true
+            return exact ? nil : other
+        case .development(let repo):
+            switch argv.count {
+            case 2:
+                return sameFile(argv[1], [Installation.devAgentEntry(repo)]) ? nil : other
+            case 4 where argv[1] == "--import":
+                guard let loader = loaderPath(argv[2]), sameFile(loader, [Installation.devLoader(repo)]) else {
+                    return "the parent imports a loader other than this repository's tsx"
+                }
+                return sameFile(argv[3], [Installation.devAgentSource(repo)]) ? nil : other
+            default:
+                return wrong
+            }
+        }
     }
 
     /// `arg` is absolute and has the realpath of one of `candidates` (each realpath'd; a missing one never matches).

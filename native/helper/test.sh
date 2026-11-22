@@ -7,6 +7,16 @@
 # ever gets a bogus key blob, rejected before any UI, or is refused by the launcher check), never touches the general
 # pasteboard (copy goes to a private named pasteboard). Every process it starts is killed before it exits.
 # Needs node >= 18 and python3 on PATH. Exit status: 0 when every check passed.
+#
+# The release trust rules (docs/electron-app.md §5) need a Team ID, which an ad hoc build does not have. When swiftc
+# and the sources are next to this script, four variants (-Onone, host arch) are compiled into the temporary directory
+# in the background: TEAM (the fake Team ID TESTTEAM00) in the dev flavour and in the release flavour (-D LS_RELEASE,
+# what build-app.mjs bundles), both also given a dev window pin, which they must ignore; and the dev flavour without
+# TEAM, with the pin (the ad hoc dev window of §8.2) and without. The release launcher check and window attestation
+# reach the code-signing step and refuse there (nothing here is signed by that team). The pin is the CDHash of a
+# fixture bundle signed as the ad hoc dev app is (com.load-secrets.app.dev, hardened runtime,
+# packaging/entitlements/app-dev-adhoc.plist; a C program that only connects to a socket and waits, never a window),
+# so the pin variant's attestation is also checked end to end. LSH_SKIP_TEAM_BUILD=1 skips the variants.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -18,10 +28,6 @@ fi
 HELPER="$(cd "$(dirname "$HELPER")" && pwd)/$(basename "$HELPER")"
 command -v node >/dev/null || { echo "node is required" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
-case "$(uname -m)" in
-  arm64) PKG_ARCH=arm64; OTHER_PKG_ARCH=x64 ;;
-  *) PKG_ARCH=x64; OTHER_PKG_ARCH=arm64 ;;
-esac
 
 # Short path: Unix socket paths are limited to 104 bytes.
 TMP="$(mktemp -d /tmp/lshXXXXXX)"
@@ -33,6 +39,94 @@ cleanup() {
   rm -rf "$TMP"
 }
 trap cleanup EXIT
+
+# The pin fixture: Contents/MacOS/Electron connects to $LSH_SOCK, writes a line and waits for a signal. Its CDHash is
+# PIN; without cc, codesign or the plist, a fixed PIN stands in and the end-to-end pin checks are skipped.
+PIN="0123456789abcdef0123456789abcdef01234567"
+PIN_FIXTURE=""
+ADHOC_ENTITLEMENTS="$HERE/../../packaging/entitlements/app-dev-adhoc.plist"
+if command -v cc >/dev/null && [ -f "$ADHOC_ENTITLEMENTS" ]; then
+  fixture="$TMP/pin-fixture/Load Secrets Dev.app"
+  mkdir -p "$fixture/Contents/MacOS" "$fixture/Contents/Resources"
+  cat >"$TMP/pin-window.c" <<'C'
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+int main(void) {
+  const char *path = getenv("LSH_SOCK");
+  struct sockaddr_un addr = { .sun_family = AF_UNIX };
+  if (path == NULL || strlen(path) >= sizeof addr.sun_path) return 2;
+  strcpy(addr.sun_path, path);
+  int s = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (s < 0 || connect(s, (struct sockaddr *)&addr, sizeof addr) != 0 || write(s, "hi\n", 3) != 3) return 1;
+  for (;;) pause();
+}
+C
+  cat >"$fixture/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>Electron</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.load-secrets.app.dev</string>
+	<key>CFBundleName</key>
+	<string>Load Secrets Dev</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+</dict>
+</plist>
+PLIST
+  printf 'sealed\n' >"$fixture/Contents/Resources/sealed.txt"
+  if cc -o "$fixture/Contents/MacOS/Electron" "$TMP/pin-window.c" \
+    && codesign --force --sign - --options runtime --entitlements "$ADHOC_ENTITLEMENTS" "$fixture" 2>/dev/null; then
+    fixture_pin="$(codesign -dvvv "$fixture" 2>&1 | sed -n 's/^CDHash=//p')"
+    if [[ "$fixture_pin" =~ ^[0-9a-f]{40}$ ]]; then PIN="$fixture_pin"; PIN_FIXTURE="$fixture"; fi
+  fi
+fi
+
+TEAM_HELPER=""
+TEAM_RELEASE_HELPER=""
+PIN_HELPER=""
+NOPIN_HELPER=""
+TEAM_BUILD_PID=""
+TEAM_RELEASE_BUILD_PID=""
+PIN_BUILD_PID=""
+NOPIN_BUILD_PID=""
+if [ "${LSH_SKIP_TEAM_BUILD:-}" != 1 ] && command -v swiftc >/dev/null && [ -d "$HERE/Sources" ]; then
+  mkdir -p "$TMP/team-src"
+  for f in "$HERE"/Sources/*.swift; do [ "$(basename "$f")" = SigningTeam.swift ] || cp "$f" "$TMP/team-src/"; done
+  # signing_team <file> <team literal> <pin literal>: a SigningTeam.swift as build.sh writes it.
+  signing_team() {
+    printf 'enum SigningTeam {\n    static let team: String? = %s\n    static let devWindowCDHash: String? = %s\n}\n' "$2" "$3" >"$1"
+  }
+  signing_team "$TMP/signing-team.swift" '"TESTTEAM00"' "\"$PIN\""
+  signing_team "$TMP/signing-pin.swift" nil "\"$PIN\""
+  signing_team "$TMP/signing-nopin.swift" nil nil
+  # team_build <output> <log> <SigningTeam.swift> [swiftc flags…]
+  team_build() {
+    local out="$1" log="$2" signing="$3"; shift 3
+    swiftc -Onone -swift-version 6 -target "$(uname -m)-apple-macos13.0" -module-name LoadSecretsHelper "$@" \
+      -module-cache-path "$out-mc" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$HERE/Info.plist" \
+      -o "$out" "$TMP"/team-src/*.swift "$signing" >"$log" 2>&1
+  }
+  TEAM_HELPER="$TMP/team-helper"
+  TEAM_RELEASE_HELPER="$TMP/team-release-helper"
+  PIN_HELPER="$TMP/pin-helper"
+  NOPIN_HELPER="$TMP/nopin-helper"
+  team_build "$TEAM_HELPER" "$TMP/team-build.log" "$TMP/signing-team.swift" &
+  TEAM_BUILD_PID=$!
+  team_build "$TEAM_RELEASE_HELPER" "$TMP/team-release-build.log" "$TMP/signing-team.swift" -D LS_RELEASE &
+  TEAM_RELEASE_BUILD_PID=$!
+  team_build "$PIN_HELPER" "$TMP/pin-build.log" "$TMP/signing-pin.swift" &
+  PIN_BUILD_PID=$!
+  team_build "$NOPIN_HELPER" "$TMP/nopin-build.log" "$TMP/signing-nopin.swift" &
+  NOPIN_BUILD_PID=$!
+  BG_PIDS+=("$TEAM_BUILD_PID" "$TEAM_RELEASE_BUILD_PID" "$PIN_BUILD_PID" "$NOPIN_BUILD_PID")
+fi
 
 PASS=0
 FAIL=0
@@ -613,53 +707,205 @@ JS
 node_checks watchpid "$TMP/watchpid.mjs" "$HELPER" "$TMP"
 
 echo "# launcher check (se-agree and launcher-check): only the load-secrets agent of the helper's own installation"
-# layout <dir> <helper-dir> <entry-dir>: a copy of the helper in <helper-dir> and the agent stand-in at <entry-dir>/main.js
-# (it runs LSH_HELPER LSH_SUB with LSH_REQ_FILE on stdin and prints the answer).
+# layout <helper-dir> <entry-dir>: a copy of the helper in <helper-dir> and the agent stand-in at <entry-dir>/main.js
+# (it runs LSH_HELPER LSH_SUB with LSH_REQ_FILE on stdin and prints the answer; without LSH_HELPER, the helper and
+# subcommand of lsh.json next to it, so that its environment can be exactly the agent's).
 cat >"$TMP/main.js" <<'JS'
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
-const input = process.env.LSH_REQ_FILE ? fs.readFileSync(process.env.LSH_REQ_FILE) : "{}";
+const e = process.env;
+const cfg = e.LSH_HELPER ? { helper: e.LSH_HELPER, sub: e.LSH_SUB, req: e.LSH_REQ_FILE } : JSON.parse(fs.readFileSync(require("node:path").join(__dirname, "lsh.json"), "utf8"));
+const input = cfg.req ? fs.readFileSync(cfg.req) : "{}";
 // LSH_VIA_SHELL: through a shell that stays the helper's parent (a compound command, so it does not exec the helper).
-const via = process.env.LSH_VIA_SHELL ? ["/bin/sh", ["-c", '"$0" "$1"; status=$?; exit $status', process.env.LSH_HELPER, process.env.LSH_SUB]] : [process.env.LSH_HELPER, [process.env.LSH_SUB]];
+const via = e.LSH_VIA_SHELL ? ["/bin/sh", ["-c", '"$0" "$1"; status=$?; exit $status', cfg.helper, cfg.sub]] : [cfg.helper, [cfg.sub]];
 const r = spawnSync(via[0], via[1], { input });
 process.stdout.write(r.stdout);
 process.stderr.write(r.stderr);
 JS
 make_layout() {
-  mkdir -p "$2" "$3"
-  cp "$HELPER" "$2/load-secrets-helper"
-  cp "$TMP/main.js" "$3/main.js"
+  mkdir -p "$1" "$2"
+  cp "${3:-$HELPER}" "$1/load-secrets-helper"
+  cp "$TMP/main.js" "$2/main.js"
 }
-L="$TMP/l"
-make_layout "$L" "$L/repo/native/helper/bin" "$L/repo/dist/agent"
+# Real paths throughout (/tmp is a link): the release entry is compared byte for byte with BUNDLE's real path.
+L="$(cd "$TMP" && pwd -P)/l"
+make_layout "$L/repo/native/helper/bin" "$L/repo/dist/agent"
 mkdir -p "$L/repo/src/agent" "$L/repo/node_modules/tsx/dist"
 cp "$TMP/main.js" "$L/repo/src/agent/main.ts"
 cp "$TMP/main.js" "$L/repo/dist/agent/other.js"
 printf 'export {}\n' >"$L/repo/node_modules/tsx/dist/loader.mjs"
 printf 'export {}\n' >"$L/evil-loader.mjs"
-make_layout "$L" "$L/pkg/node_modules/@load-secrets/darwin-$PKG_ARCH/bin" "$L/pkg/dist/agent"
-mkdir -p "$L/pkg/src/agent" && cp "$TMP/main.js" "$L/pkg/src/agent/main.ts"
-make_layout "$L" "$L/prefix/node_modules/@load-secrets/darwin-$PKG_ARCH/bin" "$L/prefix/node_modules/load-secrets/dist/agent"
-make_layout "$L" "$L/wrongarch/node_modules/@load-secrets/darwin-$OTHER_PKG_ARCH/bin" "$L/wrongarch/dist/agent"
-make_layout "$L" "$L/nowhere/bin" "$L/nowhere/dist/agent"
+# The release layout (§3): BUNDLE/Contents/Helpers/{load-secrets-helper,node}, Resources/cli/dist/agent/main.js.
+APPDIR="$L/rel/Applications/Load Secrets.app"
+make_layout "$APPDIR/Contents/Helpers" "$APPDIR/Contents/Resources/cli/dist/agent"
+ln -s "$(command -v node)" "$APPDIR/Contents/Helpers/node"
+REL="$APPDIR/Contents/Helpers/load-secrets-helper"
+REL_ENTRY="$APPDIR/Contents/Resources/cli/dist/agent/main.js"
+# Old npm package layouts (0.4) are no installation any more.
+make_layout "$L/pkg/node_modules/@load-secrets/darwin-arm64/bin" "$L/pkg/dist/agent"
+make_layout "$L/renamed/Load Secrets 2.app/Contents/Helpers" "$L/renamed/Load Secrets 2.app/Contents/Resources/cli/dist/agent"
+make_layout "$L/nowhere/bin" "$L/nowhere/dist/agent"
 mkdir -p "$L/linked/native/helper/bin" "$L/linked/dist/agent"
 ln -s "$L/repo/native/helper/bin/load-secrets-helper" "$L/linked/native/helper/bin/load-secrets-helper"
 cp "$TMP/main.js" "$L/linked/dist/agent/main.js"
 ln -s "$L/repo/dist/agent/main.js" "$L/entry-link.js"
+ln -s "$REL_ENTRY" "$L/rel-entry-link.js"
 DEV="$L/repo/native/helper/bin/load-secrets-helper"
 
+# envexec <NAME=VALUE…> -- <exe> <args…>: exec exe with exactly that envp, empty strings included (env(1) cannot
+# pass an empty string). An empty string in envp hides what follows from a reader that stops there; getenv does not.
+ENVEXEC=""
+if command -v cc >/dev/null; then
+  cat >"$TMP/envexec.c" <<'C'
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  int i = 1;
+  while (i < argc && strcmp(argv[i], "--") != 0) i++;
+  if (i + 1 >= argc) return 64;
+  argv[i] = NULL;
+  execve(argv[i + 1], argv + i + 1, argv + 1);
+  return 127;
+}
+C
+  cc -o "$TMP/envexec" "$TMP/envexec.c" && ENVEXEC="$TMP/envexec"
+fi
+# Areas larger than kern.argmax. exec checks only argv and envp against ARG_MAX (counting 8 bytes more a string);
+# the exec path (padded to 8 bytes) and the kernel's apple strings come on top, so the whole KERN_PROCARGS2 area can
+# be a few hundred bytes larger than kern.argmax. A read of kern.argmax bytes then succeeds and returns argc followed
+# by the LAST kern.argmax - 4 bytes of the strings: the exec path, argv and the first variables are silently dropped,
+# and the parse starts inside some string.
+#
+# fillexec <mode> <exe> <argv…> -- <envp…>: execve exe with exactly that argv and envp, where the one envp string
+# `LSH_FILL=` gets a value of x's sized by <mode> (the apple strings' length is measured on fillexec's own area):
+#   fit   the area ends about 4 KiB under kern.argmax: it is read whole;
+#   over  the area is larger than kern.argmax by just enough that such a read starts in the middle of the envp string
+#         `LSH_LAND=…`: its rest reads as the exec path, the next argc strings as argv, then the environment. The real
+#         argv and every string before LSH_LAND are what is dropped.
+# standin: the agent stand-in for such areas (node 24 overflows its stack at startup with ~1 MB of environment).
+# Started as `node <entry>`, it runs LSH_HELPER LSH_SUB with LSH_REQ_FILE (or nothing) on stdin and a small
+# environment, and exits with its status; when getenv finds NODE_COMPILE_CACHE it creates that directory, as node does.
+FILLEXEC=""
+STANDIN=""
+if command -v cc >/dev/null; then
+  cat >"$TMP/standin.c" <<'C'
+#include <fcntl.h>
+#include <spawn.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+int main(void) {
+  const char *helper = getenv("LSH_HELPER"), *sub = getenv("LSH_SUB"), *req = getenv("LSH_REQ_FILE");
+  const char *cc = getenv("NODE_COMPILE_CACHE");
+  if (cc != NULL) mkdir(cc, 0700);
+  if (helper == NULL || sub == NULL) return 64;
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_addopen(&fa, 0, req != NULL && *req ? req : "/dev/null", O_RDONLY, 0);
+  char *av[] = { (char *)helper, (char *)sub, NULL };
+  char *env[] = { "PATH=/usr/bin:/bin", NULL };
+  pid_t pid;
+  if (posix_spawn(&pid, helper, &fa, NULL, av, env) != 0) return 126;
+  int st;
+  if (waitpid(pid, &st, 0) < 0) return 125;
+  return WIFEXITED(st) ? WEXITSTATUS(st) : 124;
+}
+C
+  cc -o "$TMP/standin" "$TMP/standin.c" && STANDIN="$TMP/standin"
+  cat >"$TMP/fillexec.c" <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/sysctl.h>
+static long sz(const char *s) { return (long)strlen(s) + 1; }
+static long pad8(long n) { return (n + 7) & ~7L; }
+/* The length of this process's own apple strings (and the padding around them): its area after envp. */
+static long own_apple(void) {
+  int mib[3] = { CTL_KERN, KERN_PROCARGS2, getpid() };
+  size_t want = 0;
+  if (sysctl(mib, 3, NULL, &want, NULL, 0) != 0 || want < 8) return -1;
+  char *b = calloc(want, 1);
+  size_t got = want;
+  if (b == NULL || sysctl(mib, 3, b, &got, NULL, 0) != 0 || got != want) return -1;
+  int argc = *(int *)b;
+  size_t i = 4;
+  i += strlen(b + i) + 1;
+  while (i < got && b[i] == 0) i++;
+  for (int k = 0; k < argc && i < got; k++) i += strlen(b + i) + 1;
+  while (i < got && b[i] != 0) i += strlen(b + i) + 1;
+  long n = (long)(got - i);
+  free(b);
+  return n;
+}
+int main(int argc, char **argv) {
+  if (argc < 5) return 64;
+  int over = strcmp(argv[1], "over") == 0;
+  if (!over && strcmp(argv[1], "fit") != 0) return 64;
+  char *exe = argv[2];
+  int sep = 3;
+  while (sep < argc && strcmp(argv[sep], "--") != 0) sep++;
+  if (sep + 1 >= argc) return 64;
+  argv[sep] = NULL;
+  char **av = argv + 3, **envp = argv + sep + 1;
+  int mib[2] = { CTL_KERN, KERN_ARGMAX }, argmax = 0;
+  size_t len = sizeof argmax;
+  if (sysctl(mib, 2, &argmax, &len, NULL, 0) != 0) return 65;
+  long apple = own_apple();
+  if (apple < 0) return 65;
+  long strings = 0, land = -1;   /* argv and envp without the filler; where LSH_LAND starts */
+  int fill = -1;
+  for (char **a = av; *a; a++) strings += sz(*a);
+  for (int i = 0; envp[i]; i++) {
+    if (strcmp(envp[i], "LSH_FILL=") == 0) { fill = i; continue; }
+    if (strncmp(envp[i], "LSH_LAND=", 9) == 0) land = strings + sz(envp[i]) / 2;
+    strings += sz(envp[i]);
+  }
+  if (fill < 0 || (over && land < 0)) return 64;
+  /* The area's strings: the exec path, argv, envp, then the apple strings. A read of argmax bytes covers its last
+     argmax - 4 bytes; over: make that window start at LSH_LAND's middle. */
+  long path = pad8(sz(exe));
+  long total = over ? path + land + argmax - 4 : argmax - 4096;
+  long n = total - path - strings - apple - sz("LSH_FILL=");
+  if (n < 0) return 66;
+  char *s = malloc((size_t)n + 10);
+  if (s == NULL) return 67;
+  memcpy(s, "LSH_FILL=", 9);
+  memset(s + 9, 'x', (size_t)n);
+  s[9 + n] = 0;
+  envp[fill] = s;
+  execve(exe, av, envp);
+  perror("fillexec: execve");
+  return 127;
+}
+C
+  cc -o "$TMP/fillexec" "$TMP/fillexec.c" && FILLEXEC="$TMP/fillexec"
+fi
+
 # agent <helper> <sub> <request-file|-> <env assignments…> -- <node args…>  → OUT, ERR, CODE (a clean environment).
+# AGENT_NODE (default: node on PATH) is the parent's executable.
 agent() {
   local helper="$1" sub="$2" req="$3"; shift 3
   local envs=()
   while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do envs+=("$1"); shift; done
   shift
-  OUT="$(env -i PATH="$PATH" HOME="$HOME" LSH_HELPER="$helper" LSH_SUB="$sub" LSH_REQ_FILE="${req#-}" "${envs[@]+"${envs[@]}"}" node "$@" 2>"$TMP/stderr")"
+  OUT="$(env -i PATH="$PATH" HOME="$HOME" LSH_HELPER="$helper" LSH_SUB="$sub" LSH_REQ_FILE="${req#-}" "${envs[@]+"${envs[@]}"}" "${AGENT_NODE:-node}" "$@" 2>"$TMP/stderr")"
   CODE=$?
   ERR="$(cat "$TMP/stderr")"
 }
+# exact_agent <envp…> -- <node args…>  → OUT, ERR, CODE: AGENT_NODE (an absolute path; default node on PATH) with
+# exactly that envp, through envexec.
+exact_agent() {
+  OUT="$("$ENVEXEC" "$@" 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+}
 accepted() { check "$1 → accepted" "keys(r) === 'type,ok,why' && r.type === 'launcher' && r.ok === true && r.why === null"; }
 refused() { check "$1 → refused" "keys(r) === 'type,ok,why' && r.type === 'launcher' && r.ok === false && typeof r.why === 'string' && r.why.length > 0"; }
+# refused_why <description> <substring of why>
+refused_why() { check "$1 → refused ($2)" "r.type === 'launcher' && r.ok === false && r.why.includes($(node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' -- "$2"))"; }
+NODE_BIN="$(command -v node)"
+# What src/agent/client.ts agentEnv() and src/app/main/agent-start.ts agentEnvironment() start the agent with.
+AGENT_ENV=(PATH="$PATH" HOME="$HOME" USER=u LOGNAME=u SHELL=/bin/zsh TMPDIR=/tmp/ LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+  LC_CTYPE=UTF-8 LOAD_SECRETS_HOME=/tmp/lsh-home LOAD_SECRETS_AGENT_ORIGIN=gui LOAD_SECRETS_HELPER=none)
 
 call launcher-check '{}'
 refused "launcher-check run from bash"
@@ -668,30 +914,622 @@ agent "$DEV" launcher-check - -- --import "file://$L/repo/node_modules/tsx/dist/
 accepted "dev build: node --import file://<repo>/node_modules/tsx/dist/loader.mjs <repo>/src/agent/main.ts"
 agent "$DEV" launcher-check - -- --import "$L/repo/node_modules/tsx/dist/loader.mjs" "$L/repo/src/agent/main.ts"
 accepted "dev build: the loader as a path"
-agent "$L/pkg/node_modules/@load-secrets/darwin-$PKG_ARCH/bin/load-secrets-helper" launcher-check - -- "$L/pkg/dist/agent/main.js"
-accepted "package: <root>/node_modules/@load-secrets/darwin-$PKG_ARCH/bin → <root>/dist/agent/main.js"
-agent "$L/prefix/node_modules/@load-secrets/darwin-$PKG_ARCH/bin/load-secrets-helper" launcher-check - -- "$L/prefix/node_modules/load-secrets/dist/agent/main.js"
-accepted "hoisted: <prefix>/node_modules/@load-secrets/… → <prefix>/node_modules/load-secrets/dist/agent/main.js"
-agent "$DEV" launcher-check - -- "$L/entry-link.js";                       accepted "the entry through a symlink (its realpath is the agent entry)"
-agent "$DEV" launcher-check - NODE_OPTIONS=--no-warnings -- "$L/repo/dist/agent/main.js";  refused "NODE_OPTIONS set in the agent's environment"
-agent "$DEV" launcher-check - NODE_OPTIONS= -- "$L/repo/dist/agent/main.js";               refused "NODE_OPTIONS set, even empty"
-agent "$DEV" launcher-check - DYLD_INSERT_LIBRARIES= -- "$L/repo/dist/agent/main.js";      refused "a DYLD_ variable in the agent's environment"
+agent "$DEV" launcher-check - -- "$L/entry-link.js";                       accepted "dev build: the entry through a symlink (compared by real path)"
+agent "$DEV" launcher-check - NODE_OPTIONS=--no-warnings -- "$L/repo/dist/agent/main.js";  refused_why "NODE_OPTIONS set in the agent's environment" "NODE_OPTIONS"
+agent "$DEV" launcher-check - NODE_OPTIONS= -- "$L/repo/dist/agent/main.js";               refused_why "NODE_OPTIONS set, even empty" "NODE_OPTIONS"
+# Values node starts with quietly (the stand-in must still run); the cache directory stays inside $TMP.
+for v in NODE_COMPILE_CACHE="$TMP/cc" NODE_ICU_DATA="$TMP/icu" NODE_EXTRA_CA_CERTS="$TMP/ca.pem" NODE_PATH="$TMP/x" NODE_REPL_EXTERNAL_MODULE=/x NODE_X=; do
+  agent "$DEV" launcher-check - "$v" -- "$L/repo/dist/agent/main.js"; refused_why "dev build: ${v%%=*} in the agent's environment" "a NODE_ variable"
+done
+agent "$DEV" launcher-check - DYLD_INSERT_LIBRARIES= -- "$L/repo/dist/agent/main.js";      refused_why "a DYLD_ variable in the agent's environment" "DYLD_"
+agent "$DEV" launcher-check - TZ=UTC SSL_CERT_FILE="$TMP/x" LSH_OTHER=1 -- "$L/repo/dist/agent/main.js"; accepted "dev build: other variables (only NODE_ and DYLD_ are refused there)"
+if [ -n "$ENVEXEC" ]; then
+  OUT="$("$ENVEXEC" PATH=/usr/bin '' NODE_OPTIONS=--no-deprecation -- "$NODE_BIN" -p 'process.env.NODE_OPTIONS' 2>&1)"
+  if [ "$OUT" = --no-deprecation ]; then ok "node reads a variable after an empty environment string (why the whole area is read)"
+  else not_ok "node reads a variable after an empty environment string" "$OUT"; fi
+  for v in NODE_OPTIONS=--no-deprecation NODE_COMPILE_CACHE="$TMP/cc" DYLD_FALLBACK_LIBRARY_PATH="$TMP/none"; do
+    exact_agent PATH="$PATH" HOME="$HOME" LSH_HELPER="$DEV" LSH_SUB=launcher-check '' "$v" -- "$NODE_BIN" "$L/repo/dist/agent/main.js"
+    refused_why "dev build: ${v%%=*} hidden after an empty environment string" "${v%%_*}_"
+  done
+else
+  not_ok "cc is needed to build envexec"
+fi
+# An area larger than kern.argmax must be refused because it cannot be read to its end, never judged on the part a
+# read of kern.argmax bytes returns. Here that part is a forged command line: the real argv `node /x` and a
+# NODE_COMPILE_CACHE (which getenv still finds: the stand-in creates its directory) sit before LSH_LAND and are
+# dropped, and the strings after it read as `node <entry>`. The same environment 4 KiB under kern.argmax is read
+# whole: a large environment is no problem by itself.
+if [ -n "$FILLEXEC" ] && [ -n "$STANDIN" ]; then
+  # over|fit <description> <helper> <sub> <request file or ''> <envp before LSH_LAND…>: the stand-in, real argv `node /x`.
+  forged() {
+    local mode="$1" helper="$2" sub="$3" req="$4"; shift 4
+    OUT="$("$FILLEXEC" "$mode" "$STANDIN" node /x -- "$@" LSH_LAND="$(printf 'z%.0s' $(seq 1 300))" node "$L/repo/dist/agent/main.js" \
+      LSH_HELPER="$helper" LSH_SUB="$sub" LSH_REQ_FILE="$req" LSH_FILL= 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+  }
+  forged over "$DEV" launcher-check '' NODE_COMPILE_CACHE="$TMP/cc-hidden"
+  refused_why "dev build: an area larger than kern.argmax whose last kern.argmax bytes read as \`node <entry>\`" "larger than kern.argmax"
+  if [ -d "$TMP/cc-hidden" ]; then ok "the parent's getenv found the NODE_COMPILE_CACHE in the dropped part (it created the directory)"
+  else not_ok "the parent's getenv found the NODE_COMPILE_CACHE in the dropped part (no directory)"; fi
+  forged over "$DEV" launcher-check '' LSH_EARLY=1
+  refused_why "dev build: the same without any NODE_ variable" "larger than kern.argmax"
+  # fit: the whole area is read, so the real argv is seen (and refused), and so is a NODE_ variable anywhere.
+  STANDIN_ENTRY="$L/repo/dist/agent/main.js"
+  OUT="$("$FILLEXEC" fit "$STANDIN" node "$STANDIN_ENTRY" -- LSH_HELPER="$DEV" LSH_SUB=launcher-check LSH_FILL= LSH_TAIL=1 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+  accepted "dev build: \`node <entry>\` with an environment 4 KiB under kern.argmax, read whole"
+  OUT="$("$FILLEXEC" fit "$STANDIN" node "$STANDIN_ENTRY" -- LSH_HELPER="$DEV" LSH_SUB=launcher-check LSH_FILL= NODE_COMPILE_CACHE="$TMP/cc-fit" 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+  refused_why "dev build: the same with NODE_COMPILE_CACHE after the filler" "a NODE_ variable"
+  forged fit "$DEV" launcher-check '' LSH_EARLY=1
+  refused_why "dev build: the forged form 4 KiB under kern.argmax (the real argv \`node /x\` is seen)" "does not run"
+  printf '{"parent_env":true}' >"$TMP/fill-parent-env.req"
+  forged over "$DEV" debug-trust "$TMP/fill-parent-env.req" NODE_COMPILE_CACHE="$TMP/cc-hidden2"
+  check "parent_env, dev: an area larger than kern.argmax, NODE_COMPILE_CACHE in its dropped part → refused" \
+    "r.type === 'trust' && r.parent_env_why.includes('larger than kern.argmax')"
+  OUT="$("$FILLEXEC" fit "$STANDIN" node "$STANDIN_ENTRY" -- LSH_HELPER="$DEV" LSH_SUB=debug-trust LSH_REQ_FILE="$TMP/fill-parent-env.req" LSH_FILL= LSH_TAIL=1 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+  check "parent_env, dev: 4 KiB under kern.argmax → accepted" "r.type === 'trust' && r.parent_env_why === ''"
+  # The peer chain never parses such an area either: the stand-in (forged as above) starts a node client of a socket
+  # here; as chain[1] it is unreadable, with no argv0 and no markers, never the forged `node <entry>`.
+  cat >"$TMP/bigpeer.mjs" <<'JS'
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { check, peer, server, sleep } from "./lib.mjs";
+const [helper, dir, fillexec, standin, entry] = process.argv.slice(2);
+const { srv, sock, accepted } = await server(dir, "big");
+const clientJs = path.join(dir, "bigclient.cjs");
+fs.writeFileSync(clientJs, `const s=require("net").connect(${JSON.stringify(sock)},()=>s.write("hi\\n"));s.on("error",()=>{});setInterval(()=>{},1e9)`);
+const land = "LSH_LAND=" + "z".repeat(300);
+const big = spawn(fillexec, ["over", standin, "node", "/x", "--", "LSH_MARKER=yes", land, "node", entry, `LSH_HELPER=${process.execPath}`,
+  `LSH_SUB=${clientJs}`, "LSH_FILL="], { stdio: "ignore", detached: true });
+try {
+  const s = await Promise.race([accepted(), sleep(10000).then(() => null)]);
+  check("the stand-in with an area larger than kern.argmax started its client", s !== null);
+  if (s !== null) {
+    const { answer: r } = await peer(helper, s, ["LSH_MARKER=yes", "LSH_MARKER"]);
+    const b = r?.chain?.[1];
+    check("its chain item: the stand-in, unreadable, no argv0, no script, no markers (never the forged node <entry>)",
+      r?.complete === true && b?.pid === big.pid && b.env === "unreadable" && b.argv0 === null && b.script === null && b.markers.length === 0,
+      JSON.stringify(b));
+    s.destroy();
+  }
+} finally {
+  // Its own process group: the stand-in and the client it started.
+  try { process.kill(-big.pid, "SIGKILL"); } catch {}
+  srv.close();
+}
+console.log("# done");
+process.exit(0);
+JS
+  node_checks bigpeer "$TMP/bigpeer.mjs" "$HELPER" "$TMP" "$FILLEXEC" "$STANDIN" "$L/repo/dist/agent/main.js"
+else
+  not_ok "cc is needed to build fillexec and standin"
+fi
 agent "$DEV" launcher-check - -- "$L/repo/dist/agent/main.js" extra;       refused "an extra argument after the entry"
 agent "$DEV" launcher-check - -- --no-warnings "$L/repo/dist/agent/main.js"; refused "a node flag before the entry"
 agent "$DEV" launcher-check - -- "$L/repo/dist/agent/other.js";            refused "another script next to the entry"
-agent "$DEV" launcher-check - -- "$L/pkg/dist/agent/main.js";              refused "another installation's agent entry"
+agent "$DEV" launcher-check - -- "$REL_ENTRY";                              refused "another installation's agent entry"
 cd "$L/repo" && agent "$DEV" launcher-check - -- dist/agent/main.js;     cd "$HERE"; refused "a relative entry"
 agent "$DEV" launcher-check - -- --import "$L/evil-loader.mjs" "$L/repo/src/agent/main.ts"; refused "a loader other than the repo's tsx"
 agent "$DEV" launcher-check - -- --require "$L/repo/node_modules/tsx/dist/loader.mjs" "$L/repo/src/agent/main.ts"; refused "--require instead of --import"
 agent "$DEV" launcher-check - -- "$L/repo/src/agent/main.ts";              refused "the .ts entry without the loader"
-agent "$L/pkg/node_modules/@load-secrets/darwin-$PKG_ARCH/bin/load-secrets-helper" launcher-check - -- --import "$L/repo/node_modules/tsx/dist/loader.mjs" "$L/pkg/src/agent/main.ts"
-refused "the .ts form for a package install (dev build only)"
-agent "$L/wrongarch/node_modules/@load-secrets/darwin-$OTHER_PKG_ARCH/bin/load-secrets-helper" launcher-check - -- "$L/wrongarch/dist/agent/main.js"
-refused "a helper in the other arch's package directory"
+agent "$L/pkg/node_modules/@load-secrets/darwin-arm64/bin/load-secrets-helper" launcher-check - -- "$L/pkg/dist/agent/main.js"
+refused "an npm package layout (removed in 0.5)"
+agent "$L/renamed/Load Secrets 2.app/Contents/Helpers/load-secrets-helper" launcher-check - -- "$L/renamed/Load Secrets 2.app/Contents/Resources/cli/dist/agent/main.js"
+refused "a bundle not named Load Secrets.app"
 agent "$L/nowhere/bin/load-secrets-helper" launcher-check - -- "$L/nowhere/dist/agent/main.js"; refused "a helper outside any installation layout"
 agent "$L/linked/native/helper/bin/load-secrets-helper" launcher-check - -- "$L/linked/dist/agent/main.js"
 refused "a symlinked helper: the entry is derived from its real path, not the link"
 agent "$DEV" launcher-check - LSH_VIA_SHELL=1 -- "$L/repo/dist/agent/main.js"; refused "started by a shell the agent ran (the parent is not the agent)"
+AGENT_NODE="$APPDIR/Contents/Helpers/node" agent "$REL" launcher-check - -- "$REL_ENTRY"
+refused_why "release layout, BUNDLE/Contents/Helpers/node running the bundle's entry, helper built without TEAM" "without a Team ID"
+AGENT_NODE="$APPDIR/Contents/Helpers/node" agent "$REL" launcher-check - -- --import "$L/repo/node_modules/tsx/dist/loader.mjs" "$L/repo/src/agent/main.ts"
+refused "release layout, the tsx form"
+
+echo "# debug-trust: the installation, candidates and rules derived from the helper's own path (attests nothing)"
+# trust <helper> <request>  → OUT, ERR, CODE
+trust() {
+  OUT="$(printf '%s' "$2" | "$1" debug-trust 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
+}
+# node -e … -- ARG: without the --, an ARG such as --inspect would be node's own option.
+js_str() { node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' -- "$1"; }
+APP_J="$(js_str "$(cd "$L/rel/Applications" && pwd -P)/Load Secrets.app")"
+REPO_J="$(js_str "$(cd "$L/repo" && pwd -P)")"
+# The release flavour has no dev_window_cdhash (§8.2: the pin exists in the dev flavour only).
+RELEASE_TRUST_KEYS="type,flavor,installation,team,launcher,window,window_argv_ok,window_env_ok,agent_argv_why,agent_env_why,parent_env_why,bundle_ok,entitlements_ok,node_entitlements_ok,window_entitlements_ok"
+TRUST_KEYS="${RELEASE_TRUST_KEYS/team,/team,dev_window_cdhash,}"
+# The pin requirement of the dev candidate, as an expression over r (null when this build has no pin).
+PIN_REQ_J="(r.dev_window_cdhash === null ? null : 'identifier \"com.load-secrets.app.dev\" and cdhash H\"' + r.dev_window_cdhash + '\"')"
+trust "$REL" '{}'
+check "release: installation, no team (ad hoc build), the node and entry of §5.1; this binary is the dev flavour" \
+  "keys(r) === '$TRUST_KEYS' && r.flavor === 'development' && r.installation.kind === 'release' && r.installation.bundle === $APP_J && r.team === null
+   && r.launcher.node === $APP_J + '/Contents/Helpers/node' && r.launcher.entry === $APP_J + '/Contents/Resources/cli/dist/agent/main.js' && r.launcher.requirement === null"
+check "release: one window candidate, BUNDLE/Contents/MacOS/Load Secrets as com.load-secrets.app, no requirement without TEAM (a pin is dev only)" \
+  "r.window.length === 1 && r.window[0].executable === $APP_J + '/Contents/MacOS/Load Secrets' && r.window[0].identifier === 'com.load-secrets.app'
+   && r.window[0].build === null && r.window[0].requirement === null && r.window[0].entitlements === null && r.window_argv_ok === null
+   && r.window_env_ok === null && r.agent_argv_why === null && r.agent_env_why === null && r.parent_env_why === null && r.bundle_ok === null
+   && r.entitlements_ok === null && r.window_entitlements_ok === null"
+trust "$REL" '{"bundle":true}'
+check "release without TEAM: no static validation of the bundle (bundle_ok null)" "r.bundle_ok === null"
+trust "$DEV" '{}'
+check "dev: the repo, the dev app's Electron as com.load-secrets.app.dev with the build directory" \
+  "r.installation.kind === 'development' && r.installation.repo === $REPO_J && r.launcher.node === null && r.launcher.entry === $REPO_J + '/dist/agent/main.js'
+   && r.window.length === 1 && r.window[0].executable === $REPO_J + '/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS/Electron'
+   && r.window[0].identifier === 'com.load-secrets.app.dev' && r.window[0].build === $REPO_J + '/.tmp-dist/electron-dev/build'"
+check "dev without TEAM: the requirement is this build's pin, if it has one (else none)" \
+  "r.team === null && (r.dev_window_cdhash === null || /^[0-9a-f]{40}$/.test(r.dev_window_cdhash)) && r.window[0].requirement === $PIN_REQ_J"
+for h in "$L/pkg/node_modules/@load-secrets/darwin-arm64/bin/load-secrets-helper" "$L/nowhere/bin/load-secrets-helper" "$L/renamed/Load Secrets 2.app/Contents/Helpers/load-secrets-helper"; do
+  trust "$h" '{}'
+  check "no installation at ${h#$L/}: no launcher, no window candidate" "r.installation === null && r.launcher === null && r.window.length === 0"
+done
+
+# window_argv <helper> <expect true|false> <description> <argv JSON>
+window_argv() {
+  trust "$1" "{\"window_argv\":$4}"
+  check "window argv ($3) → $([ "$2" = true ] && echo permitted || echo refused)" "r.window_argv_ok === $2"
+}
+EXE='"/x/Load Secrets.app/Contents/MacOS/Load Secrets"'
+window_argv "$REL" true "release: the executable alone" "[$EXE]"
+window_argv "$REL" true "release: --home ABS" "[$EXE,\"--home\",\"/h\"]"
+window_argv "$REL" true "release: a -psn_ serial" "[$EXE,\"-psn_0_12345\"]"
+window_argv "$REL" true "release: --home ABS and a serial" "[$EXE,\"--home\",\"/h\",\"-psn_0_1\"]"
+window_argv "$REL" true "release: a serial, then --home ABS" "[$EXE,\"-psn_0_1\",\"--home\",\"/h\"]"
+window_argv "$REL" false "release: no argv at all" "[]"
+window_argv "$REL" false "release: --home relative" "[$EXE,\"--home\",\"h\"]"
+window_argv "$REL" false "release: --home without a value" "[$EXE,\"--home\"]"
+window_argv "$REL" false "release: --home=ABS" "[$EXE,\"--home=/h\"]"
+window_argv "$REL" false "release: --home twice" "[$EXE,\"--home\",\"/h\",\"--home\",\"/g\"]"
+window_argv "$REL" false "release: two serials" "[$EXE,\"-psn_0_1\",\"-psn_0_2\"]"
+window_argv "$REL" false "release: an empty serial" "[$EXE,\"-psn_\"]"
+window_argv "$REL" false "release: a serial with letters" "[$EXE,\"-psn_0x1\"]"
+for sw in --remote-debugging-port=0 --remote-debugging-pipe --inspect --inspect=0 --inspect-brk --inspect-port=0 \
+  --js-flags=--allow-natives-syntax --user-data-dir=/tmp/x --enable-logging --no-sandbox --disable-web-security \
+  --dev-url --test-mode /tmp/app.js .; do
+  window_argv "$REL" false "release: $sw" "[$EXE,$(js_str "$sw")]"
+done
+window_argv "$REL" false "release: --home ABS then --remote-debugging-port=0" "[$EXE,\"--home\",\"/h\",\"--remote-debugging-port=0\"]"
+window_argv "$REL" false "release: the dev form" "[$EXE,$REPO_J,\"--home\",\"/h\"]"
+
+mkdir -p "$L/repo/.tmp-dist/electron-dev/build" "$L/other-build"
+ln -s "$L/repo/.tmp-dist/electron-dev/build" "$L/build-link"
+BUILD_J="$(js_str "$L/repo/.tmp-dist/electron-dev/build")"
+DEXE='"/x/Electron"'
+DURL='"--dev-url","http://127.0.0.1:5173/dev.html"'
+window_argv "$DEV" true "dev: exe, build, --home ABS" "[$DEXE,$BUILD_J,\"--home\",\"/h\"]"
+window_argv "$DEV" true "dev: with --dev-url http://127.0.0.1:PORT/dev.html" "[$DEXE,$BUILD_J,\"--home\",\"/h\",$DURL]"
+window_argv "$DEV" true "dev: the build directory through a symlink (compared by real path)" "[$DEXE,$(js_str "$L/build-link"),\"--home\",\"/h\"]"
+window_argv "$DEV" true "dev: port 1 and 65535" "[$DEXE,$BUILD_J,\"--home\",\"/h\",\"--dev-url\",\"http://127.0.0.1:65535/dev.html\"]"
+window_argv "$DEV" false "dev: the executable alone (the release form)" "[$DEXE]"
+window_argv "$DEV" false "dev: another build directory" "[$DEXE,$(js_str "$L/other-build"),\"--home\",\"/h\"]"
+window_argv "$DEV" false "dev: a relative build directory" "[$DEXE,\"build\",\"--home\",\"/h\"]"
+window_argv "$DEV" false "dev: no --home" "[$DEXE,$BUILD_J]"
+window_argv "$DEV" false "dev: --home before the build directory" "[$DEXE,\"--home\",\"/h\",$BUILD_J]"
+window_argv "$DEV" false "dev: --home relative" "[$DEXE,$BUILD_J,\"--home\",\"h\"]"
+window_argv "$DEV" false "dev: a serial" "[$DEXE,$BUILD_J,\"--home\",\"/h\",\"-psn_0_1\"]"
+window_argv "$DEV" false "dev: --dev-url without a value" "[$DEXE,$BUILD_J,\"--home\",\"/h\",\"--dev-url\"]"
+window_argv "$DEV" false "dev: --inspect after the form" "[$DEXE,$BUILD_J,\"--home\",\"/h\",$DURL,\"--inspect\"]"
+window_argv "$DEV" false "dev: --remote-debugging-port instead of --dev-url" "[$DEXE,$BUILD_J,\"--home\",\"/h\",\"--remote-debugging-port\",\"0\"]"
+for url in http://localhost:5173/dev.html https://127.0.0.1:5173/dev.html http://127.0.0.1/dev.html http://127.0.0.1:0/dev.html \
+  http://127.0.0.1:65536/dev.html http://127.0.0.1:05173/dev.html http://127.0.0.1:5173/dev.html?x http://127.0.0.1:5173/dev.html#x \
+  http://127.0.0.1:5173/index.html http://127.0.0.1:5173/dev.html/ http://u@127.0.0.1:5173/dev.html http://127.0.0.2:5173/dev.html \
+  http://127.0.0.1:+5173/dev.html; do
+  window_argv "$DEV" false "dev: --dev-url $url" "[$DEXE,$BUILD_J,\"--home\",\"/h\",\"--dev-url\",$(js_str "$url")]"
+done
+
+# agent_argv <helper> <expect: empty = accepted> <description> <argv JSON>
+agent_argv() {
+  trust "$1" "{\"agent_argv\":$4}"
+  if [ -z "$2" ]; then check "agent argv ($3) → accepted" "r.agent_argv_why === ''"
+  else check "agent argv ($3) → refused" "typeof r.agent_argv_why === 'string' && r.agent_argv_why.includes($(js_str "$2"))"; fi
+}
+REL_ENTRY_J="$(js_str "$REL_ENTRY")"
+agent_argv "$REL" "" "release: node BUNDLE/Contents/Resources/cli/dist/agent/main.js" "[\"node\",$REL_ENTRY_J]"
+agent_argv "$REL" "not \`node" "release: an extra argument" "[\"node\",$REL_ENTRY_J,\"x\"]"
+agent_argv "$REL" "not \`node" "release: a node flag" "[\"node\",\"--inspect\",$REL_ENTRY_J]"
+agent_argv "$REL" "not \`node" "release: the tsx form" "[\"node\",\"--import\",$(js_str "$L/repo/node_modules/tsx/dist/loader.mjs"),$(js_str "$L/repo/src/agent/main.ts")]"
+agent_argv "$REL" "does not run" "release: the dev entry" "[\"node\",$(js_str "$L/repo/dist/agent/main.js")]"
+agent_argv "$REL" "does not run" "release: a relative entry" "[\"node\",\"Contents/Resources/cli/dist/agent/main.js\"]"
+agent_argv "$REL" "does not run" "release: the entry through a symlink (compared byte for byte, not by real path)" "[\"node\",$(js_str "$L/rel-entry-link.js")]"
+agent_argv "$REL" "does not run" "release: the entry through /tmp (a link to /private/tmp)" "[\"node\",$(js_str "${REL_ENTRY#/private}")]"
+agent_argv "$REL" "does not run" "release: the entry with a ./ segment" "[\"node\",$(js_str "${REL_ENTRY%/main.js}/./main.js")]"
+agent_argv "$REL" "does not run" "release: the entry with a doubled /" "[\"node\",$(js_str "${REL_ENTRY%/main.js}//main.js")]"
+agent_argv "$DEV" "does not run" "dev: the release entry" "[\"node\",$REL_ENTRY_J]"
+mkdir -p "$L/swapped/Load Secrets.app/Contents/Helpers" "$L/swapped/Load Secrets.app/Contents/Resources/cli/dist/agent"
+cp "$HELPER" "$L/swapped/Load Secrets.app/Contents/Helpers/load-secrets-helper"
+ln -s "$L/evil-loader.mjs" "$L/swapped/Load Secrets.app/Contents/Resources/cli/dist/agent/main.js"
+agent_argv "$L/swapped/Load Secrets.app/Contents/Helpers/load-secrets-helper" "does not run" "release: BUNDLE's own entry is a link now" \
+  "[\"node\",$(js_str "$L/swapped/Load Secrets.app/Contents/Resources/cli/dist/agent/main.js")]"
+
+# agent_env <helper> <expect: empty = accepted> <description> <env JSON>: the installation's agent rule; an empty
+# string ends the environment (the rest is trailing, as the kernel lays it out).
+agent_env() {
+  trust "$1" "{\"agent_env\":$4}"
+  if [ -z "$2" ]; then check "agent env ($3) → accepted" "r.agent_env_why === ''"
+  else check "agent env ($3) → refused" "typeof r.agent_env_why === 'string' && r.agent_env_why.includes($(js_str "$2"))"; fi
+}
+AGENT_ENV_J="$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' -- "${AGENT_ENV[@]}")"
+APPLE_J='"","ptr_munge=","main_stack=","executable_file=0x1a01000012,0x2283e71","executable_cdhash=87915e60992159929d46eadb1bb824f29c96d210","th_port=","security_config=0x0","0x1a01000012"'
+agent_env "$REL" "" "release: exactly what agentEnv/agentEnvironment pass" "$AGENT_ENV_J"
+agent_env "$REL" "" "release: PATH and HOME only" '["PATH=/usr/bin","HOME=/h"]'
+agent_env "$REL" "" "release: then the kernel's apple strings (lowercase keys, a value fragment)" "[\"PATH=/usr/bin\",$APPLE_J]"
+for v in NODE_COMPILE_CACHE=/x NODE_ICU_DATA=/x NODE_EXTRA_CA_CERTS=/x NODE_PATH=/x NODE_DISABLE_COMPILE_CACHE=1 NODE_=; do
+  agent_env "$REL" "a NODE_ variable" "release: ${v%%=*}" "[\"PATH=/usr/bin\",\"$v\"]"
+done
+agent_env "$REL" "NODE_OPTIONS" "release: NODE_OPTIONS" '["PATH=/usr/bin","NODE_OPTIONS=--no-warnings"]'
+agent_env "$REL" "NODE_OPTIONS" "release: NODE_OPTIONS without a value" '["PATH=/usr/bin","NODE_OPTIONS"]'
+agent_env "$REL" "DYLD_" "release: DYLD_INSERT_LIBRARIES" '["PATH=/usr/bin","DYLD_INSERT_LIBRARIES=/x"]'
+for v in OPENSSL_CONF=/x SSL_CERT_FILE=/x UV_THREADPOOL_SIZE=1 LSH_HELPER=/x TZ=UTC LC_all=C LC_=C LC_1=C path=/x PATH PATHX=/x ELECTRON_RUN_AS_NODE=1; do
+  agent_env "$REL" "never started with" "release: $v" "[\"PATH=/usr/bin\",\"$v\"]"
+done
+agent_env "$REL" "a NODE_ variable" "release: NODE_COMPILE_CACHE hidden after an empty string" '["PATH=/usr/bin","","NODE_COMPILE_CACHE=/x"]'
+agent_env "$REL" "NODE_OPTIONS" "release: NODE_OPTIONS hidden after an empty string and apple strings" "[\"PATH=/usr/bin\",$APPLE_J,\"NODE_OPTIONS=x\"]"
+agent_env "$REL" "after an empty string" "release: OPENSSL_CONF hidden after an empty string" '["PATH=/usr/bin","","OPENSSL_CONF=/x"]'
+agent_env "$REL" "after an empty string" "release: a mixed-case trailing key" '["PATH=/usr/bin","","Path=/x"]'
+agent_env "$REL" "cannot be read" "release: no environment" '[]'
+agent_env "$REL" "cannot be read" "release: only trailing strings" '["","ptr_munge="]'
+agent_env "$DEV" "" "dev: the agent's environment" "$AGENT_ENV_J"
+agent_env "$DEV" "" "dev: other variables (the dev rule refuses only NODE_ and DYLD_)" '["PATH=/usr/bin","LSH_HELPER=/x","OPENSSL_CONF=/x","","Path=/x"]'
+agent_env "$DEV" "a NODE_ variable" "dev: NODE_COMPILE_CACHE" '["PATH=/usr/bin","NODE_COMPILE_CACHE=/x"]'
+agent_env "$DEV" "a NODE_ variable" "dev: NODE_ICU_DATA hidden after an empty string" '["PATH=/usr/bin","","NODE_ICU_DATA=/x"]'
+agent_env "$DEV" "DYLD_" "dev: DYLD_LIBRARY_PATH" '["PATH=/usr/bin","DYLD_LIBRARY_PATH=/x"]'
+agent_env "$L/nowhere/bin/load-secrets-helper" "no installation" "no installation" '["PATH=/usr/bin"]'
+
+# The rule applied to this helper's actual parent (the stand-in node, its kernel environment).
+printf '{"parent_env":true}' >"$TMP/parent-env.req"
+agent "$DEV" debug-trust "$TMP/parent-env.req" -- "$L/repo/dist/agent/main.js"
+check "parent_env, dev: the stand-in started with LSH_* → accepted" "r.parent_env_why === ''"
+agent "$DEV" debug-trust "$TMP/parent-env.req" NODE_COMPILE_CACHE="$TMP/cc" -- "$L/repo/dist/agent/main.js"
+check "parent_env, dev: with NODE_COMPILE_CACHE → refused" "r.parent_env_why.includes('a NODE_ variable')"
+AGENT_NODE="$APPDIR/Contents/Helpers/node" agent "$REL" debug-trust "$TMP/parent-env.req" -- "$REL_ENTRY"
+check "parent_env, release: the stand-in started with LSH_* → refused (not a name the agent has)" "r.parent_env_why.includes('never started with')"
+printf '{"helper":%s,"sub":"debug-trust","req":%s}' "$(js_str "$REL")" "$(js_str "$TMP/parent-env.req")" >"$APPDIR/Contents/Resources/cli/dist/agent/lsh.json"
+if [ -n "$ENVEXEC" ]; then
+  exact_agent "${AGENT_ENV[@]}" -- "$NODE_BIN" "$REL_ENTRY"
+  check "parent_env, release: exactly the agent's environment, read from the kernel → accepted" "r.parent_env_why === ''"
+  exact_agent "${AGENT_ENV[@]}" '' NODE_COMPILE_CACHE="$TMP/cc" -- "$NODE_BIN" "$REL_ENTRY"
+  check "parent_env, release: NODE_COMPILE_CACHE hidden after an empty envp string → refused" "r.parent_env_why.includes('a NODE_ variable')"
+  exact_agent "${AGENT_ENV[@]}" '' TZ=UTC -- "$NODE_BIN" "$REL_ENTRY"
+  check "parent_env, release: an uppercase variable hidden after an empty envp string → refused" "r.parent_env_why.includes('after an empty string')"
+fi
+rm -f "$APPDIR/Contents/Resources/cli/dist/agent/lsh.json"
+
+# window_env <expect true|false> <description> <env JSON>: the window rule (any installation).
+window_env() {
+  trust "$REL" "{\"window_env\":$3}"
+  check "window env ($2) → $([ "$1" = true ] && echo permitted || echo refused)" "r.window_env_ok === $1"
+}
+LAUNCHD_J='"PATH=/usr/bin:/bin:/usr/sbin:/sbin","HOME=/Users/u","USER=u","LOGNAME=u","SHELL=/bin/zsh","TMPDIR=/var/folders/x/T/","SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.x/Listeners","XPC_SERVICE_NAME=application.com.load-secrets.app.1.2","XPC_FLAGS=0x0","__CFBundleIdentifier=com.load-secrets.app","__CF_USER_TEXT_ENCODING=0x1F5:0x0:0x0","COMMAND_MODE=unix2003","JAVA_HOME=/x","MallocNanoZone=0"'
+window_env true "launchd's environment with the Info.plist's LSEnvironment" "[$LAUNCHD_J,\"NODE_DISABLE_COMPILE_CACHE=1\",$APPLE_J]"
+window_env true "launchd's environment without it (the dev app)" "[$LAUNCHD_J]"
+# NODE_EXTRA_CA_CERTS (a managed Mac's launchctl setenv) only adds CA certificates to Node's TLS, which the main process
+# never uses: allowed by name, any value, anywhere in the area. Nothing else of NODE_ is.
+window_env true "NODE_EXTRA_CA_CERTS from launchd's environment, with LSEnvironment" "[$LAUNCHD_J,\"NODE_EXTRA_CA_CERTS=/Library/Corp/proxy-ca.pem\",\"NODE_DISABLE_COMPILE_CACHE=1\",$APPLE_J]"
+window_env true "NODE_EXTRA_CA_CERTS empty" "[$LAUNCHD_J,\"NODE_EXTRA_CA_CERTS=\"]"
+window_env true "NODE_EXTRA_CA_CERTS without =" "[$LAUNCHD_J,\"NODE_EXTRA_CA_CERTS\"]"
+window_env true "NODE_EXTRA_CA_CERTS after an empty string" "[$LAUNCHD_J,\"\",\"NODE_EXTRA_CA_CERTS=/x\"]"
+window_env false "NODE_EXTRA_CA_CERTS, then NODE_OPTIONS" "[$LAUNCHD_J,\"NODE_EXTRA_CA_CERTS=/x\",\"NODE_OPTIONS=--inspect\"]"
+for v in NODE_COMPILE_CACHE=/x NODE_COMPILE_CACHE_PORTABLE=1 NODE_OPTIONS=--inspect NODE_OPTIONS NODE_DISABLE_COMPILE_CACHE=0 NODE_DISABLE_COMPILE_CACHE=11 \
+  NODE_DISABLE_COMPILE_CACHE NODE_ICU_DATA=/x NODE_EXTRA_CA_CERTS_FILE=/x NODE_EXTRA_CA_CERT=/x NODE_EXTRA_CA_CERTSX=/x NODE_EXTRA=/x \
+  NODE_TLS_REJECT_UNAUTHORIZED=0 NODE_USE_ENV_PROXY=1 NODE_PATH=/x NODE_REPL_EXTERNAL_MODULE=/x NODE_= \
+  ELECTRON_RUN_AS_NODE=1 ELECTRON_ENABLE_LOGGING=1 ELECTRON_ENABLE_STACK_DUMPING=1 ELECTRON_ DYLD_INSERT_LIBRARIES=/x DYLD_FRAMEWORK_PATH=/x; do
+  window_env false "$v" "[$LAUNCHD_J,$(js_str "$v")]"
+done
+window_env false "NODE_COMPILE_CACHE hidden after an empty string" "[$LAUNCHD_J,\"\",\"NODE_COMPILE_CACHE=/x\"]"
+window_env false "ELECTRON_RUN_AS_NODE after the apple strings" "[$LAUNCHD_J,$APPLE_J,\"ELECTRON_RUN_AS_NODE=1\"]"
+window_env false "no environment (unreadable)" '[]'
+
+# entitlements <expect app true|false> <description> <object JSON> [<expect node, default: the app's>]
+# The node's set is the app's on arm64; on x86_64 it adds allow-unsigned-executable-memory (checked under Rosetta).
+entitlements() {
+  local node="${4:-$1}"
+  trust "${ENT_HELPER:-$REL}" "{\"entitlements\":$3}"
+  check "entitlements ($2) → app $([ "$1" = true ] && echo allowed || echo refused), node $([ "$node" = true ] && echo allowed || echo refused)" \
+    "r.entitlements_ok === $1 && r.node_entitlements_ok === $node"
+}
+entitlements true "exactly allow-jit" '{"com.apple.security.cs.allow-jit":true}'
+entitlements false "none (an empty set)" '{}'
+entitlements false "allow-jit false" '{"com.apple.security.cs.allow-jit":false}'
+entitlements false "allow-jit 1 (not a boolean)" '{"com.apple.security.cs.allow-jit":1}'
+entitlements false "allow-jit as a string" '{"com.apple.security.cs.allow-jit":"true"}'
+entitlements false "allow-jit and get-task-allow" '{"com.apple.security.cs.allow-jit":true,"com.apple.security.get-task-allow":true}'
+entitlements false "allow-jit and disable-library-validation" '{"com.apple.security.cs.allow-jit":true,"com.apple.security.cs.disable-library-validation":true}'
+entitlements false "allow-jit and allow-dyld-environment-variables" '{"com.apple.security.cs.allow-jit":true,"com.apple.security.cs.allow-dyld-environment-variables":true}'
+entitlements false "allow-unsigned-executable-memory instead" '{"com.apple.security.cs.allow-unsigned-executable-memory":true}'
+if [ "$(uname -m)" = arm64 ]; then
+  entitlements false "allow-jit and allow-unsigned-executable-memory (the x86_64 node's set)" '{"com.apple.security.cs.allow-jit":true,"com.apple.security.cs.allow-unsigned-executable-memory":true}'
+fi
+trust "$REL" '{"entitlements":[]}'
+check "entitlements not an object → bad_request" "r.type === 'error' && r.code === 'bad_request'"
+
+# window_entitlements <helper> <expect true|false|null> <description> <object JSON>: the window candidate's set.
+window_entitlements() {
+  local label=refused
+  if [ "$2" = true ]; then label=allowed; elif [ "$2" = null ]; then label="no set applies"; fi
+  trust "$1" "{\"entitlements\":$4}"
+  check "window entitlements ($3) → $label" "r.window_entitlements_ok === $2"
+}
+JIT='"com.apple.security.cs.allow-jit"'
+DLV='"com.apple.security.cs.disable-library-validation"'
+# Markers of the pin path in a binary (strings): long enough for Swift to store them as C strings.
+PIN_MARKERS='dev_window_cdhash|com\.apple\.security\.cs\.disable-library-validation|and cdhash H'
+
+# team_variant <pid> <binary> <log> <name>: waits for a background TEAM build; 0 when it compiled.
+team_variant() {
+  wait "$1"; local status=$?
+  if [ "$status" -ne 0 ] || [ ! -x "$2" ]; then not_ok "the $4 compiles" "$(tail -n 20 "$3")"; return 1; fi
+  ok "the $4 compiles"
+  codesign --force --sign - --identifier com.load-secrets.helper --options runtime "$2" 2>/dev/null
+}
+if [ -n "$TEAM_RELEASE_BUILD_PID" ]; then
+  echo "# the TEAM variant of the release flavour (TESTTEAM00, -D LS_RELEASE): what build-app.mjs bundles"
+  if team_variant "$TEAM_RELEASE_BUILD_PID" "$TEAM_RELEASE_HELPER" "$TMP/team-release-build.log" "release-flavour TEAM variant"; then
+    TAPP="$L/trel/Load Secrets.app"
+    make_layout "$TAPP/Contents/Helpers" "$TAPP/Contents/Resources/cli/dist/agent" "$TEAM_RELEASE_HELPER"
+    # BUNDLE/Contents/Helpers/node: a stand-in with its own real path (a link to the node on PATH would pass the path
+    # check for that node too) that only starts the load-secrets-helper next to it with launcher-check, so that its
+    # environment can be exactly the agent's.
+    cat >"$TMP/fake-node.c" <<'C'
+#include <limits.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+extern char **environ;
+int main(int argc, char **argv) {
+  char helper[PATH_MAX];
+  const char *slash = argc > 0 ? strrchr(argv[0], '/') : NULL;
+  if (slash == NULL || snprintf(helper, sizeof helper, "%.*s/load-secrets-helper", (int)(slash - argv[0]), argv[0]) >= (int)sizeof helper) return 1;
+  char *args[] = { helper, "launcher-check", NULL };
+  pid_t pid;
+  int status;
+  if (posix_spawn(&pid, helper, NULL, NULL, args, environ) != 0) return 1;
+  return waitpid(pid, &status, 0) == pid ? 0 : 1;
+}
+C
+    cc -o "$TAPP/Contents/Helpers/node" "$TMP/fake-node.c"
+    TREL="$TAPP/Contents/Helpers/load-secrets-helper"
+    TREL_ENTRY="$TAPP/Contents/Resources/cli/dist/agent/main.js"
+    TAPP_J="$(js_str "$TAPP")"
+    printf '{"helper":%s,"sub":"launcher-check"}' "$(js_str "$TREL")" >"$TAPP/Contents/Resources/cli/dist/agent/lsh.json"
+    trust "$TREL" '{"bundle":true}'
+    check "debug-trust: the release flavour, team TESTTEAM00 and the requirements of §5.1 and §5.2" \
+      "r.flavor === 'release' && r.team === 'TESTTEAM00' && r.installation.bundle === $TAPP_J
+       && r.launcher.requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.load-secrets.node\"'
+       && r.window[0].requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.load-secrets.app\"'
+       && r.window[0].executable === $TAPP_J + '/Contents/MacOS/Load Secrets'"
+    check "debug-trust: the launcher's static validation of BUNDLE refuses a bundle TESTTEAM00 never signed" "r.bundle_ok === false"
+    check "debug-trust: the release flavour has no dev_window_cdhash (its SigningTeam.swift carried a pin); the app's entitlements" \
+      "keys(r) === '$RELEASE_TRUST_KEYS' && !('dev_window_cdhash' in r) && r.window[0].entitlements.join() === 'com.apple.security.cs.allow-jit'"
+    window_entitlements "$TREL" true "release with TEAM: exactly allow-jit" "{$JIT:true}"
+    window_entitlements "$TREL" false "release with TEAM: allow-jit and disable-library-validation (the dev pin's set)" "{$JIT:true,$DLV:true}"
+    if strings -a "$TEAM_RELEASE_HELPER" | grep -qE "$PIN_MARKERS"; then
+      not_ok "the release flavour has no pin path (strings)" "$(strings -a "$TEAM_RELEASE_HELPER" | grep -E "$PIN_MARKERS" | head -n 3)"
+    else
+      ok "the release flavour has no pin path: strings finds no dev_window_cdhash, disable-library-validation or cdhash requirement"
+    fi
+    # release_agent <node> <envp…> -- <args…>: <node> with exactly that envp (through envexec).
+    release_agent() { local node="$1"; shift; exact_agent "$@" "$node" "$TREL_ENTRY"; }
+    release_agent "$NODE_BIN" "${AGENT_ENV[@]}" --
+    refused_why "release: the agent's environment and argv, on a node other than BUNDLE/Contents/Helpers/node" "not the node of this installation"
+    release_agent "$TAPP/Contents/Helpers/node" "${AGENT_ENV[@]}" --
+    refused_why "release: exactly the agent's environment (read from the kernel) and argv on BUNDLE's node, not signed by TEAM" "not validly signed"
+    release_agent "$TAPP/Contents/Helpers/node" PATH=/usr/bin:/bin HOME=/h --
+    refused_why "release: a minimal environment passes the rule too" "not validly signed"
+    for v in NODE_COMPILE_CACHE="$TMP/cc" NODE_ICU_DATA="$TMP/icu" NODE_EXTRA_CA_CERTS="$TMP/ca.pem" NODE_PATH="$TMP/x"; do
+      release_agent "$TAPP/Contents/Helpers/node" "${AGENT_ENV[@]}" "$v" --
+      refused_why "release: ${v%%=*} in the agent's environment" "a NODE_ variable"
+    done
+    release_agent "$TAPP/Contents/Helpers/node" "${AGENT_ENV[@]}" NODE_OPTIONS=--no-warnings --
+    refused_why "release: NODE_OPTIONS" "NODE_OPTIONS"
+    for v in OPENSSL_CONF="$TMP/x" LSH_HELPER="$TREL" ELECTRON_RUN_AS_NODE=1; do
+      release_agent "$TAPP/Contents/Helpers/node" "${AGENT_ENV[@]}" "$v" --
+      refused_why "release: ${v%%=*}, a name the agent is never started with" "never started with"
+    done
+    release_agent "$TAPP/Contents/Helpers/node" "${AGENT_ENV[@]}" '' NODE_COMPILE_CACHE="$TMP/cc" --
+    refused_why "release: NODE_COMPILE_CACHE hidden after an empty envp string" "a NODE_ variable"
+    release_agent "$TAPP/Contents/Helpers/node" "${AGENT_ENV[@]}" '' OPENSSL_CONF="$TMP/x" --
+    refused_why "release: OPENSSL_CONF hidden after an empty envp string" "after an empty string"
+    ln -s "$TREL_ENTRY" "$L/trel-entry-link.js"
+    exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" "$L/trel-entry-link.js"
+    refused_why "release: the bundle's entry through a symlink" "does not run the load-secrets agent"
+    exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" "${TREL_ENTRY#/private}"
+    refused_why "release: the bundle's entry by a path that is not its real path" "does not run the load-secrets agent"
+    exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" "$TREL_ENTRY" extra
+    refused_why "release: an extra argument, before any signature check" "not \`node"
+
+    TRDEV="$L/trrepo/native/helper/bin/load-secrets-helper"
+    make_layout "$L/trrepo/native/helper/bin" "$L/trrepo/dist/agent" "$TEAM_RELEASE_HELPER"
+    agent "$TRDEV" launcher-check - -- "$L/trrepo/dist/agent/main.js"
+    refused_why "the release flavour (with TEAM) copied into a <x>/native/helper/bin layout: no dev rule" "not inside a load-secrets installation"
+    trust "$TRDEV" '{"agent_argv":["node","/x"]}'
+    check "debug-trust: the release flavour in a dev layout is no installation (no launcher, no window candidate)" \
+      "r.flavor === 'release' && r.installation === null && r.launcher === null && r.window.length === 0 && r.agent_argv_why === 'no installation'"
+  fi
+fi
+
+if [ -n "$TEAM_BUILD_PID" ]; then
+  echo "# the TEAM variant of the dev flavour (TESTTEAM00): the dev app's attestation reaches code signing"
+  if team_variant "$TEAM_BUILD_PID" "$TEAM_HELPER" "$TMP/team-build.log" "dev-flavour TEAM variant"; then
+    TDEV="$L/trepo/native/helper/bin/load-secrets-helper"
+    make_layout "$L/trepo/native/helper/bin" "$L/trepo/dist/agent" "$TEAM_HELPER"
+    trust "$TDEV" '{}'
+    check "debug-trust: the dev flavour with TEAM, in its dev layout" "r.flavor === 'development' && r.team === 'TESTTEAM00' && r.installation.kind === 'development'"
+    check "debug-trust: the dev flavour with TEAM and a pin: TEAM's requirement and the app's entitlements; the pin is ignored" \
+      "r.dev_window_cdhash === '$PIN'
+       && r.window[0].requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.load-secrets.app.dev\"'
+       && r.window[0].entitlements.join() === 'com.apple.security.cs.allow-jit'"
+    window_entitlements "$TDEV" true "dev with TEAM: exactly allow-jit" "{$JIT:true}"
+    window_entitlements "$TDEV" false "dev with TEAM: allow-jit and disable-library-validation (the pin's set)" "{$JIT:true,$DLV:true}"
+    agent "$TDEV" launcher-check - -- "$L/trepo/dist/agent/main.js"
+    accepted "the dev flavour with TEAM: the dev rule is unchanged (any node)"
+    agent "$TDEV" launcher-check - NODE_COMPILE_CACHE="$TMP/cc" -- "$L/trepo/dist/agent/main.js"
+    refused_why "the dev flavour with TEAM: NODE_COMPILE_CACHE" "a NODE_ variable"
+
+    # A process at the dev candidate path (a link to node) with the dev argv: argv and path pass, the signature not.
+    TDAPP="$L/trepo/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS"
+    mkdir -p "$TDAPP" "$L/trepo/.tmp-dist/electron-dev/build"
+    ln -s "$(command -v node)" "$TDAPP/Electron"
+    cat >"$L/trepo/.tmp-dist/electron-dev/build/index.js" <<'JS'
+const s = require("node:net").connect(process.env.LSH_SOCK, () => s.write("hi\n")); s.on("error", () => {}); setInterval(() => {}, 1e9);
+JS
+    cat >"$TMP/teamwindow.mjs" <<'JS'
+import { spawn } from "node:child_process";
+import { check, peer, server } from "./lib.mjs";
+const [helper, exe, build, dir] = process.argv.slice(2);
+const { srv, sock, accepted } = await server(dir, "tw");
+const child = spawn(exe, [build, "--home", "/tmp/lsh-home"], { stdio: "ignore", env: { PATH: process.env.PATH, LSH_SOCK: sock } });
+try {
+  const s = await accepted();
+  const { answer: r } = await peer(helper, s, []);
+  check("a node at the dev candidate path, dev argv, not signed by TEAM → nativeWindow false",
+    r && r.complete === true && r.nativeWindow === false && r.chain[0].pid === child.pid, JSON.stringify(r)?.slice(0, 200));
+  s.destroy();
+} finally {
+  child.kill("SIGKILL");
+  srv.close();
+}
+console.log("# done");
+JS
+    node_checks teamwindow "$TMP/teamwindow.mjs" "$TDEV" "$TDAPP/Electron" "$L/trepo/.tmp-dist/electron-dev/build" "$TMP"
+  fi
+fi
+
+NDEV=""
+if [ -n "$NOPIN_BUILD_PID" ]; then
+  echo "# the dev flavour without TEAM and without a pin: no window is attested"
+  if team_variant "$NOPIN_BUILD_PID" "$NOPIN_HELPER" "$TMP/nopin-build.log" "dev-flavour variant without TEAM or pin"; then
+    NDEV="$L/nprepo/native/helper/bin/load-secrets-helper"
+    make_layout "$L/nprepo/native/helper/bin" "$L/nprepo/dist/agent" "$NOPIN_HELPER"
+    trust "$NDEV" "{\"entitlements\":{$JIT:true,$DLV:true}}"
+    check "debug-trust: no TEAM, no pin: the dev candidate has no requirement and no entitlement set (never attested)" \
+      "keys(r) === '$TRUST_KEYS' && r.team === null && r.dev_window_cdhash === null && r.window.length === 1
+       && r.window[0].requirement === null && r.window[0].entitlements === null && r.window_entitlements_ok === null"
+  fi
+fi
+
+if [ -n "$PIN_BUILD_PID" ]; then
+  echo "# the dev flavour without TEAM, with the dev app's CDHash pinned (§8.2): the ad hoc dev window"
+  if team_variant "$PIN_BUILD_PID" "$PIN_HELPER" "$TMP/pin-build.log" "dev-flavour pin variant"; then
+    PREPO="$L/prepo"
+    PDEV="$PREPO/native/helper/bin/load-secrets-helper"
+    make_layout "$PREPO/native/helper/bin" "$PREPO/dist/agent" "$PIN_HELPER"
+    mkdir -p "$PREPO/.tmp-dist/electron-dev/build"
+    PREPO_J="$(js_str "$PREPO")"
+    trust "$PDEV" '{}'
+    check "debug-trust: no TEAM, the pin, and the dev candidate's requirement on it (identifier and cdhash) and entitlements" \
+      "keys(r) === '$TRUST_KEYS' && r.flavor === 'development' && r.team === null && r.dev_window_cdhash === '$PIN'
+       && r.window.length === 1 && r.window[0].executable === $PREPO_J + '/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS/Electron'
+       && r.window[0].identifier === 'com.load-secrets.app.dev'
+       && r.window[0].requirement === 'identifier \"com.load-secrets.app.dev\" and cdhash H\"$PIN\"'
+       && r.window[0].entitlements.join() === 'com.apple.security.cs.allow-jit,com.apple.security.cs.disable-library-validation'"
+    window_entitlements "$PDEV" true "pin: exactly allow-jit and disable-library-validation" "{$JIT:true,$DLV:true}"
+    window_entitlements "$PDEV" true "pin: the same two, the other order" "{$DLV:true,$JIT:true}"
+    window_entitlements "$PDEV" false "pin: allow-jit alone (app.plist)" "{$JIT:true}"
+    window_entitlements "$PDEV" false "pin: disable-library-validation alone" "{$DLV:true}"
+    window_entitlements "$PDEV" false "pin: none" '{}'
+    window_entitlements "$PDEV" false "pin: disable-library-validation false" "{$JIT:true,$DLV:false}"
+    window_entitlements "$PDEV" false "pin: allow-jit false" "{$JIT:false,$DLV:true}"
+    window_entitlements "$PDEV" false "pin: disable-library-validation 1 (not a boolean)" "{$JIT:true,$DLV:1}"
+    window_entitlements "$PDEV" false "pin: disable-library-validation as a string" "{$JIT:true,$DLV:\"true\"}"
+    for extra in com.apple.security.get-task-allow com.apple.security.cs.allow-dyld-environment-variables \
+      com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.cs.disable-executable-page-protection; do
+      window_entitlements "$PDEV" false "pin: and ${extra#com.apple.security.}" "{$JIT:true,$DLV:true,\"$extra\":true}"
+    done
+    window_entitlements "$PDEV" false "pin: and get-task-allow false (an extra key, whatever its value)" \
+      "{$JIT:true,$DLV:true,\"com.apple.security.get-task-allow\":false}"
+    trust "$PDEV" "{\"entitlements\":{$JIT:true,$DLV:true}}"
+    check "pin: the app's and the node's entitlement sets are unchanged (disable-library-validation refused there)" \
+      "r.entitlements_ok === false && r.node_entitlements_ok === false && r.window_entitlements_ok === true"
+    PRA="$L/prel/Load Secrets.app"
+    make_layout "$PRA/Contents/Helpers" "$PRA/Contents/Resources/cli/dist/agent" "$PIN_HELPER"
+    trust "$PRA/Contents/Helpers/load-secrets-helper" "{\"entitlements\":{$JIT:true,$DLV:true}}"
+    check "the pin variant in a release layout: no requirement for the release candidate (the pin is the dev candidate's only)" \
+      "r.installation.kind === 'release' && r.window[0].requirement === null && r.window[0].entitlements === null && r.window_entitlements_ok === null"
+    # The pin path keeps the dev argv rule, exactly.
+    PBUILD_J="$(js_str "$PREPO/.tmp-dist/electron-dev/build")"
+    window_argv "$PDEV" true "pin: exe, build, --home ABS" "[$DEXE,$PBUILD_J,\"--home\",\"/h\"]"
+    window_argv "$PDEV" true "pin: with --dev-url" "[$DEXE,$PBUILD_J,\"--home\",\"/h\",$DURL]"
+    window_argv "$PDEV" false "pin: the executable alone (the release form)" "[$DEXE]"
+    window_argv "$PDEV" false "pin: another build directory" "[$DEXE,$(js_str "$L/other-build"),\"--home\",\"/h\"]"
+    window_argv "$PDEV" false "pin: --inspect after the form" "[$DEXE,$PBUILD_J,\"--home\",\"/h\",$DURL,\"--inspect\"]"
+    window_argv "$PDEV" false "pin: --remote-debugging-port=0 before the build" "[$DEXE,\"--remote-debugging-port=0\",$PBUILD_J,\"--home\",\"/h\"]"
+    found="$(strings -a "$PIN_HELPER" | grep -oE "$PIN_MARKERS" | sort -u | wc -l | tr -d ' ')"
+    if [ "$found" = 3 ]; then ok "the dev flavour has the pin path (strings finds its 3 markers, so the release check above can see them)"
+    else not_ok "the dev flavour has the pin path (strings)" "found $found of 3 markers"; fi
+
+    if [ -n "$PIN_FIXTURE" ]; then
+      # The fixture (signed as the ad hoc dev app is, CDHash PIN) at each layout's dev app path, with its build dir.
+      pin_layout() { mkdir -p "$1/.tmp-dist/electron-dev/build"; cp -R "$PIN_FIXTURE" "$1/.tmp-dist/electron-dev/"; }
+      pin_layout "$PREPO"
+      TPREPO="-"
+      TPDEV="-"
+      if [ -n "$TEAM_HELPER" ] && [ -x "$TEAM_HELPER" ]; then
+        TPREPO="$L/tprepo"
+        TPDEV="$TPREPO/native/helper/bin/load-secrets-helper"
+        make_layout "$TPREPO/native/helper/bin" "$TPREPO/dist/agent" "$TEAM_HELPER"
+        pin_layout "$TPREPO"
+      fi
+      if [ -n "$NDEV" ]; then pin_layout "$L/nprepo"; fi
+      mkdir -p "$L/elsewhere" "$L/other-build"
+      cp -R "$PIN_FIXTURE" "$L/elsewhere/"
+      cat >"$TMP/pinwindow.mjs" <<'JS'
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+import { check, peer, server, sleep } from "./lib.mjs";
+const [dir, pinHelper, pinRepo, teamHelper, teamRepo, nopinHelper, nopinRepo, elsewhere, otherBuild] = process.argv.slice(2);
+const bundle = repo => path.join(repo, ".tmp-dist/electron-dev/Load Secrets Dev.app");
+const exe = b => path.join(b, "Contents/MacOS/Electron");
+const dev = repo => [path.join(repo, ".tmp-dist/electron-dev/build"), "--home", "/tmp/lsh-home"];
+const url = ["--dev-url", "http://127.0.0.1:5173/dev.html"];
+const pin = { helper: pinHelper, exe: exe(bundle(pinRepo)), args: dev(pinRepo) };
+const cases = [
+  { ...pin, desc: "pin: the ad hoc dev app (the fixture) at the dev candidate path, the dev argv", expect: true },
+  { ...pin, desc: "pin: the same with --dev-url", args: [...dev(pinRepo), ...url], expect: true },
+  { ...pin, desc: "pin: --inspect after the dev form", args: [...dev(pinRepo), ...url, "--inspect"], expect: false },
+  { ...pin, desc: "pin: another build directory", args: [otherBuild, "--home", "/tmp/lsh-home"], expect: false },
+  { ...pin, desc: "pin: ELECTRON_RUN_AS_NODE=1 in its environment", env: { ELECTRON_RUN_AS_NODE: "1" }, expect: false },
+  { ...pin, desc: "pin: NODE_OPTIONS in its environment", env: { NODE_OPTIONS: "--inspect" }, expect: false },
+  { ...pin, desc: "pin: NODE_COMPILE_CACHE in its environment", env: { NODE_COMPILE_CACHE: "/tmp/lsh-cc" }, expect: false },
+  { ...pin, desc: "pin: the same bundle elsewhere (not the dev candidate path)", exe: exe(path.join(elsewhere, "Load Secrets Dev.app")), expect: false },
+  teamHelper !== "-" && { desc: "TEAM and the pin: the same fixture at that layout's dev path (TEAM's requirement, the pin ignored)",
+    helper: teamHelper, exe: exe(bundle(teamRepo)), args: dev(teamRepo), expect: false },
+  nopinHelper !== "-" && { desc: "no TEAM and no pin: the same fixture at that layout's dev path",
+    helper: nopinHelper, exe: exe(bundle(nopinRepo)), args: dev(nopinRepo), expect: false },
+  // Last: it changes the pin layout's bundle on disk while the process runs (its dynamic CDHash is unchanged).
+  { ...pin, desc: "pin: a sealed resource of the running app's bundle changed on disk (the strict static validation)",
+    tamper: path.join(bundle(pinRepo), "Contents/Resources/sealed.txt"), expect: false },
+].filter(Boolean);
+const { srv, sock, accepted } = await server(dir, "pw");
+try {
+  for (const c of cases) {
+    const child = spawn(c.exe, c.args, { stdio: "ignore", env: { PATH: process.env.PATH, ...c.env, LSH_SOCK: sock } });
+    const exited = once(child, "exit");
+    try {
+      const s = await Promise.race([accepted(), sleep(10000).then(() => { throw new Error("the fixture did not connect"); })]);
+      if (c.tamper) fs.appendFileSync(c.tamper, "changed\n");
+      const { answer: r } = await peer(c.helper, s, []);
+      check(`${c.desc} → nativeWindow ${c.expect}`,
+        r && r.complete === true && r.nativeWindow === c.expect && r.chain[0].pid === child.pid, JSON.stringify(r)?.slice(0, 300));
+      s.destroy();
+    } catch (e) {
+      check(c.desc, false, String(e));
+    } finally {
+      child.kill("SIGTERM");
+      if (await Promise.race([exited.then(() => true), sleep(2000).then(() => false)]) === false) child.kill("SIGKILL");
+    }
+  }
+} finally {
+  srv.close();
+}
+console.log("# done");
+JS
+      node_checks pinwindow "$TMP/pinwindow.mjs" "$TMP" "$PDEV" "$PREPO" "$TPDEV" "$TPREPO" "${NDEV:--}" "$L/nprepo" \
+        "$L/elsewhere" "$L/other-build"
+    else
+      echo "# (no cc or codesign for the pin fixture: the end-to-end pin checks are skipped)"
+    fi
+  fi
+fi
 
 printf 'not json at all' >"$TMP/garbage.req"
 OUT="$("$HELPER" se-agree <"$TMP/garbage.req" 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
@@ -1026,16 +1864,17 @@ if [ "$HELPER" = "$HERE/bin/load-secrets-helper" ] && [ -x "$X86" ] && [ "$(unam
   check "x86_64 test-agree (scalar 1 → X of peer)" "b(r.shared_secret).equals(b('$B65').subarray(1, 33))"
   OUT="$(python3 "$TMP/fd3.py" "$X86" pair "$TMP/x" 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
   check "x86_64 peer: the same struct layout under Rosetta (complete chain)" "r.pid_is_me && r.complete === true && r.chain1_is_parent"
-  mkdir -p "$L/x64/node_modules/@load-secrets/darwin-x64/bin" "$L/x64/dist/agent"
-  cp "$X86" "$L/x64/node_modules/@load-secrets/darwin-x64/bin/load-secrets-helper"
-  cp "$TMP/main.js" "$L/x64/dist/agent/main.js"
-  agent "$L/x64/node_modules/@load-secrets/darwin-x64/bin/load-secrets-helper" launcher-check - -- "$L/x64/dist/agent/main.js"
-  accepted "x86_64 launcher check in a darwin-x64 package layout"
-  mkdir -p "$L/x64b/node_modules/@load-secrets/darwin-arm64/bin" "$L/x64b/dist/agent"
-  cp "$X86" "$L/x64b/node_modules/@load-secrets/darwin-arm64/bin/load-secrets-helper"
-  cp "$TMP/main.js" "$L/x64b/dist/agent/main.js"
-  agent "$L/x64b/node_modules/@load-secrets/darwin-arm64/bin/load-secrets-helper" launcher-check - -- "$L/x64b/dist/agent/main.js"
-  refused "x86_64 helper in the darwin-arm64 package directory"
+  make_layout "$L/x64/native/helper/bin" "$L/x64/dist/agent" "$X86"
+  agent "$L/x64/native/helper/bin/load-secrets-helper" launcher-check - -- "$L/x64/dist/agent/main.js"
+  accepted "x86_64 launcher check in a dev layout"
+  make_layout "$L/x64rel/Load Secrets.app/Contents/Helpers" "$L/x64rel/Load Secrets.app/Contents/Resources/cli/dist/agent" "$X86"
+  agent "$L/x64rel/Load Secrets.app/Contents/Helpers/load-secrets-helper" launcher-check - -- "$L/x64rel/Load Secrets.app/Contents/Resources/cli/dist/agent/main.js"
+  refused_why "x86_64 release layout without TEAM" "without a Team ID"
+  ENT_HELPER="$L/x64rel/Load Secrets.app/Contents/Helpers/load-secrets-helper"
+  entitlements true "x86_64: allow-jit" '{"com.apple.security.cs.allow-jit":true}' false
+  entitlements false "x86_64: allow-jit and allow-unsigned-executable-memory" '{"com.apple.security.cs.allow-jit":true,"com.apple.security.cs.allow-unsigned-executable-memory":true}' true
+  entitlements false "x86_64: and get-task-allow" '{"com.apple.security.cs.allow-jit":true,"com.apple.security.cs.allow-unsigned-executable-memory":true,"com.apple.security.get-task-allow":true}' false
+  unset ENT_HELPER
 fi
 
 echo

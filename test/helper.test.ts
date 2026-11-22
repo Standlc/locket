@@ -13,15 +13,15 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { execFile, execFileSync } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   APPROVAL_DURATIONS, HELPER_BINARY, HELPER_ERROR_CODES, HELPER_PROTOCOL, Helper, MAX_MARKER_SPECS, REASON_MAX_CHARS,
   TOKEN_DURATION_OPTIONS, buildReason, findHelper, markerSpecsProblem, panelForWire, parseDecision, parsePeerAnswer,
-  resolveHelper, sha256File, tokenPreselect, truncateReason,
+  resolveHelper, tokenPreselect, truncateReason,
 } from '../src/native/helper.js'
-import { HELPER_SHA256, HELPER_VERSION } from '../src/native/helper-hashes.js'
+import { SIGNING_TEAM } from '../src/native/signing.js'
 import type { HelperFailure, HelperOptions, HelperShared, SeAgreeRequest, SeAgreeResult, WatchEvent } from '../src/native/helper.js'
 import { ecdhSharedSecret, generateP256KeyPair, isP256PublicKey, seUnwrap, seWrap } from '../src/crypto/index.js'
 import { helperEnv } from '../src/run/spawn.js'
@@ -381,8 +381,9 @@ describe('findHelper', () => {
     expect(findHelper({ LOAD_SECRETS_HELPER: 'none' })).toBeNull()
   })
 
-  it.skipIf(!HAS_REAL_HELPER)('finds the dev build from src/ when no package is installed', () => {
+  it.skipIf(!HAS_REAL_HELPER)('finds the dev build from src/ (this checkout is not inside a bundle)', () => {
     expect(findHelper({})).toBe(REAL_HELPER)
+    expect(resolveHelper({})).toEqual({ path: REAL_HELPER, source: 'dev' })
   })
 
   it('no variable can name a binary: any other LOAD_SECRETS_HELPER value is ignored', () => {
@@ -391,54 +392,109 @@ describe('findHelper', () => {
     expect(findHelper({ LOAD_SECRETS_HELPER: '/bin/sh', LOAD_SECRETS_HELPER_PATH: '/bin/sh' })).toBe(expected)
   })
 
-  it.skipIf(process.platform !== 'darwin')('a package binary needs its recorded SHA-256; the dev build two levels up is exempt (review #3)', async () => {
+  it.skipIf(process.platform !== 'darwin')('outside a bundle: only the dev build two levels up, while its real path is in native/helper/bin', async () => {
     const root = path.join(dir, 'proj')
-    const from = pathToFileURL(path.join(root, 'dist', 'native', 'helper.js')).href
-    await fsp.mkdir(path.join(root, 'dist', 'native'), { recursive: true })
+    const module = path.join(root, 'dist', 'native', 'helper.js')
+    await fsp.mkdir(path.dirname(module), { recursive: true })
+    await fsp.writeFile(module, '')
+    const from = pathToFileURL(module).href
     expect(findHelper({}, from)).toBeNull()
 
-    // Dev build relative to the module: <root>/native/helper/bin/load-secrets-helper, returned realpath'd.
     const dev = path.join(root, 'native', 'helper', 'bin', HELPER_BINARY)
     await fsp.mkdir(path.dirname(dev), { recursive: true })
     await fsp.writeFile(dev, '#!/bin/sh\n', { mode: 0o755 })
+    expect(resolveHelper({}, from)).toEqual({ path: fs.realpathSync(dev), source: 'dev' })
+    expect(findHelper({ LOAD_SECRETS_HELPER: 'none' }, from)).toBeNull()
+
+    // An 0.4 npm package next to it is never a candidate any more.
+    const pkg = path.join(root, 'node_modules', '@load-secrets', `darwin-${process.arch}`, 'bin', HELPER_BINARY)
+    await fsp.mkdir(path.dirname(pkg), { recursive: true })
+    await fsp.writeFile(pkg, '#!/bin/sh\necho planted\n', { mode: 0o755 })
     expect(findHelper({}, from)).toBe(fs.realpathSync(dev))
-    expect(resolveHelper({}, from)).toEqual({ path: fs.realpathSync(dev), sha256: null, source: 'dev' })
 
-    // A package in <root>/node_modules: skipped unless its bytes hash to the recorded value.
-    const pkg = path.join(root, 'node_modules', '@load-secrets', `darwin-${process.arch}`)
-    await fsp.mkdir(path.join(pkg, 'bin'), { recursive: true })
-    const bin = path.join(pkg, 'bin', HELPER_BINARY)
-    await fsp.writeFile(bin, '#!/bin/sh\necho planted\n', { mode: 0o755 })
-    const hash = createHash('sha256').update(await fsp.readFile(bin)).digest('hex')
-    expect(findHelper({}, from), 'a planted package (default hash table) is never used').toBe(fs.realpathSync(dev))
-    expect(findHelper({}, from, { hashes: { [process.arch]: 'f'.repeat(64) } })).toBe(fs.realpathSync(dev))
-    const good = { hashes: { [process.arch]: hash } }
-    expect(resolveHelper({}, from, good)).toEqual({ path: fs.realpathSync(bin), sha256: hash, source: 'package' })
-    expect(findHelper({ LOAD_SECRETS_HELPER: 'none' }, from, good)).toBeNull()
-    await fsp.chmod(bin, 0o644)
-    expect(findHelper({}, from, good), 'not executable: skipped').toBe(fs.realpathSync(dev))
-    await fsp.rm(bin)
-    await fsp.mkdir(bin)
-    expect(findHelper({}, from, good), 'a directory is not a binary').toBe(fs.realpathSync(dev))
-
-    // The dev build is exempt only while its real path is inside <root>/native/helper/bin: a symlink out is skipped.
+    await fsp.chmod(dev, 0o644)
+    expect(findHelper({}, from), 'not executable').toBeNull()
+    await fsp.rm(dev)
+    await fsp.mkdir(dev)
+    expect(findHelper({}, from), 'a directory is not a binary').toBeNull()
+    await fsp.rm(dev, { recursive: true })
     const elsewhere = path.join(dir, 'elsewhere')
     await fsp.writeFile(elsewhere, '#!/bin/sh\n', { mode: 0o755 })
-    await fsp.rm(dev)
     await fsp.symlink(elsewhere, dev)
-    expect(findHelper({}, from)).toBeNull()
+    expect(findHelper({}, from), 'a link out of native/helper/bin').toBeNull()
   })
 
-  it.skipIf(process.platform !== 'darwin')('the package hoisted next to our package root in the same node_modules, verified the same way', async () => {
-    const nm = path.join(dir, 'app', 'node_modules')
-    const from = pathToFileURL(path.join(nm, 'load-secrets', 'dist', 'native', 'helper.js')).href
-    await fsp.mkdir(path.join(nm, 'load-secrets', 'dist', 'native'), { recursive: true })
-    const bin = path.join(nm, '@load-secrets', `darwin-${process.arch}`, 'bin', HELPER_BINARY)
-    await fsp.mkdir(path.dirname(bin), { recursive: true })
-    await fsp.writeFile(bin, '#!/bin/sh\n', { mode: 0o755 })
-    const hash = createHash('sha256').update(await fsp.readFile(bin)).digest('hex')
-    expect(findHelper({}, from)).toBeNull()
-    expect(resolveHelper({}, from, { hashes: { [process.arch]: hash } })).toEqual({ path: fs.realpathSync(bin), sha256: hash, source: 'hoisted' })
+  /** A fake `Load Secrets.app` under dir/<name>: the CLI module and Helpers/load-secrets-helper. */
+  async function fakeBundle(name: string, app = 'Load Secrets.app'): Promise<{ from: string; helper: string; cli: string }> {
+    const bundle = path.join(dir, name, 'Applications', app)
+    const cli = path.join(bundle, 'Contents', 'Resources', 'cli')
+    const module = path.join(cli, 'dist', 'native', 'helper.js')
+    const helper = path.join(bundle, 'Contents', 'Helpers', HELPER_BINARY)
+    await fsp.mkdir(path.dirname(module), { recursive: true })
+    await fsp.mkdir(path.dirname(helper), { recursive: true })
+    await fsp.writeFile(module, '')
+    await fsp.writeFile(helper, '#!/bin/sh\n', { mode: 0o755 })
+    return { from: pathToFileURL(module).href, helper: fs.realpathSync(helper), cli }
+  }
+
+  const TEAM = 'ABCDE12345'
+  const recorder = (answer: () => boolean) => {
+    const calls: string[][] = []
+    return { calls, verify: (args: readonly string[]) => { calls.push([...args]); return answer() } }
+  }
+
+  it('the committed source has no TEAM: a release install finds no helper until build-app.mjs sets one', () => {
+    expect(SIGNING_TEAM).toBeNull()
+  })
+
+  it.skipIf(process.platform !== 'darwin')('inside Load Secrets.app: BUNDLE/Contents/Helpers/load-secrets-helper, verified once with codesign against TEAM', async () => {
+    const b = await fakeBundle('a')
+    const r = recorder(() => true)
+    expect(resolveHelper({}, b.from, { verify: r.verify }), 'no TEAM (the committed signing.ts): fail closed').toBeNull()
+    expect(resolveHelper({}, b.from, { team: null, verify: r.verify })).toBeNull()
+    expect(resolveHelper({}, b.from, { team: 'abcde12345', verify: r.verify }), 'a malformed TEAM').toBeNull()
+    expect(r.calls).toEqual([])
+    expect(resolveHelper({ LOAD_SECRETS_HELPER: 'none' }, b.from, { team: TEAM, verify: r.verify })).toBeNull()
+
+    expect(resolveHelper({}, b.from, { team: TEAM, verify: r.verify })).toEqual({ path: b.helper, source: 'release' })
+    expect(r.calls).toEqual([['--verify', '--strict', '-R',
+      `=anchor apple generic and certificate leaf[subject.OU] = "${TEAM}" and identifier "com.load-secrets.helper"`, b.helper]])
+    expect(findHelper({}, b.from, { team: TEAM, verify: r.verify })).toBe(b.helper)
+    expect(r.calls, 'verified once per process').toHaveLength(1)
+  })
+
+  it.skipIf(process.platform !== 'darwin')('a failing codesign check means no helper (fail closed); nothing else in the bundle is a candidate', async () => {
+    const b = await fakeBundle('b')
+    const r = recorder(() => false)
+    expect(resolveHelper({}, b.from, { team: TEAM, verify: r.verify })).toBeNull()
+    expect(r.calls).toHaveLength(1)
+    // A dev build next to the bundled CLI is never used inside a bundle.
+    const dev = path.join(b.cli, 'native', 'helper', 'bin', HELPER_BINARY)
+    await fsp.mkdir(path.dirname(dev), { recursive: true })
+    await fsp.writeFile(dev, '#!/bin/sh\n', { mode: 0o755 })
+    expect(resolveHelper({}, b.from, { team: TEAM, verify: () => false })).toBeNull()
+  })
+
+  it.skipIf(process.platform !== 'darwin')('the bundled helper must be an executable regular file at its own path, in a bundle named Load Secrets.app', async () => {
+    const ok = recorder(() => true)
+    const link = await fakeBundle('c')
+    const elsewhere = path.join(dir, 'elsewhere-helper')
+    await fsp.writeFile(elsewhere, '#!/bin/sh\n', { mode: 0o755 })
+    await fsp.rm(link.helper)
+    await fsp.symlink(elsewhere, link.helper)
+    expect(resolveHelper({}, link.from, { team: TEAM, verify: ok.verify }), 'a link out of Helpers').toBeNull()
+
+    const plain = await fakeBundle('d')
+    await fsp.chmod(plain.helper, 0o644)
+    expect(resolveHelper({}, plain.from, { team: TEAM, verify: ok.verify }), 'not executable').toBeNull()
+
+    const missing = await fakeBundle('e')
+    await fsp.rm(missing.helper)
+    expect(resolveHelper({}, missing.from, { team: TEAM, verify: ok.verify }), 'missing').toBeNull()
+
+    const renamed = await fakeBundle('f', 'Load Secrets 2.app')
+    expect(resolveHelper({}, renamed.from, { team: TEAM, verify: ok.verify }), 'another bundle name: not a release install').toBeNull()
+    expect(ok.calls).toEqual([])
   })
 
   it.skipIf(process.platform !== 'darwin')('NODE_PATH and $HOME/.node_modules are never searched (the R3 repro, in a child process)', async () => {
@@ -459,44 +515,40 @@ describe('findHelper', () => {
     expect(out).not.toContain(dir)
     expect(out === 'null' || out === fs.realpathSync(REAL_HELPER)).toBe(true)
   })
-
-  it.skipIf(!HAS_REAL_HELPER)('the recorded hashes are those of the package payloads native/helper/build.sh wrote', () => {
-    for (const [arch, hash] of Object.entries(HELPER_SHA256)) {
-      const payload = fileURLToPath(new URL(`../packages/darwin-${arch}/bin/${HELPER_BINARY}`, import.meta.url))
-      if (fs.existsSync(payload)) expect(sha256File(payload), `packages/darwin-${arch}`).toBe(hash)
-    }
-  })
 })
 
-describe('Helper: the pinned hash is checked before every spawn (review #3)', () => {
-  it('a binary that changed after it was verified is never run', async () => {
-    const wrapper = path.join(dir, HELPER_BINARY)
-    const mjs = fileURLToPath(new URL('./fixtures/fake-helper.mjs', import.meta.url))
-    await fsp.writeFile(wrapper, `#!/bin/sh\nexec node ${JSON.stringify(mjs)} "$@"\n`, { mode: 0o755 })
-    const h = new Helper(wrapper, { sha256: sha256File(wrapper)!, extraEnv: { FAKE_HELPER_LOG: logFile } })
-    expect(await h.version()).toEqual({ type: 'version', version: '0.4.0', protocol: HELPER_PROTOCOL })
-    await fsp.appendFile(wrapper, '# changed\n')
-    const f = expectFailure(await h.version(), 'internal')
-    expect(f.message).toBe('the helper binary does not match its recorded SHA-256; refusing to run it')
-    expect(await h.watch(() => undefined).ready).toBe(false)
-    expect((await logEntries()).map(e => e.sub)).toEqual(['version'])
-    expect(() => new Helper(wrapper, { sha256: 'not a hash' })).toThrow(SecretsError)
-  })
-
-  it.skipIf(process.platform !== 'darwin')('a package binary found by findHelper stays pinned for every Helper built on its path', async () => {
-    const root = path.join(dir, 'proj2')
-    const from = pathToFileURL(path.join(root, 'dist', 'native', 'helper.js')).href
-    const bin = path.join(root, 'node_modules', '@load-secrets', `darwin-${process.arch}`, 'bin', HELPER_BINARY)
+describe('Helper: a verified bundled helper is checked again before every spawn', () => {
+  it.skipIf(process.platform !== 'darwin')('a helper whose file changed runs only after it passes its codesign check again', async () => {
+    const bundle = path.join(dir, 'g', 'Load Secrets.app')
+    const module = path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'native', 'helper.js')
+    const bin = path.join(bundle, 'Contents', 'Helpers', HELPER_BINARY)
+    await fsp.mkdir(path.dirname(module), { recursive: true })
     await fsp.mkdir(path.dirname(bin), { recursive: true })
+    await fsp.writeFile(module, '')
     const mjs = fileURLToPath(new URL('./fixtures/fake-helper.mjs', import.meta.url))
     await fsp.writeFile(bin, `#!/bin/sh\nexec node ${JSON.stringify(mjs)} "$@"\n`, { mode: 0o755 })
-    const found = findHelper({}, from, { hashes: { [process.arch]: sha256File(bin)! } })
+    let passes = true
+    let checks = 0
+    const found = findHelper({}, pathToFileURL(module).href, { team: 'ABCDE12345', verify: () => { checks++; return passes } })
     expect(found).toBe(fs.realpathSync(bin))
-    const h = new Helper(found!)   // as the CLI's doctor builds it: no explicit hash
-    expect(h.sha256).toBe(sha256File(bin))
-    expect((await h.version()).type).toBe('version')
+    const h = new Helper(found!, { extraEnv: { FAKE_HELPER_LOG: logFile } })   // as the CLI's doctor builds it
+    expect(h.pinned).toBe(true)
+    expect(await h.version()).toEqual({ type: 'version', version: '0.4.0', protocol: HELPER_PROTOCOL })
+    expect(checks, 'an unchanged file is not verified again').toBe(1)
+
+    passes = false
     await fsp.appendFile(bin, '# changed\n')
-    expectFailure(await h.version(), 'internal')
+    const f = expectFailure(await h.version(), 'internal')
+    expect(f.message).toBe('the helper binary changed and no longer passes its code-signing check; refusing to run it')
+    expect(await h.watch(() => undefined).ready).toBe(false)
+    expect((await logEntries()).map(e => e.sub)).toEqual(['version'])
+
+    passes = true
+    expect((await h.version()).type, 'verified again: it runs').toBe('version')
+    const before = checks
+    expect((await h.version()).type).toBe('version')
+    expect(checks, 'and is not verified again while unchanged').toBe(before)
+    expect(new Helper(FAKE_HELPER).pinned, 'a path findHelper did not verify (dev build, fixture)').toBe(false)
   })
 })
 
@@ -1064,12 +1116,11 @@ describe.skipIf(!HAS_REAL_HELPER)('Helper × real helper', () => {
     await realDebug({ pasteboard, release: true }).catch(() => undefined)
   })
 
-  it('version: 0.4.0, protocol 2 (HELPER_PROTOCOL), the version helper-hashes.ts records', async () => {
+  it('version: 0.4.0, protocol 2 (HELPER_PROTOCOL)', async () => {
     const v = await real().version()
     if (v.type !== 'version') throw new Error(v.message)
     expect(v).toEqual({ type: 'version', version: '0.4.0', protocol: HELPER_PROTOCOL })
     expect(HELPER_PROTOCOL).toBe(2)
-    expect(HELPER_VERSION).toBe('0.4.0')
   })
 
   it('available', async () => {
@@ -1163,6 +1214,42 @@ describe.skipIf(!HAS_REAL_HELPER)('Helper × real helper', () => {
       JSON.parse(execFileSync(process.execPath, [entry], { env: { PATH: process.env['PATH'] ?? '', ...env }, encoding: 'utf8' })) as Record<string, unknown>
     expect(asAgent({})).toEqual({ type: 'launcher', ok: true, why: null })
     expect(asAgent({ NODE_OPTIONS: '--no-warnings' })).toEqual({ type: 'launcher', ok: false, why: 'NODE_OPTIONS is set in the parent\'s environment' })
+    expect(asAgent({ NODE_COMPILE_CACHE: path.join(dir, 'cc') })).toEqual({ type: 'launcher', ok: false, why: 'a NODE_ variable is set in the parent\'s environment' })
+  })
+
+  it('the release launcher check\'s environment rule accepts the agents the CLI (agentEnv) and the app (agentEnvironment) start, as the kernel holds their environment', async () => {
+    const { agentEnv } = await import('../src/agent/client.js')
+    const { agentEnvironment } = await import('../src/app/main/agent-start.js')
+    // A release layout: the parent_env rule of debug-trust is the launcher check's for this installation.
+    const bundle = path.join(fs.realpathSync(dir), 'Load Secrets.app')
+    const helper = path.join(bundle, 'Contents', 'Helpers', HELPER_BINARY)
+    const entry = path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'agent', 'main.js')
+    await fsp.mkdir(path.dirname(helper), { recursive: true })
+    await fsp.mkdir(path.dirname(entry), { recursive: true })
+    await fsp.copyFile(REAL_HELPER, helper)
+    await fsp.chmod(helper, 0o755)
+    await fsp.writeFile(entry, `const r = require('node:child_process').spawnSync(${JSON.stringify(helper)}, ['debug-trust'], { input: '{"parent_env":true}' }); process.stdout.write(r.stdout)`)
+    // Spawned as src/agent/client.ts and src/app/main/agent.ts do: the bundle's entry, an allow-listed environment.
+    const why = (env: Record<string, string>): unknown =>
+      (JSON.parse(execFileSync(process.execPath, [entry], { env, cwd: '/', encoding: 'utf8' })) as Record<string, unknown>)['parent_env_why']
+    const injected = { NODE_COMPILE_CACHE: path.join(dir, 'cc'), NODE_OPTIONS: '--no-warnings', NODE_ICU_DATA: dir, DYLD_INSERT_LIBRARIES: '', OPENSSL_CONF: '/x', LANG: 'en_US.UTF-8', LC_CTYPE: 'UTF-8' }
+    const saved = Object.fromEntries(Object.keys(injected).map(k => [k, process.env[k]]))
+    Object.assign(process.env, injected)
+    try {
+      const home = path.join(dir, 'home')
+      const cli = agentEnv(home, { LOAD_SECRETS_HELPER: 'none' }, () => null)
+      const app = agentEnvironment(home, { LOAD_SECRETS_HELPER: 'none' })
+      expect(Object.keys(cli).filter(k => !/^LC_/.test(k)).sort()).toEqual(expect.arrayContaining(['HOME', 'LANG', 'LOAD_SECRETS_AGENT_ORIGIN', 'LOAD_SECRETS_HELPER', 'LOAD_SECRETS_HOME', 'PATH']))
+      expect(why(cli)).toBe('')
+      expect(why(app)).toBe('')
+      expect(why({ ...cli, NODE_COMPILE_CACHE: path.join(dir, 'cc') })).toBe('a NODE_ variable is set in the parent\'s environment')
+      expect(why({ ...app, OPENSSL_CONF: '/x' })).toBe('the parent\'s environment holds a variable the agent is never started with')
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
   })
 
   // Wire compatibility: what helper.ts sends is what the Swift panel accepts, and what the Swift panel decides is what

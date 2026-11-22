@@ -20,6 +20,7 @@ enum Subcommand: String {
     case debugReadPasteboard = "debug-read-pasteboard"
     case debugSession = "debug-session"
     case debugClassify = "debug-classify"
+    case debugTrust = "debug-trust"
 }
 
 let usage = "usage: load-secrets-helper <version|available|se-create|se-agree|test-agree|watch|copy|peer> < request.json"
@@ -97,6 +98,8 @@ do {
         Output.finish(try DebugSession.run(input))
     case .debugClassify:
         Output.finish(try DebugClassify.run(input))
+    case .debugTrust:
+        Output.finish(try DebugTrust.run(input))
     }
 } catch let e as HelperError {
     Output.finish(e)

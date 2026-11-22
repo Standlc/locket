@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The keys scripts/build-app.mjs adds to Load Secrets.app's Info.plist (@electron/packager extendInfo, docs/electron-app.md
+  §3). Packager sets CFBundleIdentifier, the names, the versions, LSApplicationCategoryType and ElectronAsarIntegrity
+  itself. No NSAppTransportSecurity exceptions: the app makes no network requests (§7.1).
+
+  LSEnvironment replaces Electron's own (MallocNanoZone=0, kept) for every LaunchServices launch, and adds
+  NODE_DISABLE_COMPILE_CACHE=1: Node in the main process then never reads a compile cache, which NODE_COMPILE_CACHE
+  (launchctl setenv, or open with an environment option) would otherwise use in place of main.mjs. Defence in depth
+  only: a direct exec drops it, and the helper attests no app whose environment has another NODE_ variable
+  (native/helper/Sources/WindowTrust.swift).
+-->
+<plist version="1.0">
+<dict>
+	<key>LSEnvironment</key>
+	<dict>
+		<key>MallocNanoZone</key>
+		<string>0</string>
+		<key>NODE_DISABLE_COMPILE_CACHE</key>
+		<string>1</string>
+	</dict>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 the load-secrets authors. MIT License.</string>
+</dict>
+</plist>

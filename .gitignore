@@ -22,6 +22,8 @@ native/spike/.build/
 native/spike/bin/
 native/helper/.build/
 native/helper/bin/
+native/app-addon/bin/
+native/helper/Sources/SigningTeam.swift
 native/window/.build/
 native/window/bin/
 packages/*/bin/

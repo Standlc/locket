@@ -1,27 +1,26 @@
 /**
- * Finding and launching the `Load Secrets.app` window (ARCHITECTURE §15.1, §15.3). Owner: window.
+ * Finding and launching the window, `Load Secrets.app` (docs/electron-app.md §5.3, §8.2; ARCHITECTURE §15.3).
  *
  * - findWindow(env, from): the bundle to launch, or null. `LOAD_SECRETS_HELPER=none` → null (one switch for every
- *   native part). Otherwise the candidates, each realpath'd, in findHelper's order, never through Node's module
- *   resolution or a path from the environment: `@load-secrets/darwin-<arch>/app/Load Secrets.app` in our package
- *   root's node_modules, the same package hoisted next to our package root, and the dev build
- *   `<repo>/native/window/bin/Load Secrets.app` (bundle id `com.load-secrets.window.dev`, exempt from pinning while its
- *   real path is inside this repo's native/window/bin). A package bundle is accepted only when its file set (regular
- *   files only: a link or a special file anywhere refuses it) and the SHA-256 of every file equal WINDOW_SHA256 for
- *   its arch (native/window-hashes.ts, written by native/window/build.sh).
- * - windowAvailable(): the same resolution as `{ok, bundle}`, or `{ok: false, why}` naming what is missing.
+ *   native part). Never a path from the environment or Node's module resolution: when this module's real path is
+ *   inside `Load Secrets.app` (`BUNDLE/Contents/Resources/cli/dist/window/launch.js`), the window is BUNDLE itself
+ *   (bundle id `com.load-secrets.app`, no file-set or hash check: the helper attests the running app by its code
+ *   signature, §5.2). Otherwise, in a checkout, the dev app `<repo>/.tmp-dist/electron-dev/Load Secrets Dev.app`
+ *   (`com.load-secrets.app.dev`, made by `npm run dev`) while its real path is inside that directory and the app code
+ *   `<repo>/.tmp-dist/electron-dev/build` exists; it is launched with that build directory as its first argument.
+ * - windowAvailable(): the same resolution as `{ok, bundle}`, or `{ok: false, why}` naming what is missing (never in
+ *   a release install, where the window is the bundle the CLI runs from).
  * - launchWindow(launch): connect to pathsFor(home).windowSocket (500 ms). A running host gets WindowShow, then
  *   `/usr/bin/open -a <bundle>` brings it forward (a LaunchServices reopen; skipped for a non-default home, where the
- *   host activates itself) → `focused`. Otherwise the agent is started (AgentClient.connect), the bundle verified
- *   again (findWindow) and opened with `/usr/bin/open [-n] -a <bundle> --args --home <home>` (`-n` for a non-default
- *   home: a second instance for a test or dev home), and WindowShow is sent once the socket answers (≤ 5 s) →
- *   `opened`. Any failure → SecretsError('io', 'the load-secrets window did not start (WHY)').
+ *   host activates itself) → `focused`. Otherwise the agent is started (AgentClient.connect), the bundle resolved
+ *   again (findWindow) and opened with `/usr/bin/open [-n] -a <bundle> --args [<build>] --home <home>` (`-n` for a
+ *   non-default home: a second instance for a test or dev home), and WindowShow is sent once the socket answers
+ *   (≤ 5 s) → `opened`. Any failure → SecretsError('io', 'the load-secrets window did not start (WHY)').
  *
  * `open` is the only way the window is started: LaunchServices makes launchd its parent, so the window's requests
  * never carry the shell or agent that typed `secrets`. `open` runs with helperEnv() (never process.env).
  */
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -33,11 +32,11 @@ import { SecretsError } from '../types.js'
 import { pathsFor } from '../paths.js'
 import { AgentClient } from '../agent/client.js'
 import { helperEnv } from '../run/spawn.js'
-import { WINDOW_SHA256 } from '../native/window-hashes.js'
+import { APP_BUNDLE_ID, APP_NAME, DEV_APP_BUNDLE_ID, DEV_APP_REL, DEV_BUILD_REL, bundleOfCliModule } from '../bundle.js'
 
-export const WINDOW_APP = 'Load Secrets.app'
-export const WINDOW_BUNDLE_ID = 'com.load-secrets.window'
-export const WINDOW_DEV_BUNDLE_ID = 'com.load-secrets.window.dev'
+export const WINDOW_APP = APP_NAME
+export const WINDOW_BUNDLE_ID = APP_BUNDLE_ID
+export const WINDOW_DEV_BUNDLE_ID = DEV_APP_BUNDLE_ID
 export const OPEN = '/usr/bin/open'
 /** How long a connect to window.sock may take before the host counts as not running. */
 export const SHOW_CONNECT_MS = 500
@@ -47,27 +46,20 @@ export const SHOW_REPLY_MS = 5_000
 export const START_WAIT_MS = 5_000
 
 export interface WindowBundle {
-  /** Realpath of the `Load Secrets.app` directory. */
+  /** Realpath of the app directory (`Load Secrets.app`, or `Load Secrets Dev.app` in a checkout). */
   path: string
-  /** The dev build in this repo's native/window/bin (exempt from pinning). */
+  /** The dev app of this checkout. */
   dev: boolean
-  /** `com.load-secrets.window`, or `com.load-secrets.window.dev` for the dev build. */
+  /** `com.load-secrets.app`, or `com.load-secrets.app.dev` for the dev app. */
   bundleId: string
-}
-
-export type WindowHashes = Readonly<Record<string, Readonly<Record<string, string>>>>
-
-export interface FindWindowOptions {
-  /** Tests: the hash table, npm arch → bundle-relative path → hex SHA-256. Default WINDOW_SHA256. */
-  hashes?: WindowHashes
-  /** Tests: the arch whose package is looked up. Default process.arch. */
-  arch?: string
+  /** Arguments before `--home`: the dev app's build directory (realpath), none for the release app. */
+  args: string[]
 }
 
 export type WindowResolution = { ok: true; bundle: WindowBundle } | { ok: false; why: string }
 
 // ---------------------------------------------------------------------------
-// Resolution and pinning
+// Resolution
 
 function realpathOrNull(p: string): string | null {
   try {
@@ -77,123 +69,48 @@ function realpathOrNull(p: string): string | null {
   }
 }
 
-/** The package root of the module at `from`: two levels above src/window/launch.ts or dist/window/launch.js. */
-function packageRootOf(from: string): string {
-  return path.resolve(path.dirname(fileURLToPath(from)), '..', '..')
-}
-
-function packageApp(nodeModules: string, arch: string): string {
-  return path.join(nodeModules, '@load-secrets', `darwin-${arch}`, 'app', WINDOW_APP)
-}
-
-/** findHelper's candidates (helper.ts helperCandidates), with the app directory instead of the helper binary. */
-function windowCandidates(root: string, arch: string): { path: string; source: 'package' | 'hoisted' | 'dev' }[] {
-  const out: { path: string; source: 'package' | 'hoisted' | 'dev' }[] = [{ path: packageApp(path.join(root, 'node_modules'), arch), source: 'package' }]
-  const parent = path.dirname(root)
-  if (path.basename(parent) === 'node_modules') {
-    out.push({ path: packageApp(parent, arch), source: 'hoisted' })
-  } else if (path.basename(parent).startsWith('@') && path.basename(path.dirname(parent)) === 'node_modules') {
-    out.push({ path: packageApp(path.dirname(parent), arch), source: 'hoisted' })
-  }
-  out.push({ path: path.join(root, 'native', 'window', 'bin', WINDOW_APP), source: 'dev' })
-  return out
-}
-
-/**
- * Every file of the bundle, as sorted bundle-relative paths with `/`; null when it holds anything but directories and
- * regular files (a symlink could point the signed bundle at unpinned code).
- */
-export function bundleFiles(dir: string): string[] | null {
-  const out: string[] = []
-  const walk = (rel: string): boolean => {
-    let entries: fs.Dirent[]
-    try {
-      entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true })
-    } catch {
-      return false
-    }
-    for (const e of entries) {
-      const r = rel === '' ? e.name : `${rel}/${e.name}`
-      if (e.isDirectory()) {
-        if (!walk(r)) return false
-      } else if (e.isFile()) {
-        out.push(r)
-      } else {
-        return false
-      }
-    }
-    return true
-  }
-  if (!walk('')) return null
-  return out.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-}
-
-function sha256File(p: string): string | null {
+function isDirectory(p: string): boolean {
   try {
-    return createHash('sha256').update(fs.readFileSync(p)).digest('hex')
+    return fs.statSync(p).isDirectory()
   } catch {
-    return null
+    return false
   }
-}
-
-/** null when `dir` holds exactly the pinned files with the pinned hashes; else why not (names a path, never content). */
-export function verifyBundle(dir: string, expected: Readonly<Record<string, string>> | undefined): string | null {
-  if (expected === undefined || Object.keys(expected).length === 0) return 'no hashes are pinned for this arch in this build'
-  const files = bundleFiles(dir)
-  if (files === null) return 'it holds a link or a special file'
-  const want = Object.keys(expected).sort()
-  const missing = want.filter(f => !files.includes(f))
-  if (missing.length > 0) return `${missing[0]} is missing`
-  const extra = files.filter(f => !(f in expected))
-  if (extra.length > 0) return `${extra[0]} is not part of the build`
-  for (const f of want) {
-    const h = expected[f]
-    if (typeof h !== 'string' || !/^[0-9a-f]{64}$/.test(h) || sha256File(path.join(dir, f)) !== h) return `${f} does not match its pinned hash`
-  }
-  return null
 }
 
 /** The window bundle with how it was found, or why there is none (findWindow / windowAvailable). */
-export function resolveWindow(env: NodeJS.ProcessEnv = process.env, from: string = import.meta.url, opts: FindWindowOptions = {}): WindowResolution {
+export function resolveWindow(env: NodeJS.ProcessEnv = process.env, from: string = import.meta.url): WindowResolution {
   if (env['LOAD_SECRETS_HELPER'] === 'none') return { ok: false, why: 'LOAD_SECRETS_HELPER=none turns the native parts off' }
   if (process.platform !== 'darwin') return { ok: false, why: 'the window needs macOS' }
-  const hashes = opts.hashes ?? WINDOW_SHA256
-  const arch = opts.arch ?? process.arch
-  let root: string
+  let module: string | null
   try {
-    root = packageRootOf(from)
+    module = realpathOrNull(fileURLToPath(from))
   } catch {
-    return { ok: false, why: 'cannot locate the load-secrets installation' }
+    module = null
   }
-  const realRoot = realpathOrNull(root)
-  let rejected: string | null = null
-  for (const c of windowCandidates(root, arch)) {
-    const real = realpathOrNull(c.path)
-    if (real === null) continue
-    let isDir = false
-    try {
-      isDir = fs.statSync(real).isDirectory()
-    } catch {
-      isDir = false
-    }
-    if (!isDir) continue
-    if (c.source === 'dev') {
-      if (realRoot === null || path.dirname(real) !== path.join(realRoot, 'native', 'window', 'bin')) continue
-      return { ok: true, bundle: { path: real, dev: true, bundleId: WINDOW_DEV_BUNDLE_ID } }
-    }
-    const why = verifyBundle(real, hashes[arch])
-    if (why === null) return { ok: true, bundle: { path: real, dev: false, bundleId: WINDOW_BUNDLE_ID } }
-    rejected ??= `the bundle at ${real} does not match this version of load-secrets: ${why}`
+  if (module === null) return { ok: false, why: 'cannot locate the load-secrets installation' }
+  const bundle = bundleOfCliModule(module, 'window', 'launch.js')
+  if (bundle !== null) return { ok: true, bundle: { path: bundle, dev: false, bundleId: WINDOW_BUNDLE_ID, args: [] } }
+
+  const root = realpathOrNull(path.resolve(path.dirname(module), '..', '..'))
+  if (root === null) return { ok: false, why: 'cannot locate the load-secrets installation' }
+  // Both by real path, and only where they belong: a link out of the checkout is not this checkout's dev app.
+  const app = realpathOrNull(path.join(root, DEV_APP_REL))
+  if (app === null || app !== path.join(root, DEV_APP_REL) || !isDirectory(app)) {
+    return { ok: false, why: `no ${DEV_APP_REL} in this checkout (npm run dev makes it)` }
   }
-  return { ok: false, why: rejected ?? `no ${WINDOW_APP} found (the @load-secrets/darwin-${arch} package is not installed)` }
+  const build = realpathOrNull(path.join(root, DEV_BUILD_REL))
+  if (build === null || !isDirectory(build) || build !== path.join(root, DEV_BUILD_REL)) {
+    return { ok: false, why: `no ${DEV_BUILD_REL} in this checkout (npm run dev builds it)` }
+  }
+  return { ok: true, bundle: { path: app, dev: true, bundleId: WINDOW_DEV_BUNDLE_ID, args: [build] } }
 }
 
-export function findWindow(env: NodeJS.ProcessEnv = process.env, from: string = import.meta.url, opts: FindWindowOptions = {}): WindowBundle | null {
-  const r = resolveWindow(env, from, opts)
+export function findWindow(env: NodeJS.ProcessEnv = process.env, from: string = import.meta.url): WindowBundle | null {
+  const r = resolveWindow(env, from)
   return r.ok ? r.bundle : null
 }
 
-export function windowAvailable(): { ok: true; bundle: WindowBundle } | { ok: false; why: string } {
+export function windowAvailable(): WindowResolution {
   return resolveWindow()
 }
 
@@ -201,7 +118,7 @@ export function windowAvailable(): { ok: true; bundle: WindowBundle } | { ok: fa
 // Launch
 
 export interface LaunchDeps {
-  /** The bundle, verified again before each launch. */
+  /** The bundle, resolved again before each launch. */
   resolve: () => WindowResolution
   /** `/usr/bin/open` with these arguments; resolves once it exited 0. */
   open: (args: string[]) => Promise<void>
@@ -299,7 +216,7 @@ export async function launchWindowWith(launch: WindowLaunch, deps: LaunchDeps): 
   }
   const r = deps.resolve()
   if (!r.ok) throw io(r.why)
-  const args = [...(isDefault ? [] : ['-n']), '-a', r.bundle.path, '--args', '--home', launch.home]
+  const args = [...(isDefault ? [] : ['-n']), '-a', r.bundle.path, '--args', ...r.bundle.args, '--home', launch.home]
   try {
     await deps.open(args)
   } catch (e) {

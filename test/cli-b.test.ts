@@ -363,7 +363,7 @@ describe('agent status and doctor', () => {
   })
 
   it('agent status of a running agent: vault format, peer identity, tokens, the window', async () => {
-    const f = fake({ running: { ...STATUS, tokens: [SESSION_TOKEN], vaultFormat: 2 }, window: { ok: true, bundle: { path: '/opt/ls/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.window' } } })
+    const f = fake({ running: { ...STATUS, tokens: [SESSION_TOKEN], vaultFormat: 2 }, window: { ok: true, bundle: { path: '/opt/ls/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.app', args: [] } } })
     expect(await f.run(['agent', 'status'])).toBe(0)
     const lines = stdout().split('\n')
     expect(lines).toContain('agent: running (pid 777)')

@@ -16,7 +16,9 @@ import Foundation
 ///   a process whose real parent exited: tmux servers, nohup). chain[0] must still have the token's pidversion, before
 ///   and after the walk.
 /// - `KERN_PROCARGS2` gives argv[0], an interpreter's script and which requested marker specs the environment matches.
-///   Environment values never leave this process; the buffer holding them is zeroed.
+///   Environment values never leave this process; the buffer holding them is zeroed. No area larger than kern.argmax
+///   is ever parsed (procArgs: a read would return only its last bytes); the chain also takes an Apple binary's area
+///   without its environment (`.lenient`), the rules of Launcher.swift and WindowTrust.swift only a whole one.
 enum PeerIdentity {
     // Private libproc flavors (xnu bsd/sys/proc_info_private.h).
     static let pidUniqIdentifierInfo: Int32 = 17
@@ -254,27 +256,64 @@ enum PeerIdentity {
         return sysctl(&mib, 2, &v, &sz, nil, 0) == 0 && v > 0 ? Int(v) : 1 << 20
     }()
 
+    /// What procArgs accepts as a read. Neither ever reads part of an area larger than kern.argmax (E2BIG): exec
+    /// allows argv and envp up to ARG_MAX and puts the exec path, its padding and the apple strings on top, so an
+    /// area can be a few hundred bytes larger, and a read of argmax bytes then succeeds with argc followed by the
+    /// area's LAST argmax - 4 bytes. The exec path, argv and the first variables are dropped and the parse starts
+    /// inside a string the process chose, so what follows can read as a forged `node <entry>` and a clean environment
+    /// (test.sh shows a helper without this rule accepting one). Nor a read longer than the size the query reported
+    /// (EOVERFLOW): the area changed since (an exec in between, which the callers' pidversion checks catch as well),
+    /// and the read gets a page more room than reported (within argmax) so that this is seen.
+    enum Extent {
+        /// The whole area or nothing: the launcher check, the window attestation and debug-trust, whose rules must
+        /// see every string. The read must return exactly the size the query reported (EOVERFLOW otherwise).
+        case whole
+        /// Also a read shorter than reported: the informational `peer` chain (argv[0], an interpreter's script,
+        /// markers). The kernel omits an Apple platform binary's environment (and reports its size rounded up to 4).
+        case lenient
+    }
+
+    /// procArgs' own errors.
+    static let areaTooLarge = E2BIG
+    static let areaNotRead = EOVERFLOW
+
+    /// A refusal's text for procArgs' errno `e` (the parent's area, for the launcher check and debug-trust).
+    static func unreadableWhy(_ e: Int32) -> String {
+        switch e {
+        case areaTooLarge:
+            return "the parent's argument and environment area is larger than kern.argmax, so it cannot be read to its end"
+        case areaNotRead:
+            return "the parent's argument and environment area was not read whole (an Apple binary, or it changed)"
+        default:
+            return "cannot read the parent's command line (errno \(e))"
+        }
+    }
+
     /// `KERN_PROCARGS2` of `pid`: argc, argv (at most maxArgs, each cut) and the number of environment strings; each
     /// environment string is handed to `onEnv` as raw bytes (`NAME=VALUE`) and never copied out. The buffer is
-    /// zeroed before returning. Fails (errno) for another uid's process; an Apple platform binary reads with an empty
-    /// environment.
-    static func procArgs(_ pid: Int32, onEnv: (ArraySlice<UInt8>) -> Void = { _ in }) -> (ProcArgs?, Int32) {
+    /// zeroed before returning. Fails (errno) for another uid's process, and as Extent says; an Apple platform binary
+    /// reads with an empty environment (`.lenient`) or not at all (`.whole`).
+    ///
+    /// The environment ends at the first empty string, but an empty string inside envp hides every variable after it
+    /// from that reading while getenv still finds them. `onTrailing`, when given, gets every non-empty string after
+    /// that end, up to the end of the area: such hidden variables, then the kernel's `apple` strings (lowercase
+    /// `key=value`, some zeroed by libSystem at startup).
+    static func procArgs(_ pid: Int32, extent: Extent = .whole, onEnv: (ArraySlice<UInt8>) -> Void = { _ in },
+                         onTrailing: ((ArraySlice<UInt8>) -> Void)? = nil) -> (ProcArgs?, Int32) {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
-        // Size query first (the args area is fixed at exec); argmax if the query failed or looks wrong.
+        // The size query first: the area is fixed at exec (argc, then the strings, 8-byte aligned).
         var want = 0
-        if sysctl(&mib, 3, nil, &want, nil, 0) != 0 || want == 0 || want > argmax { want = argmax }
-        var size = want
-        var buf = [UInt8](repeating: 0, count: want)
+        guard sysctl(&mib, 3, nil, &want, nil, 0) == 0 else { return (nil, errno == 0 ? EINVAL : errno) }
+        guard want >= 4 else { return (nil, EINVAL) }
+        guard want <= argmax else { return (nil, areaTooLarge) }
+        let capacity = min(want + Int(getpagesize()), argmax)
+        var size = capacity
+        var buf = [UInt8](repeating: 0, count: capacity)
         defer { buf.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) } }
-        var r = buf.withUnsafeMutableBytes { sysctl(&mib, 3, $0.baseAddress, &size, nil, 0) }
-        if r != 0 && errno == ENOMEM && want < argmax {
-            buf.withUnsafeMutableBytes { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }
-            size = argmax
-            buf = [UInt8](repeating: 0, count: argmax)
-            r = buf.withUnsafeMutableBytes { sysctl(&mib, 3, $0.baseAddress, &size, nil, 0) }
-        }
+        let r = buf.withUnsafeMutableBytes { sysctl(&mib, 3, $0.baseAddress, &size, nil, 0) }
         guard r == 0 else { return (nil, errno) }
-        guard size >= 4, size <= buf.count else { return (nil, EINVAL) }
+        guard size >= 4 else { return (nil, EINVAL) }
+        guard size == want || (extent == .lenient && size < want) else { return (nil, areaNotRead) }
         var out = ProcArgs()
         out.argc = Int(buf.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
         if out.argc < 1 || out.argc > maxArgs { out.complete = false }
@@ -299,6 +338,13 @@ enum PeerIdentity {
             guard let e = nextString() else { break }
             out.envCount += 1
             onEnv(e)
+        }
+        if let onTrailing {
+            while i < size {
+                if buf[i] == 0 { i += 1; continue }
+                guard let s = nextString() else { break }
+                onTrailing(s)
+            }
         }
         return (out, 0)
     }
@@ -345,7 +391,8 @@ enum PeerIdentity {
         let exe = path(p.pid)
         let specs = markers.map { Array($0.utf8) }
         var matched = Set<Int>()
-        let (args, _) = procArgs(p.pid) { match($0, specs: specs, into: &matched) }
+        // Informational (agent detection, display): an Apple binary's area comes without its environment ('hidden').
+        let (args, _) = procArgs(p.pid, extent: .lenient) { match($0, specs: specs, into: &matched) }
         let env: String
         var argv0: JSONValue = .null
         var script: JSONValue = .null

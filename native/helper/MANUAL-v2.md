@@ -1,4 +1,4 @@
-# load-secrets-helper 0.4.0: manual checks (a person at the Mac)
+# load-secrets-helper 0.4.0 / 0.5: manual checks (a person at the Mac)
 
 What `native/helper/test.sh` and the vitest suites cannot check, because it needs a person: the real panels on
 screen, keyboard focus, the duration pop-ups, Touch ID or the login password, and the launcher check from a real
@@ -144,3 +144,25 @@ Clean up: `secrets agent stop; rm -rf "$LOAD_SECRETS_HOME"; unset LOAD_SECRETS_H
 | E1 | Make another app active (Safari, or the Load Secrets window), then run A1 from a background Terminal (`(sleep 3; ask approval-run) &`, switch away during the sleep) | the panel comes to the front and takes keyboard focus (Return / Escape act on it). Write down what happens if it does not (macOS 14+ cooperative activation) |
 | E2 | Same with the token panel (`ask token-agent`) | same |
 | E3 | After answering E1, which app is active? | write it down (ARCHITECTURE M19c) |
+
+## F. The release trust rules with a real Team ID (docs/electron-app.md §5; 0.5)
+
+`test.sh` checks these rules up to the code-signing step (an ad hoc helper has no Team ID, and its TEAM variant
+refuses everything it is shown, since nothing on an agent's Mac is signed by the fake team). These need a Developer
+ID Application identity and a build of the app (`scripts/build-app.mjs`); they use a throwaway home. With
+`APP=.tmp-dist/app-release/arm64/Load\ Secrets.app` (or x64):
+
+| # | steps | expected |
+|---|---|---|
+| F1 | From a committed tree: `node scripts/build-app.mjs --identity "Developer ID Application: … (TEAM)"`, then `printf '{"bundle":true}' \| "$APP/Contents/Helpers/load-secrets-helper" debug-trust` | `flavor` is `release`; `team` is your Team ID; `launcher.requirement` and `window[0].requirement` name it with `com.load-secrets.node` and `com.load-secrets.app`; `bundle_ok` is true (verify-app checks the same, and that a copy with a changed Resources/cli fails it) |
+| F2 | `export LOAD_SECRETS_HOME=$(mktemp -d /tmp/lsXXXX)`; `"$APP/Contents/Resources/bin/secrets" setup` (Touch ID), `add X --env prod` in a scratch repo, `run --env prod -- true` | the panels appear: the agent the CLI started (`BUNDLE/Contents/Helpers/node BUNDLE/…/dist/agent/main.js`) passes the release launcher check |
+| F3 | `"$APP/Contents/Resources/bin/secrets" agent stop`; `env -i PATH="$PATH" HOME="$HOME" LOAD_SECRETS_HOME="$LOAD_SECRETS_HOME" node "$APP/Contents/Resources/cli/dist/agent/main.js" &`; then `run --env prod -- true` | no panel, the passphrase is asked (`untrusted_launcher`: the parent is not the node of this installation) |
+| F3b | `agent stop`; start the bundle's own agent with a compile cache: `env -i PATH="$PATH" HOME="$HOME" LOAD_SECRETS_HOME="$LOAD_SECRETS_HOME" NODE_COMPILE_CACHE=$(mktemp -d /tmp/lsccXXXX) "$APP/Contents/Helpers/node" "$APP/Contents/Resources/cli/dist/agent/main.js" &`; then `run --env prod -- true` | no panel, the passphrase is asked (`untrusted_launcher`: a NODE_ variable is set in the parent's environment) |
+| F4 | Copy the app elsewhere and replace its `Contents/Helpers/node` with another node binary (its signature is no longer ours); run F2's `run` from that copy | no panel (the parent's node is not validly signed by this installation's team) |
+| F4b | Copy the app elsewhere (`cp -cR`), append a newline to the copy's `Contents/Resources/cli/dist/agent/main.js`; run F2's `run` with the copy's `Resources/bin/secrets` | no panel (this installation's bundle does not pass a strict validation against its team) |
+| F4c | `mkdir -p /tmp/lsrel/native/helper/bin && cp "$APP/Contents/Helpers/load-secrets-helper" /tmp/lsrel/native/helper/bin/ && printf '{}' \| /tmp/lsrel/native/helper/bin/load-secrets-helper debug-trust`; `rm -rf /tmp/lsrel` | `installation` null, no window candidate: the bundled (release-flavour) helper has no dev rule |
+| F5 | `node scripts/verify-app.mjs "$APP" --live` | the app opened normally is attested (`nativeWindow` true); opened with NODE_COMPILE_CACHE (`open --env`) it is not, and no cache is written; opened with `--remote-debugging-port=0` or `--inspect` it exits at once |
+| F5b | A managed Mac's CA variable: `launchctl setenv NODE_EXTRA_CA_CERTS /tmp/none.pem`, open the app from Finder (or `open -a "$APP" --args --home "$LOAD_SECRETS_HOME"`) and edit a secret; then quit it, `launchctl unsetenv NODE_EXTRA_CA_CERTS` | no approval for the edit: the app is still attested with NODE_EXTRA_CA_CERTS in launchd's environment (any other NODE_ variable set the same way, such as `NODE_ICU_DATA`, does make the edit ask for approval) |
+| F6 | A dev helper and dev app signed with your Apple Development identity (`CODESIGN_IDENTITY=… native/helper/build.sh`, the same identity for `npm run dev`): edit a secret in the dev window | no approval for the edit: the dev window is attested (`com.load-secrets.app.dev`, argv `[exe, build, --home H, --dev-url …]`) |
+
+Clean up: `"$APP/Contents/Resources/bin/secrets" agent stop; rm -rf "$LOAD_SECRETS_HOME"; unset LOAD_SECRETS_HOME`.

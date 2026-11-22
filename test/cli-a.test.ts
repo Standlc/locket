@@ -105,7 +105,7 @@ describe('main', () => {
   })
 
   it('bare secrets on a terminal over SSH prints that the window needs the Mac and the CLI summary (exit 0)', async () => {
-    const f = fake({ stdoutTty: true, gui: false, window: { ok: true, bundle: { path: '/x/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.window' } } })
+    const f = fake({ stdoutTty: true, gui: false, window: { ok: true, bundle: { path: '/x/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.app', args: [] } } })
     expect(await f.run([])).toBe(0)
     expect(stdout()).toBe([SSH_LINE, ...COMMAND_SUMMARY.map(l => `  ${l}`)].join('\n') + '\n')
     expect(SSH_LINE).toBe("the load-secrets window needs this Mac's screen; over SSH, use the CLI:")
@@ -121,7 +121,7 @@ describe('main', () => {
     expect(f.launched).toEqual([])
   })
 
-  const WINDOW = { ok: true as const, bundle: { path: '/opt/ls/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.window' } }
+  const WINDOW = { ok: true as const, bundle: { path: '/opt/ls/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.app', args: [] } }
 
   it('bare secrets on a terminal opens the window on the resolved project', async () => {
     const f = fake({ stdoutTty: true, window: WINDOW, caller: IN_API })

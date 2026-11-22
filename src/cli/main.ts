@@ -12,7 +12,8 @@
  *
  * `run(argv)` returns the exit code instead of exiting, so tests drive the whole program in-process. Commands reach
  * the outside world only through `CliDeps`, which tests replace with fakes. The real entry at the bottom runs only
- * when this file is the main module (dist, or tsx), flushes stdout/stderr and exits. A reader that goes away
+ * when this file is the main module (dist, or tsx), takes the launcher's NODE_* hand-over out of process.env
+ * (run/spawn.ts takeLauncherEnv), flushes stdout/stderr and exits. A reader that goes away
  * (`secrets log | head -1`) ends the program quietly with exit 0 (EPIPE), except while `run` supervises a child,
  * whose exit code is still mirrored.
  */
@@ -34,7 +35,7 @@ import { send, expect } from './unlock.js'
 import { confirm, hasTty, readSecret, readStdin } from '../prompt/tty.js'
 import { copyToClipboard } from '../clipboard.js'
 import type { ClipboardMethod } from '../clipboard.js'
-import { nestedEnv, passThrough, runWithSecrets } from '../run/spawn.js'
+import { nestedEnv, passThrough, runWithSecrets, takeLauncherEnv } from '../run/spawn.js'
 import { readVaultFile } from '../vault/index.js'
 import { Helper, findHelper } from '../native/helper.js'
 import { launchWindow, windowAvailable } from '../window/launch.js'
@@ -269,6 +270,9 @@ function flush(stream: NodeJS.WriteStream): Promise<void> {
 }
 
 if (isEntry()) {
+  // The app's launcher moved the user's NODE_* variables to LOAD_SECRETS_CHILD_*: out of this process's environment,
+  // back only in the commands `secrets run` starts (run/spawn.ts).
+  takeLauncherEnv()
   // Nothing more can be shown to a reader that is gone; while `run` supervises a child, keep going so the
   // child's exit code is still mirrored (the child gets its own EPIPE/SIGPIPE).
   onEpipe([process.stdout, process.stderr], () => { if (supervising === 0) process.exit(EXIT.ok) })

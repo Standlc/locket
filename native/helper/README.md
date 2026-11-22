@@ -53,26 +53,66 @@ Errors are `{type:'error', code, message}` (`peer_unavailable` adds `errno`: `{t
 | `peer_unavailable` | `peer`: fd 3 missing, not a socket, not AF_UNIX, not a stream, a listening socket, or a private struct size this build does not know |
 | `pasteboard_failed`, `snapshot_failed`, `internal` | |
 
-### `se-agree`: the launcher check (§12.1)
+### `se-agree`: the launcher check (§12.1, docs/electron-app.md §5.1)
 
 Before reading the request, loading the key blob or showing anything, the helper reads its parent with the same
 kernel calls as `peer` and requires all of:
 
 - the parent's uniqueid equals the helper's own puniqueid (the process that started it, not a successor);
-- the parent runs as this user; its environment is readable and holds no `NODE_OPTIONS` (even empty) and no `DYLD_*`
-  variable (both inject code into node; the agent always runs with the allow-listed `helperEnv()`);
-- its argv is exactly `NODE ENTRY` with ENTRY absolute and its realpath equal to the agent entry of the helper's own
-  installation, derived from the helper's own realpath: `<root>/node_modules/@load-secrets/darwin-<arch>/bin/` →
-  `<root>/dist/agent/main.js` or (hoisted) `<root>/node_modules/load-secrets/dist/agent/main.js`; the dev build
-  `<repo>/native/helper/bin/` → `<repo>/dist/agent/main.js`, or `NODE --import LOADER <repo>/src/agent/main.ts` where
-  LOADER (a path or a `file:` URL) is `<repo>/node_modules/tsx/dist/loader.mjs` (exactly what src/agent/client.ts
-  spawns). `<arch>` is the arch the binary was built for;
-- after its arguments were read, the parent still has the same uniqueid and pidversion.
+- the parent runs as this user; its whole environment area (`KERN_PROCARGS2`, read to its end, so an empty string in
+  envp hides nothing; an area larger than kern.argmax, or a read of another size than the kernel reported, is
+  refused: a read of argmax bytes would return only the area's last bytes, which can be made to read as a forged
+  `node <entry>`) is readable and passes `Sources/EnvironmentRules.swift`: no `NODE_*` variable (NODE_OPTIONS even
+  empty, NODE_COMPILE_CACHE, NODE_ICU_DATA, NODE_EXTRA_CA_CERTS, …: each changes what node runs or trusts; a compile
+  cache replaces a module with bytecode whose checks the cache's writer controls) and no `DYLD_*`; in a release,
+  moreover, only the names the agent is started with (`helperEnv()` plus LOAD_SECRETS_HOME, LOAD_SECRETS_AGENT_ORIGIN
+  and LOAD_SECRETS_HELPER) and, after the environment, only the kernel's lowercase `apple` strings;
+- its complete argv is the agent of the helper's own installation, derived from the helper's own realpath
+  (`Sources/Installation.swift`):
+  - release, the helper at `BUNDLE/Contents/Helpers/load-secrets-helper` with BUNDLE named `Load Secrets.app`: argv
+    exactly `NODE BUNDLE/Contents/Resources/cli/dist/agent/main.js`, the entry byte for byte (what the CLI and the app
+    pass) with no link on its path, the parent's executable (`proc_pidpath`, realpath) `BUNDLE/Contents/Helpers/node`,
+    the running parent valid against
+    `anchor apple generic and certificate leaf[subject.OU] = "TEAM" and identifier "com.load-secrets.node"` with
+    CS_VALID, CS_RUNTIME, not CS_DEBUGGED and entitlements exactly `com.apple.security.cs.allow-jit` (the x86_64
+    build: also `allow-unsigned-executable-memory`, which the x64 Node needs) (by pid, with the uniqueid and
+    pidversion read again just before), and BUNDLE on disk passing a strict static validation against TEAM and
+    `com.load-secrets.app` (every sealed resource, Resources/cli included; 13-23 ms). A helper built without TEAM (ad
+    hoc) refuses;
+  - the dev build `<repo>/native/helper/bin/`: `NODE <repo>/dist/agent/main.js`, or `NODE --import LOADER
+    <repo>/src/agent/main.ts` where LOADER (a path or a `file:` URL) is `<repo>/node_modules/tsx/dist/loader.mjs`
+    (exactly what src/agent/client.ts spawns), compared by realpath, on any node. The release flavour (`build.sh
+    --release`, the bundled helper) has no dev layout at all: a copy of it in some `<x>/native/helper/bin/` trusts no
+    agent;
+  - nothing else: the 0.4 npm package layouts are gone;
+- after these reads, the parent still has the same uniqueid, pidversion and executable.
 
 Otherwise `{type:'error', code:'untrusted_launcher'}`, and nothing else happens. `launcher-check` (debug) runs the
 same check and prints `{type:'launcher', ok, why}`. This stops other code from using *our* helper to show a
 convincing panel; it is not a wall (SPEC "Threat model": the key blob in the vault file is usable by any process of
 this user). `test-agree` and `se-create` need no check.
+
+### `peer`'s `nativeWindow`: the window attestation (docs/electron-app.md §5.2, §8.2)
+
+`nativeWindow` is true only for the app of this installation (`Sources/WindowTrust.swift`): the peer's executable is
+`BUNDLE/Contents/MacOS/Load Secrets` (identifier `com.load-secrets.app`), or for the dev build
+`<repo>/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS/Electron` (`com.load-secrets.app.dev`); its
+complete argv is `[exe]` plus optionally `--home ABS` and a `-psn_` serial (release), or exactly `[exe,
+<repo>/.tmp-dist/electron-dev/build, --home ABS]` plus optionally `--dev-url http://127.0.0.1:PORT/dev.html` (dev);
+every other argument (each Chromium and Node switch) fails. Its initial environment is readable whole and has no
+`NODE_*`, `ELECTRON_*` or `DYLD_*` variable anywhere (but the Info.plist's `NODE_DISABLE_COMPILE_CACHE=1`, and
+`NODE_EXTRA_CA_CERTS`, which managed Macs set in launchd's environment and which only adds CA certificates to a TLS
+the main process never uses): Electron's main process is node, and NODE_COMPILE_CACHE would run other bytecode in the
+genuine app. The running process (by audit token) satisfies the TEAM
+requirement for its identifier with CS_VALID, CS_RUNTIME, not CS_DEBUGGED and entitlements exactly allow-jit, its
+bundle passes a strict static validation with every sealed resource (13-23 ms on the packaged app), and its process
+tuple and path are the same before and after. Without TEAM nothing is attested, with one dev-only exception
+(docs/electron-app.md §8.2): the dev flavour built without TEAM, when build.sh found the dev app, pins its CDHash
+(`SigningTeam.devWindowCDHash`) and attests the dev candidate against `identifier "com.load-secrets.app.dev" and
+cdhash H"PIN"` with entitlements exactly allow-jit and disable-library-validation (the ad hoc dev app's,
+`packaging/entitlements/app-dev-adhoc.plist`), every other rule above unchanged. With TEAM the pin is ignored; the
+release flavour has no pin path. The 0.4 cdhash pins (`WindowPins.swift`) are gone, so the Swift window of
+`npm run dev:swift` is no longer attested.
 
 ### `se-agree`: panels and the decision (§12.1, §12.3)
 
@@ -152,7 +192,8 @@ No UI; works over SSH. The answer, one line:
 - `script`: for an interpreter only (`basename(path)` or `comm` is node, nodejs, bun, deno, python, python3, ruby,
   perl or `python<digits.dots>`, case-insensitive), the first argument after argv[0] that does not start with `-`.
 - `env`: `read` (environment strings seen), `hidden` (none seen: an Apple platform binary such as /bin/zsh, or a
-  process started with an empty environment; treat as unknown), `unreadable` (`KERN_PROCARGS2` failed: another uid).
+  process started with an empty environment; treat as unknown), `unreadable` (`KERN_PROCARGS2` failed: another uid,
+  or an area larger than kern.argmax, which is never parsed: then argv0 and script are null too).
   `markers` lists the specs the environment matches, in the order sent, and is empty unless `env` is `read`.
   Environment values never leave the helper; the buffer that held them is zeroed.
 - Strings are cut to 1024 UTF-8 bytes at a character boundary (the TypeScript bound).
@@ -195,7 +236,13 @@ EOF on stdin still ends the process with status 0.
   that state (null when disabled), with the live panel's validation and decision code; `state` (both) is
   `{duration?, custom_value?, custom_unit?, unticked?: [names]}`, refused when it names something the panel does not
   offer; `debug-read-pasteboard {pasteboard, release?}`; `debug-session {session?}`; `debug-classify {domain, code,
-  underlying?}`.
+  underlying?}`; `debug-trust {window_argv?, window_env?, agent_argv?, agent_env?, parent_env?, bundle?,
+  entitlements?}` answers the flavour, the installation, TEAM, the dev window pin (`dev_window_cdhash`, the dev flavour
+  only), the launcher's node and entry, the window candidate and their requirements (and the candidate's entitlement
+  set) as this binary derives them from its own path, and whether the given window argv and environment, agent argv
+  and environment (an empty string ends the environment proper) and entitlements would pass (the app's, the node's
+  and the window candidate's sets), whether its actual parent's environment would (`parent_env`), and whether BUNDLE
+  passes the launcher's static validation (`bundle`, release with TEAM). It attests nothing.
 
 ## Layout
 
@@ -205,7 +252,11 @@ Sources/Protocol.swift          version, JSON field names, error codes, response
 Sources/JSONOutput.swift        ordered JSON writer, stdout/stderr
 Sources/RequestInput.swift      stdin reader (one JSON value, no EOF needed, the rest kept), decoding errors
 Sources/Validation.swift        strict base64 / key / range checks, marker specs, display sanitising
+Sources/Installation.swift      the installation from the helper's own path, TEAM, code requirements, guest validity
+Sources/SigningTeam.swift       TEAM and the dev window pin, generated by build.sh (gitignored)
 Sources/Launcher.swift          the se-agree launcher check, launcher-check
+Sources/EnvironmentRules.swift  the environment rules of the launcher check and the window attestation
+Sources/WindowTrust.swift       peer's nativeWindow and se-agree's window_auth; debug-trust
 Sources/PeerIdentity.swift      peer: audit token, flavor 18/17 process info, procargs, the verified chain
 Sources/Probe.swift             available (console + unlocked screen), debug-session, debug-classify
 Sources/SecureEnclaveKeys.swift se-create, key loading, test-agree
@@ -225,29 +276,30 @@ build.sh  test.sh  snapshots/  MANUAL-v2.md
 ## Build
 
 ```sh
-native/window/build.sh     # signed windows and identity pins first
-native/helper/build.sh
+native/helper/build.sh                                        # the dev flavour, ad hoc: no TEAM, the dev app's pin
+CODESIGN_IDENTITY="Apple Development: …" native/helper/build.sh  # the dev build with TEAM (the dev app's attestation)
+native/helper/build.sh --release --out DIR                    # the release flavour, into DIR only (build-app.mjs)
 ```
 
-The helper requires current code-identity pins for the dev window and both release architectures; its build refuses
-missing or stale pins. The window also embeds hashes of the exact web assets it serves. Rebuild the helper after
-changing and signing any window bundle, then run `npm run build` to refresh the CLI's compiled hashes.
+`scripts/build-app.mjs` runs `--release --out .tmp-dist/app-build/helper` with the Developer ID identity and copies
+`DIR/<arch>/` into `Load Secrets.app/Contents/Helpers`; it never writes `native/helper/bin`. The release flavour is
+compiled with `-D LS_RELEASE`, which removes the dev layout from `Installation.of`. The build reads TEAM from the
+identity (a scratch binary signed with it: codesign's TeamIdentifier, 10 uppercase alphanumerics) and writes
+`Sources/SigningTeam.swift` (`DIR/SigningTeam.swift` for `--out`; `nil` ad hoc) before compiling; it checks that the
+signed helper reports the same team. The dev flavour without TEAM also writes the dev window pin there: the CDHash for
+the host arch (`codesign -dvvv`, 40 lowercase hex digits) of `<repo>/.tmp-dist/electron-dev/Load Secrets Dev.app`,
+`<repo>` derived from the script's own path; `nil` when the app is missing or unsigned, with TEAM, and always in the
+release flavour. `npm run dev` makes or re-signs the dev app first, then rebuilds the helper when the app's CDHash
+changed. It uses `swiftc -O -wmo -swift-version 6` for
+`arm64-apple-macos13.0` and `x86_64-apple-macos13.0` into `.build/<arch>/load-secrets-helper`, strips, signs with the
+hardened runtime (`codesign --force --sign IDENTITY --identifier com.load-secrets.helper --options runtime`, plus
+`--timestamp` with a real identity), and (the dev flavour) installs the host arch as `native/helper/bin/load-secrets-helper` by writing
+a temporary file next to it and renaming it over (a running `watch` keeps its old file; a spawn never sees a
+half-written one). The 0.4 outputs (`packages/darwin-*/bin`, `src/native/helper-hashes.ts`) are no longer written: the
+CLI verifies a bundled helper with `codesign --verify` against TEAM instead (src/native/helper.ts).
 
-The helper build uses `swiftc -O -wmo -swift-version 6` for
-`arm64-apple-macos13.0` and `x86_64-apple-macos13.0` into `.build/<arch>/load-secrets-helper`, strips, signs ad hoc
-(`codesign --force --sign - --identifier com.load-secrets.helper`), and installs, each by writing a temporary file next
-to the target and renaming it over (a running `watch` keeps its old file; a spawn never sees a half-written one):
-
-- `native/helper/bin/load-secrets-helper` (host arch; the agent's dev-build fallback)
-- `packages/darwin-arm64/bin/load-secrets-helper`, `packages/darwin-x64/bin/load-secrets-helper`
-- `src/native/helper-hashes.ts`: the version and the SHA-256 of each package payload. `findHelper()` runs a package
-  binary only when its hash is listed there, and checks it again before every spawn; the dev build in this repo's
-  `native/helper/bin` is exempt. Commit the regenerated file with the binaries you publish.
-
-It refuses to build unless `Sources/Protocol.swift`, both Info.plist versions, the root `package.json` and both
-`packages/*/package.json` say the same version. The build is reproducible: two runs give the same hashes.
-`ARCHS=arm64` builds one arch; `CODESIGN_IDENTITY=...` signs with a real identity (adds `--timestamp --options
-runtime`).
+It refuses to build unless `Sources/Protocol.swift`, both Info.plist versions and the root `package.json` say the
+same version. `ARCHS=arm64` builds one arch.
 
 ## Test
 
@@ -256,7 +308,7 @@ native/helper/test.sh            # or: test.sh path/to/load-secrets-helper
 ```
 
 Non-interactive (ARCHITECTURE §18 "helper"): no window, no panel, no focus change, no prompt, no general pasteboard;
-every process it starts is killed. About 345 checks: `version` 0.4.0 / 2 and the embedded Info.plist; `available`;
+every process it starts is killed. About 610 checks: `version` 0.4.0 / 2 and the embedded Info.plist; `available`;
 `debug-session` and `debug-classify`; `se-create` (no prompt; `se_create_failed` while the screen is locked); ECIES byte compatibility with `node:crypto`;
 `watch` (ready, EOF, under node); `peer` on a node socket whose peer is the test script (identity, chain, links,
 launchd, markers matched and in order, the socket still flowing afterwards), a child client, a client gone before the
@@ -264,14 +316,39 @@ capture (`peer_gone`), an orphaned client (`adopted`), fd 3 missing / a file / A
 (`peer_unavailable` with errno) and a python3 socketpair, marker spec errors; `watch_pid` on a child it kills
 (`exit`, within 1 s), on a pid already gone and a reused pid (`gone`), `unwatch_pid`, malformed lines, a line sent
 with the request; the launcher check: `launcher-check` and `se-agree` from bash refused (`se-agree` before reading its
-request), accepted from temporary dev, dev-`.ts`, package and hoisted layouts and through a symlinked entry, refused
-with `NODE_OPTIONS`, a `DYLD_` variable, extra arguments, flags, another script, another installation, a relative
-entry, another loader, the `.ts` form outside the dev layout, the other arch's package directory, a helper outside any
-layout, a symlinked helper, and a shell between the agent and the helper; `se-agree` from an accepted layout:
+request), accepted from temporary dev and dev-`.ts` layouts and through a symlinked dev entry, refused with
+`NODE_OPTIONS`, NODE_COMPILE_CACHE and other `NODE_` variables, a `DYLD_` variable, each of them also hidden after an
+empty envp string (`envexec`, built with cc), an area larger than kern.argmax whose last argmax bytes read as a forged
+`node <entry>` with a NODE_COMPILE_CACHE in the dropped part (`fillexec` and `standin`, built with cc; also refused by
+`parent_env`, and unreadable in a `peer` chain), the same 4 KiB under kern.argmax read whole, extra arguments, flags,
+another script, another installation, a relative
+entry, another loader, the `.ts` form outside the dev layout, an 0.4 npm package layout, a bundle with another name, a
+helper outside any layout, a symlinked helper, a shell between the agent and the helper, and a release layout without
+TEAM; `debug-trust`: the release and dev candidates from the helper's path, about 45 window argv cases (every Chromium
+and Node switch refused), the agent argv rules (the release entry byte for byte: a link, `/tmp` for `/private/tmp`,
+`./` and `//` refused), the agent environment rules (exactly agentEnv's names accepted in a release; NODE_, DYLD_,
+OPENSSL_CONF and other names, and anything hidden after an empty string, refused) and the window's (launchd's
+environment, `NODE_DISABLE_COMPILE_CACHE=1` and `NODE_EXTRA_CA_CERTS` accepted; every other NODE_, ELECTRON_ and DYLD_
+refused), the rule applied to a real
+parent's kernel environment (`parent_env`), the app's and the node's entitlement sets (the x86_64 ones under Rosetta);
+two TEAM variants compiled with the fake Team ID TESTTEAM00 (skipped without swiftc, or with `LSH_SKIP_TEAM_BUILD=1`):
+the release flavour (its requirements; the bundle's static validation refused; a release launcher check with exactly
+the agent's environment refused for another node and then for a node not signed by TEAM, and refused earlier for
+NODE_ variables, other names, hidden variables, a linked entry and an extra argument; in a `<x>/native/helper/bin`
+layout no installation at all; no dev window pin field, and none of the pin path's strings in the binary, though its
+SigningTeam.swift carried one), and the dev flavour (the dev rule on any node; a process at the dev app's path with
+the dev argv refused at its signature; a pin ignored); two more dev-flavour variants without TEAM, one without a pin
+(no window requirement) and one pinning a fixture bundle signed as the ad hoc dev app is (identifier, hardened
+runtime, app-dev-adhoc.plist; a C program that connects and waits): `debug-trust` shows the cdhash requirement and
+accepts exactly allow-jit and disable-library-validation (allow-jit alone, false or non-boolean values and every extra
+key refused), the dev argv rule unchanged, and `peer` attests the running fixture (`nativeWindow` true, also with
+`--dev-url`) and refuses it with an extra switch, another build directory, `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` or
+`NODE_COMPILE_CACHE`, at another path, under the TEAM or the pinless variant, and after a sealed resource changed on
+disk; `se-agree` from an accepted layout:
 validation errors, then a valid panel with a bogus key blob → `bad_key_blob` before any UI (`no_gui` while the
 screen is locked); about 90 refused and 15 accepted panels and 50 decision and state cases (`debug-decision`); `panel-snapshot` of every fixture in both appearances;
 `copy` into a private pasteboard; about thirty malformed requests; the x86_64 build under Rosetta (`version`,
-`test-agree`, `peer`, the launcher check in a `darwin-x64` layout).
+`test-agree`, `peer`, the launcher check in a dev layout and refused in a release layout without TEAM).
 
 `test/peer.test.ts` and the real-helper part of `test/helper.test.ts` (vitest) cover the TypeScript side against
 this binary: the kernel provider, panels sent by `panelForWire` accepted and decisions accepted by `parseDecision`.

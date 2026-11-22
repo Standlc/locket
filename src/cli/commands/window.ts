@@ -4,8 +4,9 @@
  * - Bare `secrets` without a terminal on stdout prints the help, whose first line is `open the window: secrets window`
  *   (main.ts), so scripts and agents never open a window by accident.
  * - Bare `secrets` on a terminal: over SSH (`caller.gui` false) `the load-secrets window needs this Mac's screen; over
- *   SSH, use the CLI:` and the command summary, exit 0. When the window cannot be found (windowAvailable(): no bundle,
- *   LOAD_SECRETS_HELPER=none, a hash mismatch) it says so and prints the same summary, exit 0, instead of failing.
+ *   SSH, use the CLI:` and the command summary, exit 0. When the window cannot be found (windowAvailable():
+ *   LOAD_SECRETS_HELPER=none, or a checkout without the dev app; never in a release install, where the window is the
+ *   bundle the CLI runs from) it says so and prints the same summary, exit 0, instead of failing.
  *   Otherwise the selection, then launchWindow.
  * - `secrets window`: no terminal needed; over SSH `no_gui`; `io` "the load-secrets window is not available (WHY)" when
  *   windowAvailable() fails; else the selection, then launchWindow.

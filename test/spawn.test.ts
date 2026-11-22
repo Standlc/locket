@@ -8,8 +8,10 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
-  runWithSecrets, nestedEnv, passThrough, helperEnv, shouldForwardSigint, maskedStreams, type RunOptions, type RunStdio,
+  runWithSecrets, nestedEnv, passThrough, helperEnv, shouldForwardSigint, maskedStreams, takeLauncherEnv, LAUNCHER_ENV_PREFIX,
+  type RunOptions, type RunStdio,
 } from '../src/run/spawn.js'
+import { agentEnv } from '../src/agent/client.js'
 import { NESTED_MARKER, SecretsError, TOKEN_ENV } from '../src/types.js'
 import type { Environment, InjectedValue } from '../src/types.js'
 import { ui } from '../src/ui.js'
@@ -333,6 +335,87 @@ describe('helperEnv', () => {
     for (const k of ['LS_CANARY_SECRET', NESTED_MARKER, 'NODE_OPTIONS', 'TERM', 'LCX', 'AWS_SECRET_ACCESS_KEY']) expect(env[k]).toBeUndefined()
     env['PATH'] = '/changed'
     expect(process.env['PATH']).not.toBe('/changed')   // a fresh object, never process.env itself
+  })
+})
+
+describe('the launcher\'s NODE_* hand-over (takeLauncherEnv)', () => {
+  // packaging/bin/secrets moves each NODE_* to LOAD_SECRETS_CHILD_<name>; the CLI takes them out at startup.
+  const names = ['NODE_OPTIONS', 'NODE_X', 'NODE_COMPILE_CACHE']
+  const saved: Record<string, string | undefined> = {}
+  const planted = (): string[] => Object.keys(process.env).filter(k => k.startsWith(LAUNCHER_ENV_PREFIX))
+  beforeEach(() => {
+    for (const k of [...names, ...names.map(n => LAUNCHER_ENV_PREFIX + n)]) { saved[k] = process.env[k]; delete process.env[k] }
+  })
+  afterEach(() => {
+    takeLauncherEnv({})
+    for (const k of planted()) delete process.env[k]
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+  /** What a launcher-started CLI has in process.env, then its startup call. */
+  const handOver = (vars: Record<string, string>): string[] => {
+    for (const [k, v] of Object.entries(vars)) process.env[LAUNCHER_ENV_PREFIX + k] = v
+    return takeLauncherEnv()
+  }
+
+  it('removes every LOAD_SECRETS_CHILD_* from the environment and keeps only NODE_* names', () => {
+    const env: NodeJS.ProcessEnv = {
+      [`${LAUNCHER_ENV_PREFIX}NODE_OPTIONS`]: '--max-old-space-size=123', [`${LAUNCHER_ENV_PREFIX}NODE_X`]: 'a\nb',
+      [`${LAUNCHER_ENV_PREFIX}PATH`]: '/evil', [LAUNCHER_ENV_PREFIX]: 'x', [`${LAUNCHER_ENV_PREFIX}NODE_A-B`]: 'y', OTHER: 'o',
+    }
+    expect(takeLauncherEnv(env)).toEqual(['NODE_OPTIONS', 'NODE_X'])
+    expect(env).toEqual({ OTHER: 'o' })
+  })
+
+  it('gives them back, under their own names, to the command `secrets run` starts: NODE_OPTIONS takes effect there', async () => {
+    expect(handOver({ NODE_OPTIONS: '--max-old-space-size=123', NODE_X: 'multi\nline $HOME' })).toEqual(['NODE_OPTIONS', 'NODE_X'])
+    expect(planted()).toEqual([])
+    expect(process.env['NODE_OPTIONS']).toBeUndefined()   // never in the CLI's own environment
+    const out = path.join(tmp, 'env.json')
+    const script = `require('fs').writeFileSync(process.argv[1], JSON.stringify({ env: process.env, heap: require('v8').getHeapStatistics().heap_size_limit }))`
+    expect(await runWithSecrets(nodeCmd(script, out), [value('PLAIN', 'v')], opts())).toBe(0)
+    const r = JSON.parse(await fs.readFile(out, 'utf8')) as { env: Record<string, string>; heap: number }
+    expect(r.env['NODE_OPTIONS']).toBe('--max-old-space-size=123')
+    expect(r.env['NODE_X']).toBe('multi\nline $HOME')
+    expect(r.heap).toBeLessThan(1024 * 1024 * 1024)      // about 315 MiB with 123 MiB of old space; 4 GiB without
+    expect(Object.keys(r.env).filter(k => k.startsWith(LAUNCHER_ENV_PREFIX))).toEqual([])
+    expect(r.env['PLAIN']).toBe('v')
+  })
+
+  it('an injected secret of the same name still wins (injected values come after)', async () => {
+    handOver({ NODE_X: 'handed-over' })
+    const out = path.join(tmp, 'env.json')
+    await runWithSecrets(nodeCmd(DUMP_ENV, out), [value('NODE_X', 'injected')], opts())
+    expect((await readJson(out))['NODE_X']).toBe('injected')
+  })
+
+  it('a nested run passes them through too', async () => {
+    handOver({ NODE_X: 'nested' })
+    const out = path.join(tmp, 'env.json')
+    await passThrough(nodeCmd(DUMP_ENV, out), 'dev', false)
+    const env = await readJson(out)
+    expect(env['NODE_X']).toBe('nested')
+    expect(Object.keys(env).filter(k => k.startsWith(LAUNCHER_ENV_PREFIX))).toEqual([])
+  })
+
+  it('never reaches a helper process or the agent: helperEnv and agentEnv have neither name', () => {
+    process.env[`${LAUNCHER_ENV_PREFIX}NODE_OPTIONS`] = '--require /tmp/evil.js'
+    const before = [helperEnv(), agentEnv('/tmp/ls-h', process.env, () => null)]
+    takeLauncherEnv()
+    const after = [helperEnv(), agentEnv('/tmp/ls-h', process.env, () => null)]
+    for (const env of [...before, ...after]) {
+      expect(Object.keys(env).filter(k => k.startsWith('NODE_') || k.startsWith(LAUNCHER_ENV_PREFIX))).toEqual([])
+    }
+  })
+
+  it('without the launcher (the dev CLI) nothing is handed over and process.env is used as before', async () => {
+    expect(takeLauncherEnv()).toEqual([])
+    process.env['NODE_X'] = 'from-the-shell'
+    const out = path.join(tmp, 'env.json')
+    await runWithSecrets(nodeCmd(DUMP_ENV, out), [], opts())
+    expect((await readJson(out))['NODE_X']).toBe('from-the-shell')
   })
 })
 

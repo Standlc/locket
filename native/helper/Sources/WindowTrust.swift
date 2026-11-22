@@ -2,9 +2,33 @@ import Darwin
 import Foundation
 import Security
 
-/// Native-window identity is an attestation of running code, not a client label or an executable's current bytes.
-/// The signed window build generates the cdhash pins compiled into this helper. Dynamic validation against those
-/// pins rejects a process whose executable was replaced after launch. Only this installation's app paths qualify.
+/// The window attestation (docs/electron-app.md §5.2, §8.2): the `nativeWindow` flag of `peer` and the window process
+/// of `se-agree`'s `window_auth`. It attests running code, never a client label or an executable's current bytes:
+///
+/// - The candidate comes only from the helper's own real path (Installation.swift); requests never supply an
+///   executable or a requirement. Release: `BUNDLE/Contents/MacOS/Load Secrets`, identifier `com.load-secrets.app`.
+///   The dev build: `<repo>/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS/Electron`, identifier
+///   `com.load-secrets.app.dev`. The process's executable (proc_pidpath, real path) must be the candidate.
+/// - Its complete kernel argv must be one the app runs with (permitted): release `[exe]`, then optionally `--home ABS`
+///   and a `-psn_` serial, each at most once; dev exactly `[exe, <repo>/.tmp-dist/electron-dev/build (by real path),
+///   --home ABS]` plus optionally `--dev-url http://127.0.0.1:PORT/dev.html`. Every other argument (every Chromium
+///   and Node switch: --remote-debugging-port, --inspect, --js-flags, --user-data-dir, …) fails.
+/// - Its initial environment must be readable, whole (PeerIdentity.procArgs `.whole`: an area larger than
+///   kern.argmax, or a read of another size than reported, attests nothing), and pass EnvironmentRules' window
+///   rule: no `NODE_*`, `ELECTRON_*` or `DYLD_*` variable anywhere in the area (but the Info.plist's
+///   `NODE_DISABLE_COMPILE_CACHE=1`, and `NODE_EXTRA_CA_CERTS`). Electron's main process is node: NODE_COMPILE_CACHE
+///   would make the genuine, signed app run other bytecode for main.mjs.
+/// - The running process is valid against the candidate's signature (`signature`: TEAM and its identifier, with
+///   entitlements exactly CodeSigning.appEntitlements), with CS_VALID, CS_RUNTIME and not CS_DEBUGGED
+///   (CodeSigning.validGuest), by audit token when the agent passed one, else by pid; its on-disk bundle satisfies the
+///   same requirement with every sealed resource (CodeSigning.staticFlags); it is valid again after that.
+/// - Dev only (§8.2): the dev flavour built without TEAM has no Team ID to check, so its dev candidate is pinned
+///   instead to the ad hoc dev app's CDHash that build.sh read from the app it found (SigningTeam.devWindowCDHash):
+///   `identifier "com.load-secrets.app.dev" and cdhash H"PIN"`, entitlements exactly CodeSigning.devAdhocEntitlements
+///   (allow-jit and disable-library-validation), and every other rule above unchanged. With TEAM the pin is ignored;
+///   the release flavour has no pin path at all. A helper with neither TEAM nor a pin attests nothing.
+/// - The process tuple (pid, pidversion, uniqueid, start, uid, not a zombie) and its executable path are checked
+///   before and after, so exec or pid reuse cannot carry an attestation over.
 enum WindowTrust {
     struct Process: Decodable, Sendable {
         let pid: Int32
@@ -26,41 +50,60 @@ enum WindowTrust {
         }
     }
 
-    struct Candidate {
-        let executable: String
-        let identifier: String
-        let cdhash: String
+    enum Form: Equatable {
+        case release
+        /// The dev app's first argument: the app code it runs.
+        case development(build: String)
     }
 
-    static let executableSuffix = "/Load Secrets.app/Contents/MacOS/load-secrets-window"
-    static let releaseIdentifier = "com.load-secrets.window"
-    static let devIdentifier = "com.load-secrets.window.dev"
+    struct Candidate: Equatable {
+        let executable: String
+        let identifier: String
+        let form: Form
+    }
 
-    /// Candidates come only from the helper's own real path; requests never supply an executable or code hash.
+    /// What a candidate's running code must satisfy: this requirement, and exactly these entitlements.
+    struct Signature: Equatable {
+        let requirement: String
+        let entitlements: [String: Bool]
+    }
+
+    /// TEAM's requirement and the app's entitlements; without TEAM, the dev candidate of the dev flavour only, the
+    /// pinned CDHash and the ad hoc dev app's entitlements (see the header); nil: the candidate is never attested.
+    static func signature(_ candidate: Candidate) -> Signature? {
+        if let team = CodeSigning.team {
+            return Signature(requirement: CodeSigning.requirementText(identifier: candidate.identifier, team: team),
+                             entitlements: CodeSigning.appEntitlements)
+        }
+        #if !LS_RELEASE
+        if case .development = candidate.form, let pin = CodeSigning.devWindowPin {
+            return Signature(requirement: CodeSigning.pinRequirementText(identifier: candidate.identifier, cdhash: pin),
+                             entitlements: CodeSigning.devAdhocEntitlements)
+        }
+        #endif
+        return nil
+    }
+
+    /// Whether any candidate can have a signature: TEAM, or a pin (the dev flavour). Without either, nothing is read.
+    static var mayAttest: Bool {
+        #if LS_RELEASE
+        return CodeSigning.team != nil
+        #else
+        return CodeSigning.team != nil || CodeSigning.devWindowPin != nil
+        #endif
+    }
+
     static func candidates(helper: String) -> [Candidate] {
-        let bin = (helper as NSString).deletingLastPathComponent
-        for arch in ["arm64", "x64"] {
-            let suffix = "/node_modules/@load-secrets/darwin-\(arch)/bin"
-            if bin.hasSuffix(suffix), let pin = WindowPins.release[arch] {
-                let package = (bin as NSString).deletingLastPathComponent
-                return [Candidate(executable: package + "/app" + executableSuffix, identifier: releaseIdentifier, cdhash: pin)]
-            }
+        switch Installation.of(helper: helper) {
+        case .release(let bundle):
+            return [Candidate(executable: Installation.appExecutable(bundle), identifier: Installation.appIdentifier,
+                              form: .release)]
+        case .development(let repo):
+            return [Candidate(executable: Installation.devAppExecutable(repo), identifier: Installation.devAppIdentifier,
+                              form: .development(build: Installation.devBuild(repo)))]
+        case nil:
+            return []
         }
-        let devSuffix = "/native/helper/bin"
-        guard bin.hasSuffix(devSuffix) else { return [] }
-        let root = String(bin.dropLast(devSuffix.count))
-        var out: [Candidate] = []
-        if let pin = WindowPins.development {
-            out.append(Candidate(executable: root + "/native/window/bin" + executableSuffix, identifier: devIdentifier, cdhash: pin))
-        }
-        // A repository's helper also services its packaged hosts during offscreen release validation.
-        for arch in ["arm64", "x64"] {
-            if let pin = WindowPins.release[arch] {
-                out.append(Candidate(executable: root + "/packages/darwin-\(arch)/app" + executableSuffix,
-                                     identifier: releaseIdentifier, cdhash: pin))
-            }
-        }
-        return out
     }
 
     static func attests(_ token: PeerIdentity.Token) -> Bool {
@@ -73,98 +116,221 @@ enum WindowTrust {
     /// after dynamic validation, and again after authentication, so exec/pid reuse cannot carry an approval over.
     static func attests(_ process: Process) -> Bool { attest(process, audit: nil) }
 
-    /// Read only complete kernel argv. Test hooks, arbitrary resources and inspector mode must never acquire app
-    /// privileges, even though they run the same signed executable. Explicit Vite is a dev-install-only exception.
-    static func permittedArguments(_ args: PeerIdentity.ProcArgs, development: Bool) -> Bool {
+    /// Only complete kernel argv, and only the arguments the app is launched with (see the header).
+    static func permittedArguments(_ args: PeerIdentity.ProcArgs, form: Form) -> Bool {
         guard args.complete, args.argc == args.argv.count, !args.argv.isEmpty else { return false }
-        var i = 1
-        var modeSeen = false
-        var homeSeen = false
-        var devSeen = false
-        while i < args.argv.count {
-            let value = args.argv[i]
-            switch value {
-            case "serve" where !modeSeen: modeSeen = true
-            case "--offscreen": break // Sealed resources, no eval hooks; safe for noninteractive identity tests.
-            case "--home" where !homeSeen:
-                i += 1
-                guard i < args.argv.count, args.argv[i].hasPrefix("/") else { return false }
-                homeSeen = true
-            case "--dev-url" where development && !devSeen:
-                i += 1
-                guard i < args.argv.count, let url = URL(string: args.argv[i]), url.scheme == "http",
-                      url.host == "127.0.0.1", let port = url.port, (1...65535).contains(port),
-                      url.user == nil, url.password == nil, url.path == "/dev.html", url.query == nil,
-                      url.fragment == nil else { return false }
-                devSeen = true
-            default:
-                // Legacy LaunchServices process serial number is harmless; unknown AppKit/options fail closed.
-                guard value.hasPrefix("-psn_"), value.dropFirst(5).allSatisfy({ $0.isNumber || $0 == "_" }) else { return false }
+        return permitted(Array(args.argv.dropFirst()), form: form)
+    }
+
+    /// `rest` is argv after the executable.
+    static func permitted(_ rest: [String], form: Form) -> Bool {
+        switch form {
+        case .release:
+            var home = false
+            var serial = false
+            var i = 0
+            while i < rest.count {
+                if rest[i] == "--home" && !home {
+                    guard i + 1 < rest.count, rest[i + 1].hasPrefix("/") else { return false }
+                    home = true
+                    i += 2
+                } else if isSerial(rest[i]) && !serial {
+                    serial = true
+                    i += 1
+                } else {
+                    return false
+                }
             }
-            i += 1
+            return true
+        case .development(let build):
+            guard rest.count == 3 || rest.count == 5, rest[0].hasPrefix("/"),
+                  let real = LauncherCheck.realPath(rest[0]), real == LauncherCheck.realPath(build),
+                  rest[1] == "--home", rest[2].hasPrefix("/") else { return false }
+            return rest.count == 3 || (rest[3] == "--dev-url" && isDevURL(rest[4]))
         }
-        return !devSeen || homeSeen
+    }
+
+    /// LaunchServices' legacy process serial number: `-psn_` then ASCII digits and underscores.
+    static func isSerial(_ s: String) -> Bool {
+        let tail = s.utf8.dropFirst(5)
+        return s.hasPrefix("-psn_") && !tail.isEmpty && tail.allSatisfy { (48...57).contains($0) || $0 == UInt8(ascii: "_") }
+    }
+
+    /// Exactly `http://127.0.0.1:PORT/dev.html`, PORT 1-65535 in canonical decimal (src/app/contracts.ts parseDevUrl).
+    static func isDevURL(_ s: String) -> Bool {
+        let prefix = "http://127.0.0.1:", suffix = "/dev.html"
+        guard s.hasPrefix(prefix), s.hasSuffix(suffix), s.utf8.count > prefix.utf8.count + suffix.utf8.count else { return false }
+        let port = s.utf8.dropFirst(prefix.utf8.count).dropLast(suffix.utf8.count)
+        guard port.count <= 5, port.first != UInt8(ascii: "0"), port.allSatisfy({ (48...57).contains($0) }),
+              let n = Int(String(decoding: port, as: UTF8.self)) else { return false }
+        return (1...65535).contains(n)
     }
 
     private static func attest(_ process: Process, audit: Data?) -> Bool {
-        guard let before = try? PeerIdentity.info(process.pid), process.matches(before),
+        var scan = EnvironmentRules.Scan(.window)
+        guard mayAttest, let before = try? PeerIdentity.info(process.pid), process.matches(before),
               let helperPath = PeerIdentity.path(getpid()), let helper = LauncherCheck.realPath(helperPath),
               let processPath = PeerIdentity.path(process.pid), let executable = LauncherCheck.realPath(processPath),
-              let arguments = PeerIdentity.procArgs(process.pid).0
+              let arguments = PeerIdentity.procArgs(process.pid, onEnv: { scan.add($0, trailing: false) },
+                                                    onTrailing: { scan.add($0, trailing: true) }).0,
+              arguments.envCount > 0, scan.problem == nil,
+              let candidate = candidates(helper: helper).first(where: {
+                  LauncherCheck.realPath($0.executable) == executable && permittedArguments(arguments, form: $0.form)
+              }),
+              let signature = signature(candidate), let requirement = CodeSigning.requirement(signature.requirement)
         else { return false }
-        let matching = candidates(helper: helper).filter {
-            LauncherCheck.realPath($0.executable) == executable && validHash($0.cdhash)
-                && permittedArguments(arguments, development: $0.identifier == devIdentifier)
-        }
-        guard !matching.isEmpty else { return false }
-
-        let attributes: [String: Any]
-        if let audit { attributes = [kSecGuestAttributeAudit as String: audit] }
-        else { attributes = [kSecGuestAttributePid as String: NSNumber(value: process.pid)] }
-        var guest: SecCode?
-        guard SecCodeCopyGuestWithAttributes(nil, attributes as CFDictionary, [], &guest) == errSecSuccess,
-              let guest else { return false }
-        var accepted = false
-        for candidate in matching {
-            var requirement: SecRequirement?
-            let text = "identifier \"\(candidate.identifier)\" and cdhash H\"\(candidate.cdhash)\""
-            guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess,
-                  let requirement,
-                  SecCodeCheckValidity(guest, [], requirement) == errSecSuccess else { continue }
-            // Dynamic identity does not validate every sealed resource. Validate the installed bundle too; the
-            // signed host separately hashes the exact page bytes before serving them, closing load/restore races.
-            var staticCode: SecStaticCode?
-            guard SecCodeCopyStaticCode(guest, [], &staticCode) == errSecSuccess, let staticCode,
-                  SecStaticCodeCheckValidity(staticCode, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess,
-                  SecCodeCheckValidity(guest, [], requirement) == errSecSuccess else { continue }
-            accepted = true
-            break
-        }
-        guard accepted else { return false }
-        var information: CFDictionary?
-        let flags = SecCSFlags(rawValue: kSecCSSigningInformation | kSecCSDynamicInformation)
-        // This API accepts either SecCode or SecStaticCode in C, but Swift imports only the latter. Keep the
-        // dynamic object: copying its static code here would discard the kernel status information we require.
-        let dynamicCode = unsafeBitCast(guest, to: SecStaticCode.self)
-        guard SecCodeCopySigningInformation(dynamicCode, flags, &information) == errSecSuccess,
-              let info = information as? [String: Any],
-              let signedFlags = info[kSecCodeInfoFlags as String] as? NSNumber,
-              signedFlags.uint32Value & 0x10000 != 0, // CS_RUNTIME
-              let status = info[kSecCodeInfoStatus as String] as? NSNumber,
-              status.uint32Value & 1 != 0,             // CS_VALID
-              status.uint32Value & 0x10000000 == 0     // CS_DEBUGGED
-        else { return false }
-        // These hosts need no entitlements. Reject injection/debugging exceptions rather than silently accepting
-        // a future entitlement that weakens the signed process boundary.
-        if let entitlements = info[kSecCodeInfoEntitlementsDict as String] as? [String: Any], !entitlements.isEmpty {
-            return false
-        }
+        let guest: CodeSigning.Guest = audit.map { .audit($0) } ?? .pid(process.pid)
+        guard let code = CodeSigning.validGuest(guest, requirement: requirement, entitlements: signature.entitlements),
+              CodeSigning.staticallyValid(code, requirement: requirement),
+              SecCodeCheckValidity(code, [], requirement) == errSecSuccess else { return false }
         guard let after = try? PeerIdentity.info(process.pid), process.matches(after),
               let afterPath = PeerIdentity.path(process.pid), LauncherCheck.realPath(afterPath) == executable else { return false }
         return true
     }
+}
 
-    private static func validHash(_ value: String) -> Bool {
-        value.count == 40 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+/// `debug-trust` (hidden, for test.sh and scripts/verify-app.mjs; never shows UI, attests nothing): the rules above as
+/// this binary applies them from its own real path. `{window_argv?, window_env?, agent_argv?, agent_env?, parent_env?,
+/// bundle?, entitlements?}` → `{type:'trust', flavor, installation, team, dev_window_cdhash (the dev flavour only),
+/// launcher, window, window_argv_ok, window_env_ok, agent_argv_why, agent_env_why, parent_env_why, bundle_ok,
+/// entitlements_ok, node_entitlements_ok, window_entitlements_ok}`. Each window candidate carries the requirement and
+/// the entitlement names of its `signature` (null when it is never attested).
+/// An environment is a list of `NAME=VALUE` strings where an empty string ends the environment proper (later strings
+/// are trailing, as procargs reads them); `parent_env: true` applies the agent rule to this helper's actual parent,
+/// whose area is read as the launcher check reads it (whole, or refused);
+/// `bundle: true` runs the launcher's static validation of BUNDLE (release with TEAM, else null); `entitlements` is
+/// checked against the app's set, the node's, and the first window candidate's signature (`window_entitlements_ok`,
+/// null without one). A field not asked about is null.
+enum DebugTrust {
+    struct Request: Decodable {
+        let window_argv: [String]?
+        let window_env: [String]?
+        let agent_argv: [String]?
+        let agent_env: [String]?
+        let parent_env: Bool?
+        let bundle: Bool?
+    }
+
+    /// Why `env` (see the header) fails `rule`: "" when it passes.
+    static func environmentWhy(_ env: [String], rule: EnvironmentRules.Rule) -> String {
+        var scan = EnvironmentRules.Scan(rule)
+        var trailing = false
+        var count = 0
+        for s in env {
+            if s.isEmpty { trailing = true; continue }
+            if !trailing { count += 1 }
+            scan.add(Array(s.utf8)[...], trailing: trailing)
+        }
+        guard count > 0 else { return "the parent's environment cannot be read" }
+        return scan.problem ?? ""
+    }
+
+    static func run(_ input: RequestInput) throws -> JSONValue {
+        let req = try RequestDecoder.decode(Request.self, from: input)
+        guard let exe = PeerIdentity.path(getpid()), let helper = LauncherCheck.realPath(exe) else {
+            throw HelperError(.internalError, "cannot read the helper's own path")
+        }
+        let candidates = WindowTrust.candidates(helper: helper)
+        let signatures = candidates.map(WindowTrust.signature)
+        var entitlements: JSONValue = .null
+        var nodeEntitlements: JSONValue = .null
+        var windowEntitlements: JSONValue = .null
+        if let object = try? JSONSerialization.jsonObject(with: input.body) as? [String: Any],
+           let given = object["entitlements"] {
+            guard let dict = given as? [String: Any] else { throw HelperError(.badRequest, "field `entitlements` has the wrong type (expected object)") }
+            entitlements = .bool(CodeSigning.entitlementsAllowed(dict, allowed: CodeSigning.appEntitlements))
+            nodeEntitlements = .bool(CodeSigning.entitlementsAllowed(dict, allowed: CodeSigning.nodeEntitlements))
+            if let first = signatures.first, let signature = first {
+                windowEntitlements = .bool(CodeSigning.entitlementsAllowed(dict, allowed: signature.entitlements))
+            }
+        }
+        let installation = Installation.of(helper: helper)
+        let team = CodeSigning.team
+        var place: JSONValue = .null
+        var launcher: JSONValue = .null
+        switch installation {
+        case .release(let bundle):
+            place = .object([("kind", .string("release")), ("bundle", .string(bundle))])
+            launcher = .object([
+                ("node", .string(Installation.node(bundle))),
+                ("entry", .string(Installation.agentEntry(bundle))),
+                ("requirement", team.map { .string(CodeSigning.requirementText(identifier: Installation.nodeIdentifier, team: $0)) } ?? .null),
+            ])
+        case .development(let repo):
+            place = .object([("kind", .string("development")), ("repo", .string(repo))])
+            launcher = .object([
+                ("node", .null),
+                ("entry", .string(Installation.devAgentEntry(repo))),
+                ("requirement", .null),
+            ])
+        case nil:
+            break
+        }
+        let window: [JSONValue] = zip(candidates, signatures).map { c, signature in
+            var build: JSONValue = .null
+            if case .development(let b) = c.form { build = .string(b) }
+            return .object([
+                ("executable", .string(c.executable)),
+                ("identifier", .string(c.identifier)),
+                ("build", build),
+                ("requirement", signature.map { .string($0.requirement) } ?? .null),
+                ("entitlements", signature.map { .array($0.entitlements.keys.sorted().map { .string($0) }) } ?? .null),
+            ])
+        }
+        var argvOk: JSONValue = .null
+        if let argv = req.window_argv {
+            var args = PeerIdentity.ProcArgs()
+            args.argc = argv.count
+            args.argv = argv
+            argvOk = .bool(candidates.first.map { WindowTrust.permittedArguments(args, form: $0.form) } ?? false)
+        }
+        var windowEnvOk: JSONValue = .null
+        if let env = req.window_env { windowEnvOk = .bool(environmentWhy(env, rule: .window).isEmpty) }
+        let none: JSONValue = .string("no installation")
+        var agentWhy: JSONValue = .null
+        if let argv = req.agent_argv {
+            agentWhy = installation.map { .string(LauncherCheck.commandLineProblem(argv, installation: $0) ?? "") } ?? none
+        }
+        var agentEnvWhy: JSONValue = .null
+        if let env = req.agent_env {
+            agentEnvWhy = installation.map { .string(environmentWhy(env, rule: EnvironmentRules.agent($0))) } ?? none
+        }
+        var parentEnvWhy: JSONValue = .null
+        if req.parent_env == true {
+            parentEnvWhy = installation.map { i in
+                var scan = EnvironmentRules.Scan(EnvironmentRules.agent(i))
+                let (read, e) = PeerIdentity.procArgs(getppid(), onEnv: { scan.add($0, trailing: false) },
+                                                      onTrailing: { scan.add($0, trailing: true) })
+                guard let args = read else { return .string(PeerIdentity.unreadableWhy(e)) }
+                guard args.envCount > 0 else { return .string("the parent's environment cannot be read") }
+                return .string(scan.problem ?? "")
+            } ?? none
+        }
+        var bundleOk: JSONValue = .null
+        if req.bundle == true, case .release(let bundle) = installation, let team {
+            bundleOk = .bool(CodeSigning.bundleValid(bundle, team: team))
+        }
+        var fields: [(String, JSONValue)] = [
+            (Key.type, .string("trust")),
+            ("flavor", .string(Installation.flavor)),
+            ("installation", place),
+            ("team", team.map { .string($0) } ?? .null),
+        ]
+        #if !LS_RELEASE
+        fields.append(("dev_window_cdhash", CodeSigning.devWindowPin.map { .string($0) } ?? .null))
+        #endif
+        return .object(fields + [
+            ("launcher", launcher),
+            ("window", .array(window)),
+            ("window_argv_ok", argvOk),
+            ("window_env_ok", windowEnvOk),
+            ("agent_argv_why", agentWhy),
+            ("agent_env_why", agentEnvWhy),
+            ("parent_env_why", parentEnvWhy),
+            ("bundle_ok", bundleOk),
+            ("entitlements_ok", entitlements),
+            ("node_entitlements_ok", nodeEntitlements),
+            ("window_entitlements_ok", windowEntitlements),
+        ])
     }
 }

@@ -1,0 +1,200 @@
+/**
+ * The contracts between the Electron main-process modules, the preloads and the page (docs/electron-app.md §7).
+ * Types and constants only: nothing here imports `electron` at run time, so every module that depends only on this
+ * file can be unit-tested under vitest. A module that needs Electron objects takes them as parameters (type-only
+ * `import type … from 'electron'`); only main.ts, window.ts, scheme.ts, sheets.ts, menu.ts, install.ts and updates.ts
+ * import `electron` at run time.
+ */
+import type { BridgeEvent, BridgeReply } from '../protocol.js'
+import type { WindowSelection } from '../types.js'
+import type { StatePaths } from '../paths.js'
+
+export type BuildKind = 'release' | 'dev' | 'test'
+
+// ---------------------------------------------------------------------------
+// Origins, pages and the CSP (ARCHITECTURE §15.1, kept byte for byte from 0.4's SchemeHandler.swift)
+
+export const APP_SCHEME = 'lsw'
+export const APP_HOST = 'app'
+export const APP_ORIGIN = 'lsw://app'
+export const START_URL = 'lsw://app/index.html'
+export const SHEET_URL = 'lsw://app/sheet.html'
+
+/** Everything from our origin only; nothing inline, no eval, no network, no frames, no forms, no workers. */
+export const APP_CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'none'",
+  "media-src 'none'",
+  "object-src 'none'",
+  "frame-src 'none'",
+  "worker-src 'none'",
+  "manifest-src 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+].join('; ')
+
+/** The only paths `lsw://app/` serves, with their Content-Type (scheme.ts). Anything else: 404 (403 for another origin or method). */
+export const APP_FILES: Readonly<Record<string, string>> = {
+  '/index.html': 'text/html; charset=utf-8',
+  '/app.css': 'text/css; charset=utf-8',
+  '/app.js': 'text/javascript; charset=utf-8',
+  '/sheet.html': 'text/html; charset=utf-8',
+  '/sheet.js': 'text/javascript; charset=utf-8',
+}
+
+/**
+ * The development origin (§8): `http://127.0.0.1:<port>/dev.html` exactly, dev and test builds only, never with the
+ * default home. Returns the origin (`http://127.0.0.1:<port>`) or null. Same rule as 0.4's DevelopmentOrigin.
+ */
+export function parseDevUrl(raw: string): { url: string; origin: string } | null {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'http:' || u.hostname !== '127.0.0.1' || u.port === '' || u.username !== '' || u.password !== '') return null
+  const port = Number(u.port)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  if (u.pathname !== '/dev.html' || u.search !== '' || u.hash !== '') return null
+  if (raw !== `http://127.0.0.1:${port}/dev.html`) return null
+  return { url: raw, origin: `http://127.0.0.1:${port}` }
+}
+
+// ---------------------------------------------------------------------------
+// IPC channels. The page never sees ipcRenderer: the preloads expose only the functions below (contextBridge).
+
+export const IPC = {
+  /** preload → main, sendSync at preload start: a fresh documentId for this page load (or null when refused). */
+  hello: 'secrets:hello',
+  /** preload → main, invoke: one BridgeCall with the documentId added; resolves to a BridgeReply. */
+  call: 'secrets:call',
+  /** main → preload of the main frame: one BridgeEvent. */
+  event: 'secrets:event',
+  /** sheet preload → main, invoke: what the sheet asks (SheetAsk) for this sheet window. */
+  sheetAsk: 'sheet:ask',
+  /** sheet preload → main, send: the answer (SheetAnswer) or a cancel, once. */
+  sheetDone: 'sheet:done',
+} as const
+
+/** What the bridge preload exposes on the page as `window.secretsHost` (src/window/ui/bridge.ts reads it). */
+export interface SecretsHostApi {
+  /** Issued by the main process for this page load; stale messages after a reload are rejected with it. */
+  readonly documentId: string | null
+  call(call: unknown): Promise<unknown>
+  /** Delivers queued events at once, then every new one (the semantics of 0.4's `__secretsBridge`). */
+  subscribe(fn: (event: unknown) => void): () => void
+}
+
+// ---------------------------------------------------------------------------
+// Native UI the bridge drives (0.4 Presenter.swift). Implemented by sheets.ts.
+
+/** The passphrase sheet's content, from the needs_unlock fields (0.4 Approval.ask). */
+export interface PassphraseAsk {
+  title: string
+  lines: string[]
+  canGrant: boolean
+  /** "Remember for api [prod] (writes):" */
+  grantLabel: string
+  untilLock: boolean
+  maxMinutes: number
+  attemptsLeft: number
+  /** The previous attempt was a wrong passphrase. */
+  wrong: boolean
+}
+
+/** The grant the user picked when it is not "once" (the agent's GrantChoice). */
+export type GrantPick = { type: 'minutes'; minutes: number } | { type: 'until-lock' }
+
+export interface PassphraseAnswer {
+  passphrase: string
+  grant: GrantPick | null
+}
+
+export interface Presenter {
+  /** The passphrase sheet (with the grant pop-up when ask.canGrant); null when cancelled. */
+  askPassphrase(ask: PassphraseAsk): Promise<PassphraseAnswer | null>
+  /** The setup sheet (new passphrase twice); null when cancelled. */
+  askNewPassphrase(): Promise<string | null>
+  /** A directory (dialog.showOpenDialog); null when cancelled. */
+  chooseFolder(): Promise<string | null>
+  /** One file, hidden files shown, starting in `directory` when given; null when cancelled. */
+  chooseImportFile(directory: string | null): Promise<string | null>
+}
+
+/** What the sheet page receives (sheet preload `ask()`). */
+export type SheetAsk = { kind: 'passphrase'; ask: PassphraseAsk } | { kind: 'setup' }
+/** What the sheet page sends back once (sheet preload `submit()`); cancel is `{kind: 'cancel'}`. */
+export type SheetAnswer =
+  | { kind: 'passphrase'; passphrase: string; grant: GrantPick | null }
+  | { kind: 'setup'; passphrase: string }
+  | { kind: 'cancel' }
+
+/**
+ * Blocking the window while an approval-needing request waits (0.4 ClickShield + yieldActivation, §7.4).
+ * Implemented by window.ts. begin(): hand activation to the helper and stop clicks from reaching the page;
+ * end(): undo that and bring the window forward when it is not active. Test builds log only (nothing takes focus).
+ */
+export interface ApprovalUi {
+  begin(): void
+  end(): void
+}
+
+// ---------------------------------------------------------------------------
+// The agent link (0.4 AgentLink.swift, AgentStart.swift). Implemented by agent.ts.
+
+export interface AgentFailure {
+  code: string
+  message: string
+  hints: string[]
+}
+
+export type AgentResult = { ok: true; response: Record<string, unknown> } | { ok: false; failure: AgentFailure }
+
+export interface AgentLink {
+  /**
+   * One request on its own connection to agent.sock (protocol 2 framing), starting the agent when it does not answer
+   * unless `opts.start` is false (shutdown and session end must never start one).
+   */
+  send(request: Record<string, unknown>, timeoutMs?: number, opts?: { start?: boolean }): Promise<AgentResult>
+  /** The agent's socket stopped or started answering (the page's `agent` event). Returns the unsubscribe function. */
+  onState(fn: (state: 'up' | 'down') => void): () => void
+}
+
+// ---------------------------------------------------------------------------
+// Window state (0.4 WindowState.swift). Implemented by state.ts.
+
+export interface WindowStateFile {
+  lastProjectId: string | null
+  /** Development builds only: the agent command the dev CLI sent with WindowShow (§7.3 agent.ts). */
+  agentCommand?: string[]
+}
+
+export interface WindowStateStore {
+  read(): WindowStateFile
+  rememberSelection(projectId: string | null): void
+  /** Saved only in dev and test builds, and only when the dev rule would run it; a no-op in release builds. */
+  saveAgentCommand(command: string[]): void
+}
+
+// ---------------------------------------------------------------------------
+// The bridge (0.4 Bridge.swift, Validate.swift). Implemented by bridge.ts; driven by main.ts and host.ts.
+
+export interface BridgeApi {
+  /** A WindowShow arrived (host.ts): the page gets a `select` event, or the selection waits for its `ready`. */
+  select(selection: WindowSelection): void
+  /** The window is closing: end the edit session and stop timers. Never throws. */
+  shutdown(): Promise<void>
+}
+
+export interface Logger {
+  /** One JSON line on stdout (tests read it). Never pass a value, a passphrase or a token. */
+  event(type: string, fields?: Record<string, unknown>): void
+}
+
+export type { BridgeEvent, BridgeReply, StatePaths, WindowSelection }

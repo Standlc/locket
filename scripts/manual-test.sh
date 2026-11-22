@@ -1,5 +1,5 @@
 #!/bin/bash
-# load-secrets 0.4.0: the checks only a person at the Mac can make.
+# load-secrets 0.4.0 → 0.5 (the Electron app, docs/electron-app.md): the checks only a person at the Mac can make.
 #
 #   bash scripts/manual-test.sh            # everything, in order (about 60-90 minutes)
 #   bash scripts/manual-test.sh --part 3   # one part only (setup runs first, as needed)
@@ -18,6 +18,19 @@
 #   6  panel details (MANUAL-v2 A/B/E: every control, the 0.35 s guard, timeouts, VoiceOver, focus over other apps)
 #   7  the launcher check from a real agent (MANUAL-v2 D)
 #   8  over SSH (the window's text, no_gui), and whether the Secure Enclave key survives a helper rebuild
+#   9  the packaged Load Secrets.app (§10.3 live, §10.5): Developer ID build, notarization, Gatekeeper, the bundled
+#      CLI's launcher check, the helper's attestation of the app, Install `secrets` Command…, an update
+#  10  the Electron window (§7.4, §10.5): focus hand-off to the helper's panel, clicks during approval, secure input in
+#      the passphrase sheet, the Touch ID panel over the window
+#
+# The window: `secrets window` (parts 1, 5 M2) now opens the Electron dev app .tmp-dist/electron-dev/Load Secrets
+# Dev.app (made by `npm run dev`). The 0.4 Swift window (native/window/bin) is still used by part 5's fake-agent steps
+# until the cutover; the helper no longer attests it (it has no pin for it), so its edits ask for approval each time.
+# The dev window gets an edit session when the dev helper and the dev app carry your Team ID:
+#   CODESIGN_IDENTITY="Apple Development: …" bash native/helper/build.sh   (and the same identity for npm run dev)
+# or, on a Mac with no signing identity, by the ad hoc dev app's code hash (docs/electron-app.md §8.2, dev only):
+# npm run dev signs the dev app ad hoc, then builds the dev helper pinning its CDHash. A dev helper built before the
+# dev app was made or re-signed attests nothing: run npm run dev again (it rebuilds the helper).
 #
 # Safety:
 # - Everything runs against throwaway homes (LOAD_SECRETS_HOME=/tmp/lsXXXX): ~/Library/Application Support/
@@ -25,7 +38,7 @@
 # - Your installed `secrets` (dist/, 0.3.0 until you switch) and its running agent are left alone: this script never
 #   runs `npm run build` and never uses dist/. It runs this checkout's CLI from source (tsx); the agent it auto-starts
 #   is `node --import <repo tsx loader> <repo>/src/agent/main.ts`, the dev form the helper's launcher check accepts,
-#   with the dev helper (native/helper/bin) and the dev window (native/window/bin, com.load-secrets.window.dev).
+#   with the dev helper (native/helper/bin) and the dev window (.tmp-dist/electron-dev, com.load-secrets.app.dev).
 # - Part 2 step "copy" and M19d replace your clipboard with a dummy value (cleared 30 s later).
 # - On exit (normal, error or Ctrl-C) every agent, window and fake agent this script started is stopped and the
 #   throwaway homes are deleted. The Secure Enclave keys it creates live only as blobs inside those homes.
@@ -56,14 +69,17 @@ unset LOAD_SECRETS_HELPER SECRETS_TOKEN __LOAD_SECRETS_RUN_ENV
 
 HELPER="$ROOT/native/helper/bin/load-secrets-helper"
 APP="$ROOT/native/window/bin/Load Secrets.app"
+DEV_APP="$ROOT/.tmp-dist/electron-dev/Load Secrets Dev.app"
+RELEASE_APP="$ROOT/.tmp-dist/app-release/$( [ "$(uname -m)" = arm64 ] && echo arm64 || echo x64 )/Load Secrets.app"
 TSX_CLI="$ROOT/node_modules/tsx/dist/cli.mjs"
 [ -f "$TSX_CLI" ] || die "run npm install first (node_modules/tsx is missing)"
-if [ ! -x "$HELPER" ] || [ ! -d "$APP" ]; then
-  say "The dev builds are missing. Build them first (both rewrite src/native/*-hashes.ts; commit what they write):"
-  say "  bash native/window/build.sh && bash native/helper/build.sh"
-  say "  bash native/helper/test.sh && bash native/window/test.sh --no-build"
+if [ ! -x "$HELPER" ]; then
+  say "The dev helper is missing. Build it first:"
+  say "  bash native/helper/build.sh && bash native/helper/test.sh"
   exit 1
 fi
+[ -d "$DEV_APP" ] || say "note: no $DEV_APP yet (npm run dev makes it): parts 1, 5 (M2) and 10 need it"
+[ -d "$APP" ] || say "note: no Swift window ($APP; bash native/window/build.sh): part 5 needs it"
 
 TEST_HOME="$(mktemp -d /tmp/lsXXXX)" || die "mktemp failed"
 case "$TEST_HOME" in /tmp/ls*) ;; *) die "unexpected temp home $TEST_HOME" ;; esac
@@ -127,7 +143,7 @@ part() {   # part N "title": true when this part runs
 }
 newhome() { local h; h="$(mktemp -d /tmp/lsXXXX)"; chmod 700 "$h"; EXTRA_HOMES+=("$h"); echo "$h"; }
 
-bold "load-secrets 0.4.0 manual checks"
+bold "load-secrets manual checks (0.4.0 → 0.5, the Electron app)"
 say "checkout:   $ROOT"
 say "temp home:  $TEST_HOME   (your real vault is not touched; your installed secrets and its agent are left alone)"
 say "secrets:    $BIN/secrets → this checkout's src/cli/main.ts (tsx)"
@@ -556,16 +572,166 @@ if part 8 "over SSH, and the key after a helper rebuild"; then
   pause "Done?"
   verdict "SSH text and no_gui"
   step "optional: the Secure Enclave key after a helper rebuild"
-  read -r -p "Rebuild the helper now (rewrites src/native/helper-hashes.ts; reproducible)? [y/N] " answer </dev/tty
+  read -r -p "Rebuild the helper now (native/helper/build.sh; nothing tracked changes)? [y/N] " answer </dev/tty
   if [ "$answer" = y ] || [ "$answer" = Y ]; then
     (cd "$ROOT" && show bash native/helper/build.sh)
     (cd "$REPO" && show secrets agent stop && show secrets run --env prod -- true)
     expect "the panel and Touch ID still work (the key survived), or the passphrase fallback (then: secrets enroll-touch-id)"
     verdict "key after a helper rebuild"
-    (cd "$ROOT" && git diff --stat src/native/helper-hashes.ts)
   else
     RESULTS+=("SKIP  $STEP. key after a helper rebuild")
   fi
+fi
+
+# =================================================================================================================
+if part 9 "the packaged Load Secrets.app (docs/electron-app.md §10.3 live, §10.5)"; then
+  say "Needs a Developer ID Application identity (security find-identity -v -p codesigning) and a notarytool keychain"
+  say "profile (xcrun notarytool store-credentials NAME …). Steps that install into /Applications, /usr/local/bin or"
+  say "open the app from Finder use your real default home: do them on a clean Mac or a test user account."
+  step "build, sign, notarize and verify"
+  todo "in another terminal, at the checkout, from a committed tree (build-app refuses a dirty one; --allow-dirty builds it anyway, recorded as dirty in build-info.json):" \
+       "  LOAD_SECRETS_NOTARY_PROFILE=NAME node scripts/build-app.mjs --identity 'Developer ID Application: … (TEAM)'"
+  expect "build-info.json next to each app says dirty: false and names the commit" \
+         "build-app logs TEAM <your Team ID> (the release-flavour helper it built into .tmp-dist/app-build/helper); notarization accepted and stapled (app and dmg)" \
+         "verify-app: all checks passed, including spctl --assess (source=Notarized Developer ID), xcrun stapler validate, one TEAM for the helper, the app and signing.js, the bundle's static validation (and its failure for a changed copy), and the app in the dmg and the zip (strict validation; spctl -t open on the dmg)" \
+         "codesign -dv --verbose=2 \"$RELEASE_APP\" shows Authority=Developer ID Application, TeamIdentifier=TEAM, flags runtime"
+  pause "Built?"
+  verdict "Developer ID build, notarized, verify-app green"
+
+  step "the helper attests the app; switches never get it (verify-app --live)"
+  todo "press Enter: the app opens on a temporary home with a fake agent.sock, then is quit; then once more with NODE_COMPILE_CACHE set (open --env), then is quit; then it is opened with --remote-debugging-port=0, --inspect, --inspect-brk=0 and --js-flags, each of which must exit at once"
+  pause "Ready?"
+  show node "$ROOT/scripts/verify-app.mjs" "$RELEASE_APP" --run-as-node --live
+  expect "ok launched normally: the helper attests the app (nativeWindow true)" \
+         "ok with NODE_COMPILE_CACHE: not attested (nativeWindow false), and node wrote no cache" \
+         "ok for every switch: exits at once, never connects, no window.sock; ELECTRON_RUN_AS_NODE has no effect (exit 64)"
+  verdict "attestation by Team ID; switches refused"
+
+  step "the bundled CLI and agent pass the release launcher check"
+  H9="$(newhome)"
+  todo "press Enter: setup with Touch ID on a temporary home through the bundle's launcher, then a run"
+  pause "Ready?"
+  (cd "$REPO" && LOAD_SECRETS_HOME="$H9" show "$RELEASE_APP/Contents/Resources/bin/secrets" setup)
+  (cd "$REPO" && printf 'v' | LOAD_SECRETS_HOME="$H9" show "$RELEASE_APP/Contents/Resources/bin/secrets" add X --env prod)
+  (cd "$REPO" && LOAD_SECRETS_HOME="$H9" show "$RELEASE_APP/Contents/Resources/bin/secrets" run --env prod -- true)
+  expect "the Touch ID enrolment and approval panels appear (the agent is BUNDLE/Contents/Helpers/node … dist/agent/main.js)" \
+         "secrets doctor (same home) shows the bundled helper and peer identity: kernel"
+  verdict "bundled agent accepted by the helper"
+
+  step "an agent on another node is refused"
+  todo "press Enter: the agent is stopped, then started by hand with the node on PATH, then a run"
+  pause "Ready?"
+  LOAD_SECRETS_HOME="$H9" "$RELEASE_APP/Contents/Resources/bin/secrets" agent stop >/dev/null 2>&1
+  (env -i PATH="$PATH" HOME="$HOME" LOAD_SECRETS_HOME="$H9" node "$RELEASE_APP/Contents/Resources/cli/dist/agent/main.js" >/dev/null 2>&1 &)
+  sleep 1
+  (cd "$REPO" && LOAD_SECRETS_HOME="$H9" show "$RELEASE_APP/Contents/Resources/bin/secrets" run --env prod -- true)
+  expect "no panel: the passphrase is asked (the helper refused: the parent is not the node of this installation)"
+  LOAD_SECRETS_HOME="$H9" "$RELEASE_APP/Contents/Resources/bin/secrets" agent stop >/dev/null 2>&1
+  verdict "foreign node refused"
+
+  step "the bundle's own agent with a compile cache is refused"
+  todo "press Enter: the agent is started by hand on the bundled node with NODE_COMPILE_CACHE set, then a run"
+  pause "Ready?"
+  CC_DIR="$(newhome)"
+  (env -i PATH="$PATH" HOME="$HOME" LOAD_SECRETS_HOME="$H9" NODE_COMPILE_CACHE="$CC_DIR" "$RELEASE_APP/Contents/Helpers/node" "$RELEASE_APP/Contents/Resources/cli/dist/agent/main.js" >/dev/null 2>&1 &)
+  sleep 1
+  (cd "$REPO" && LOAD_SECRETS_HOME="$H9" show "$RELEASE_APP/Contents/Resources/bin/secrets" run --env prod -- true)
+  expect "no panel: the passphrase is asked (the helper refused: a NODE_ variable is set in the parent's environment)"
+  LOAD_SECRETS_HOME="$H9" "$RELEASE_APP/Contents/Resources/bin/secrets" agent stop >/dev/null 2>&1
+  verdict "NODE_COMPILE_CACHE agent refused"
+
+  step "first launch from a downloaded .dmg (Gatekeeper)"
+  todo "on a clean Mac or test account: download the .dmg from where it is published (or AirDrop it, so it is quarantined)," \
+       "open it, drag Load Secrets to Applications, open it from Launchpad"
+  expect "one Gatekeeper dialog \"downloaded from the Internet\" naming Load Secrets and your developer name; Open launches the window" \
+         "spctl --assess -vv /Applications/Load\\ Secrets.app: accepted, source=Notarized Developer ID"
+  pause "Done (or skip)?"
+  verdict "Gatekeeper on first launch"
+
+  step "Install / Uninstall \`secrets\` Command…"
+  todo "first, before moving it: open the app straight from the mounted .dmg and pick app menu → Install \`secrets\` Command…" \
+       "then on that Mac, from /Applications: app menu → Install \`secrets\` Command…, authenticate as an administrator" \
+       "then in a new terminal: readlink /usr/local/bin/secrets; secrets --version; secrets doctor" \
+       "then app menu → Uninstall \`secrets\` Command"
+  expect "from the .dmg: refused with 'Move Load Secrets to the Applications folder and open it from there, then install the secrets command.', no prompt" \
+         "from /Applications: an administrator prompt; the link points to /Applications/Load Secrets.app/Contents/Resources/bin/secrets" \
+         "secrets --version prints the app's version; doctor shows the bundled helper; after Uninstall the link is gone"
+  pause "Done (or skip)?"
+  verdict "install and uninstall the CLI link"
+
+  step "an update from the previous version"
+  todo "with the previous release installed and its agent running (secrets agent status), publish the new one to the feed (§12.1), then wait for the app to offer it, or use its update menu item"
+  expect "the update installs only when signed with the same Developer ID; before it does, the agent gets shutdown (vault locked)" \
+         "after relaunch: secrets --version is the new version, the CLI link still works, the next command starts the new agent"
+  pause "Done (or skip)?"
+  verdict "update in place"
+fi
+
+# =================================================================================================================
+if part 10 "the Electron window (docs/electron-app.md §7.4, §10.5)"; then
+  setup_vault
+  say "Uses the dev app on this run's home. In another terminal, at the checkout:"
+  say "  npm run dev -- --home '$TEST_HOME'"
+  say "(edits get an edit session: with your Apple Development identity by its Team ID, or with none by the ad hoc"
+  say " dev app's pinned code hash; see the top of this script)."
+  pause "Is the dev window open?"
+  step "focus hand-off: the helper's panel takes keyboard focus"
+  todo "in the window, Reveal DEMO_TOKEN; do not click anything; press Escape, then Reveal again and press Return"
+  expect "the system sheet (or the approval panel) has keyboard focus at once: Escape cancels, Return acts, without a click" \
+         "write down which app the menu bar names while it is up"
+  pause "Ready?"
+  verdict "focus hand-off (§7.4)"
+  step "clicks during approval"
+  todo "Reveal again; while the sheet is up, click the window's sidebar, its buttons and the window title bar"
+  expect "nothing happens in the page; the sheet stays up and is not cancelled; after it closes the window works again"
+  pause "Ready?"
+  verdict "clicks during approval (§7.4)"
+  step "secure input in the passphrase sheet"
+  todo "lock (secrets lock), then in the window choose to unlock with the passphrase; while the sheet's field has focus, run in another terminal:" \
+       "  ioreg -l -w 0 | grep -i kCGSSessionSecureInputPID"
+  expect "a SecureInputPID entry appears while the field has focus (Chromium's secure keyboard entry) and goes away when the sheet closes" \
+         "the passphrase never shows in the page; a wrong passphrase says so in the sheet"
+  pause "Ready?"
+  verdict "secure input in the passphrase sheet"
+  step "the Touch ID panel over the window; closing quits"
+  todo "Copy DEMO_TOKEN (Touch ID sheet over the window); then Cmd-W"
+  expect "the sheet appears over the window, in front; after Cmd-W the app quits (Dock icon gone) and the next window open asks again"
+  pause "Ready?"
+  verdict "panel over the window; close quits"
+  say "Open the window again (npm run dev -- --home '$TEST_HOME') for the next steps."
+  pause "Is the dev window open?"
+  step "drops and page-made file choosers are refused"
+  todo "drag a file from Finder onto the main window, then onto a passphrase sheet (Lock, then Unlock with the passphrase)" \
+       "in the dev window: View > Toggle Developer Tools, Console: const i = document.createElement('input'); i.type = 'file'; document.body.append(i); i.click()"
+  expect "the cursor shows not-allowed and nothing is imported or shown" \
+         "no file panel opens; the npm run dev output logs file_chooser_refused"
+  pause "Ready?"
+  verdict "drops and file choosers refused"
+  step "display sleep ends the edit session"
+  todo "with 'Require password after screen saver begins or display is turned off' delayed or off, unlock the window (an edit session), then run: pmset displaysleepnow; wake the display; edit a secret"
+  expect "the edit asks for Unlock again (the npm run dev output logs screens_sleep, the agent log window_session_end)"
+  pause "Ready?"
+  verdict "display sleep ends the edit session"
+  step "the drag strip and the traffic lights"
+  todo "at the default size and at the minimum size (760×460): drag the window by its top 24 px; click just below that strip; click close, minimize and zoom"
+  expect "the strip moves the window; the click below it reaches the page; the three buttons respond"
+  pause "Ready?"
+  verdict "drag strip and window controls"
+  step "no network socket"
+  todo "while the window is open, in another terminal: lsof -nP -a -p \"\$(pgrep -d, -f 'Load Secrets Dev.app/Contents/MacOS/Electron')\" -i"
+  expect "only the Vite connection to 127.0.0.1 (dev app); on a release build (part 9): no line at all"
+  pause "Ready?"
+  verdict "no network socket"
+  step "light and dark snapshots"
+  todo "after npm run test:app, open .tmp-dist/snapshots/ (36 PNGs: window states and both sheets, light and dark)"
+  expect "every state renders as in 0.4: no clipped text, no unstyled control, readable in both appearances"
+  pause "Done?"
+  verdict "snapshots reviewed"
+  step "pasting a file is refused"
+  todo "copy a .env file in Finder; in the window press Cmd-V in the Import field, then in the passphrase sheet (Lock, Unlock with the passphrase); then copy some text and press Cmd-V again"
+  expect "with the file: nothing is pasted and the npm run dev output logs paste_refused (reason files); with text: it pastes"
+  pause "Ready?"
+  verdict "pasted files refused"
 fi
 
 # ---- summary ------------------------------------------------------------------------------------------------------

@@ -1,22 +1,31 @@
 /**
  * Integration: bare `secrets` and `secrets window` (src/cli/commands/window.ts) through the REAL src/window/launch.ts
- * (resolveWindow over this checkout's bundles, launchWindowWith, sendShow), with only `open` and the agent start
- * replaced, and a fake host on <home>/window.sock. The real `agentCommand()` is what the host receives. Nothing here
- * runs /usr/bin/open, starts an agent or shows a window.
+ * (resolveWindow over a temporary checkout holding the dev app, launchWindowWith, sendShow), with only `open` and the
+ * agent start replaced, and a fake host on <home>/window.sock. The real `agentCommand()` is what the host receives.
+ * Nothing here runs /usr/bin/open, starts an agent or shows a window.
  */
 import fs from 'node:fs'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { WindowShow } from '../../src/protocol.js'
 import { agentCommand } from '../../src/cli/context.js'
 import { launchWindowWith, resolveWindow, WINDOW_DEV_BUNDLE_ID, type LaunchDeps } from '../../src/window/launch.js'
 import { IN_API, IN_NEW, cleanupHomes, fake, startCapture, stderr, stopCapture } from '../helpers/cli.js'
 
-const LAUNCH_URL = pathToFileURL(path.resolve('src', 'window', 'launch.ts')).href
-const DEV_BUNDLE = path.resolve('native', 'window', 'bin', 'Load Secrets.app')
+/** A checkout with the dev app (§8.2): <repo>/src/window/launch.ts, .tmp-dist/electron-dev/{Load Secrets Dev.app,build}. */
+const REPO = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-co-')))
+const DEV_BUNDLE = path.join(REPO, '.tmp-dist', 'electron-dev', 'Load Secrets Dev.app')
+const DEV_BUILD = path.join(REPO, '.tmp-dist', 'electron-dev', 'build')
+fs.mkdirSync(path.join(DEV_BUNDLE, 'Contents', 'MacOS'), { recursive: true })
+fs.mkdirSync(DEV_BUILD, { recursive: true })
+fs.mkdirSync(path.join(REPO, 'src', 'window'), { recursive: true })
+fs.writeFileSync(path.join(REPO, 'src', 'window', 'launch.ts'), '')
+const LAUNCH_URL = pathToFileURL(path.join(REPO, 'src', 'window', 'launch.ts')).href
 const servers: net.Server[] = []
+afterAll(() => { fs.rmSync(REPO, { recursive: true, force: true }) })
 
 beforeEach(() => { startCapture() })
 afterEach(async () => {
@@ -59,12 +68,12 @@ function launchDeps(home: string, onOpen: (args: string[]) => Promise<void>): La
   }
 }
 
-describe.skipIf(!fs.existsSync(DEV_BUNDLE))('secrets → the real launch.ts (fake open, fake host)', () => {
-  it('windowAvailable() finds the dev bundle of this checkout, unpinned, under the dev bundle id', () => {
-    expect(realResolve()).toEqual({ ok: true, bundle: { path: fs.realpathSync(DEV_BUNDLE), dev: true, bundleId: WINDOW_DEV_BUNDLE_ID } })
+describe.skipIf(process.platform !== 'darwin')('secrets → the real launch.ts (fake open, fake host)', () => {
+  it('windowAvailable() finds the dev app of the checkout under the dev bundle id, with its build directory', () => {
+    expect(realResolve()).toEqual({ ok: true, bundle: { path: DEV_BUNDLE, dev: true, bundleId: WINDOW_DEV_BUNDLE_ID, args: [DEV_BUILD] } })
   })
 
-  it('bare secrets in a repo with no project: no host yet → the agent, open -n -a <bundle> --args --home, then the show', async () => {
+  it('bare secrets in a repo with no project: no host yet → the agent, open -n -a <app> --args <build> --home, then the show', async () => {
     const f = fake({ stdoutTty: true, caller: IN_NEW })
     let host: { shows: WindowShow[] } | null = null
     const d = launchDeps(f.home, async () => { host = await fakeHost(f.home) })
@@ -75,7 +84,7 @@ describe.skipIf(!fs.existsSync(DEV_BUNDLE))('secrets → the real launch.ts (fak
     })
     expect(code).toBe(0)
     expect(d.agents).toEqual([f.home])
-    expect(d.opened).toEqual([['-n', '-a', fs.realpathSync(DEV_BUNDLE), '--args', '--home', f.home]])
+    expect(d.opened).toEqual([['-n', '-a', DEV_BUNDLE, '--args', DEV_BUILD, '--home', f.home]])
     expect(host!.shows).toEqual([{
       v: 1, type: 'show', selection: { kind: 'create', name: 'new', scope: { kind: 'repo', identity: 'github.com/acme/new' } },
       agentCommand: agentCommand(),

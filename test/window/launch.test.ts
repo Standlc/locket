@@ -1,8 +1,8 @@
 /**
- * src/window/launch.ts: findWindow's resolution and pinning on temporary bundles, and launchWindow against a fake host
- * on window.sock with `open` replaced by a fake. Nothing here runs /usr/bin/open or shows a window.
+ * src/window/launch.ts: findWindow's resolution (docs/electron-app.md §5.3, §8.2) on temporary trees (a fake
+ * `Load Secrets.app` holding the CLI, a fake checkout with the dev app), and launchWindow against a fake host on
+ * window.sock with `open` replaced by a fake. Nothing here runs /usr/bin/open or shows a window.
  */
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -13,12 +13,10 @@ import type { WindowShow } from '../../src/protocol.js'
 import { SecretsError } from '../../src/types.js'
 import type { WindowLaunch } from '../../src/types.js'
 import {
-  WINDOW_APP, WINDOW_BUNDLE_ID, WINDOW_DEV_BUNDLE_ID, bundleFiles, findWindow, launchWindowWith, resolveWindow, verifyBundle,
-  windowAvailable, type LaunchDeps, type WindowResolution,
+  WINDOW_APP, WINDOW_BUNDLE_ID, WINDOW_DEV_BUNDLE_ID, findWindow, launchWindowWith, resolveWindow, windowAvailable,
+  type LaunchDeps, type WindowResolution,
 } from '../../src/window/launch.js'
-import { WINDOW_SHA256 } from '../../src/native/window-hashes.js'
 
-const ARCH = process.arch
 const tmps: string[] = []
 const servers: net.Server[] = []
 
@@ -33,119 +31,102 @@ afterEach(async () => {
   for (const d of tmps.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
 
-/** A minimal bundle; returns its path and the hash table of its files. */
-function makeBundle(at: string, extra: Record<string, string> = {}): { app: string; hashes: Record<string, string> } {
-  const app = path.join(at, WINDOW_APP)
-  const files: Record<string, string> = {
-    'Contents/Info.plist': '<plist/>',
-    'Contents/MacOS/load-secrets-window': 'binary',
-    'Contents/Resources/web/app.js': 'js',
-    'Contents/_CodeSignature/CodeResources': 'sig',
-    ...extra,
-  }
-  const hashes: Record<string, string> = {}
-  for (const [rel, content] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(app, rel)), { recursive: true })
-    fs.writeFileSync(path.join(app, rel), content)
-    hashes[rel] = createHash('sha256').update(content).digest('hex')
-  }
-  return { app, hashes }
+function touch(file: string): string {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, '')
+  return file
 }
 
-/** `from` for a package root: <root>/dist/window/launch.js. */
-const fromRoot = (root: string): string => pathToFileURL(path.join(root, 'dist', 'window', 'launch.js')).href
-const pkgDir = (nodeModules: string): string => path.join(nodeModules, '@load-secrets', `darwin-${ARCH}`, 'app')
+/** A release install: `<at>/Load Secrets.app` with the CLI's dist/window/launch.js inside. Returns [bundle, from]. */
+function releaseInstall(at: string, app = WINDOW_APP): [string, string] {
+  const bundle = path.join(at, app)
+  touch(path.join(bundle, 'Contents', 'MacOS', 'Load Secrets'))
+  const module = touch(path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'window', 'launch.js'))
+  return [bundle, pathToFileURL(module).href]
+}
+
+/** A checkout: <repo>/src/window/launch.ts, and (when `dev`) the dev app and its build directory. */
+function checkout(repo: string, dev = true): string {
+  const module = touch(path.join(repo, 'src', 'window', 'launch.ts'))
+  if (dev) {
+    touch(path.join(repo, '.tmp-dist', 'electron-dev', 'Load Secrets Dev.app', 'Contents', 'MacOS', 'Electron'))
+    fs.mkdirSync(path.join(repo, '.tmp-dist', 'electron-dev', 'build'), { recursive: true })
+  }
+  return pathToFileURL(module).href
+}
+
 const ON: NodeJS.ProcessEnv = {}
 
-describe('findWindow: resolution and pinning', () => {
+describe('findWindow: resolution', () => {
   it('LOAD_SECRETS_HELPER=none turns the window off, whatever is installed', () => {
-    const root = tmp()
-    const { hashes } = makeBundle(pkgDir(path.join(root, 'node_modules')))
-    expect(findWindow({ LOAD_SECRETS_HELPER: 'none' }, fromRoot(root), { hashes: { [ARCH]: hashes } })).toBeNull()
-    expect(resolveWindow({ LOAD_SECRETS_HELPER: 'none' }, fromRoot(root))).toEqual({ ok: false, why: expect.stringContaining('LOAD_SECRETS_HELPER=none') })
+    const [, from] = releaseInstall(tmp())
+    expect(findWindow({ LOAD_SECRETS_HELPER: 'none' }, from)).toBeNull()
+    expect(resolveWindow({ LOAD_SECRETS_HELPER: 'none' }, from)).toEqual({ ok: false, why: expect.stringContaining('LOAD_SECRETS_HELPER=none') })
     // test/setup.ts sets it for the whole suite: the real windowAvailable() says so.
     expect(windowAvailable()).toEqual({ ok: false, why: expect.stringContaining('LOAD_SECRETS_HELPER=none') })
   })
 
-  it('accepts a package bundle whose file set and hashes match, as the release bundle id', () => {
+  it('in a release install, the window is the bundle the CLI runs from, with no file check', () => {
+    const [bundle, from] = releaseInstall(path.join(tmp(), 'Applications'))
+    expect(findWindow(ON, from)).toEqual({ path: bundle, dev: false, bundleId: WINDOW_BUNDLE_ID, args: [] })
+    // Nothing in the bundle is inspected: an extra file, a link or a missing executable change nothing.
+    fs.writeFileSync(path.join(bundle, 'Contents', 'Resources', 'extra'), 'x')
+    fs.symlinkSync('/etc/hosts', path.join(bundle, 'Contents', 'Resources', 'link'))
+    fs.rmSync(path.join(bundle, 'Contents', 'MacOS', 'Load Secrets'))
+    expect(findWindow(ON, from)?.path).toBe(bundle)
+    expect(WINDOW_BUNDLE_ID).toBe('com.load-secrets.app')
+  })
+
+  it('the bundle comes from the real path of the module: a CLI reached through a link still finds its own bundle', () => {
     const root = tmp()
-    const { app, hashes } = makeBundle(pkgDir(path.join(root, 'node_modules')))
-    expect(findWindow(ON, fromRoot(root), { hashes: { [ARCH]: hashes } })).toEqual({ path: app, dev: false, bundleId: WINDOW_BUNDLE_ID })
+    const [bundle] = releaseInstall(path.join(root, 'Applications'))
+    fs.symlinkSync(path.join(bundle, 'Contents', 'Resources', 'cli'), path.join(root, 'cli-link'))
+    const from = pathToFileURL(path.join(root, 'cli-link', 'dist', 'window', 'launch.js')).href
+    expect(findWindow(ON, from)).toEqual({ path: bundle, dev: false, bundleId: WINDOW_BUNDLE_ID, args: [] })
   })
 
-  it('refuses a modified file, an extra file, a missing file, a link inside, and an arch with no hashes', () => {
-    const cases: [string, (app: string) => void, string][] = [
-      ['modified', app => fs.writeFileSync(path.join(app, 'Contents/Resources/web/app.js'), 'evil'), 'Contents/Resources/web/app.js does not match its pinned hash'],
-      ['extra', app => fs.writeFileSync(path.join(app, 'Contents/Resources/web/extra.js'), 'x'), 'Contents/Resources/web/extra.js is not part of the build'],
-      ['missing', app => fs.rmSync(path.join(app, 'Contents/Info.plist')), 'Contents/Info.plist is missing'],
-      ['link', app => fs.symlinkSync('/etc/hosts', path.join(app, 'Contents/Resources/link')), 'it holds a link or a special file'],
-    ]
-    for (const [, mutate, why] of cases) {
-      const root = tmp()
-      const { app, hashes } = makeBundle(pkgDir(path.join(root, 'node_modules')))
-      mutate(app)
-      expect(findWindow(ON, fromRoot(root), { hashes: { [ARCH]: hashes } })).toBeNull()
-      const r = resolveWindow(ON, fromRoot(root), { hashes: { [ARCH]: hashes } })
-      expect(r).toEqual({ ok: false, why: `the bundle at ${app} does not match this version of load-secrets: ${why}` })
-    }
-    const root = tmp()
-    const { hashes } = makeBundle(pkgDir(path.join(root, 'node_modules')))
-    expect(findWindow(ON, fromRoot(root), { hashes: { other: hashes } })).toBeNull()
-    expect(resolveWindow(ON, fromRoot(root), { hashes: {} })).toMatchObject({ ok: false, why: expect.stringContaining('no hashes are pinned') })
+  it('a bundle with another name is not a release install', () => {
+    const [, from] = releaseInstall(tmp(), 'Load Secrets 2.app')
+    expect(findWindow(ON, from)).toBeNull()
   })
 
-  it('finds the package hoisted next to our package root (…/node_modules/load-secrets)', () => {
-    const prefix = tmp()
-    const root = path.join(prefix, 'node_modules', 'load-secrets')
-    fs.mkdirSync(root, { recursive: true })
-    const { app, hashes } = makeBundle(pkgDir(path.join(prefix, 'node_modules')))
-    expect(findWindow(ON, fromRoot(root), { hashes: { [ARCH]: hashes } })).toEqual({ path: app, dev: false, bundleId: WINDOW_BUNDLE_ID })
-  })
-
-  it('prefers our own node_modules over the hoisted copy, and skips a stale package for the next candidate', () => {
-    const prefix = tmp()
-    const root = path.join(prefix, 'node_modules', 'load-secrets')
-    const own = makeBundle(pkgDir(path.join(root, 'node_modules')))
-    const hoisted = makeBundle(pkgDir(path.join(prefix, 'node_modules')))
-    expect(findWindow(ON, fromRoot(root), { hashes: { [ARCH]: own.hashes } })?.path).toBe(own.app)
-    fs.writeFileSync(path.join(own.app, 'Contents/Info.plist'), 'stale')
-    expect(findWindow(ON, fromRoot(root), { hashes: { [ARCH]: hoisted.hashes } })?.path).toBe(hoisted.app)
-  })
-
-  it('takes the dev build only while its real path is inside this checkout’s native/window/bin, unpinned', () => {
+  it('in a checkout: the dev app, launched with its build directory, while both are inside .tmp-dist/electron-dev', () => {
     const repo = tmp()
-    const dev = makeBundle(path.join(repo, 'native', 'window', 'bin'))
-    const from = pathToFileURL(path.join(repo, 'src', 'window', 'launch.ts')).href
-    expect(findWindow(ON, from, { hashes: {} })).toEqual({ path: dev.app, dev: true, bundleId: WINDOW_DEV_BUNDLE_ID })
-    // A link from bin to a bundle elsewhere is refused (the exemption follows the real path).
+    const from = checkout(repo)
+    const app = path.join(repo, '.tmp-dist', 'electron-dev', 'Load Secrets Dev.app')
+    const build = path.join(repo, '.tmp-dist', 'electron-dev', 'build')
+    expect(findWindow(ON, from)).toEqual({ path: app, dev: true, bundleId: WINDOW_DEV_BUNDLE_ID, args: [build] })
+    expect(WINDOW_DEV_BUNDLE_ID).toBe('com.load-secrets.app.dev')
+
+    fs.rmSync(build, { recursive: true })
+    expect(resolveWindow(ON, from)).toEqual({ ok: false, why: `no ${path.join('.tmp-dist', 'electron-dev', 'build')} in this checkout (npm run dev builds it)` })
     const other = tmp()
-    const elsewhere = makeBundle(other)
-    fs.rmSync(dev.app, { recursive: true })
-    fs.symlinkSync(elsewhere.app, dev.app)
-    expect(findWindow(ON, from, { hashes: {} })).toBeNull()
-    // A package bundle wins over the dev build.
-    const pkg = makeBundle(pkgDir(path.join(repo, 'node_modules')))
-    expect(findWindow(ON, from, { hashes: { [ARCH]: pkg.hashes } })?.dev).toBe(false)
+    fs.symlinkSync(other, build)
+    expect(findWindow(ON, from), 'a build directory linked out of the checkout').toBeNull()
+    fs.rmSync(build)
+    fs.mkdirSync(build)
+
+    const elsewhere = path.join(tmp(), 'Load Secrets Dev.app')
+    fs.mkdirSync(elsewhere)
+    fs.rmSync(app, { recursive: true })
+    fs.symlinkSync(elsewhere, app)
+    expect(findWindow(ON, from), 'a dev app linked out of the checkout').toBeNull()
+    fs.rmSync(app)
+    fs.writeFileSync(app, '')
+    expect(findWindow(ON, from), 'a file is not an app').toBeNull()
   })
 
-  it('names what is missing when nothing is installed', () => {
-    const root = tmp()
-    expect(resolveWindow(ON, fromRoot(root))).toEqual({ ok: false, why: `no ${WINDOW_APP} found (the @load-secrets/darwin-${ARCH} package is not installed)` })
+  it('names what is missing in a checkout without the dev app; the 0.4 Swift window and npm packages are no candidates', () => {
+    const repo = tmp()
+    const from = checkout(repo, false)
+    fs.mkdirSync(path.join(repo, 'native', 'window', 'bin', WINDOW_APP), { recursive: true })
+    fs.mkdirSync(path.join(repo, 'node_modules', '@load-secrets', `darwin-${process.arch}`, 'app', WINDOW_APP), { recursive: true })
+    expect(resolveWindow(ON, from)).toEqual({ ok: false, why: `no ${path.join('.tmp-dist', 'electron-dev', 'Load Secrets Dev.app')} in this checkout (npm run dev makes it)` })
   })
 
-  it('bundleFiles lists regular files with / paths, sorted; verifyBundle is null on a match', () => {
-    const d = tmp()
-    const { app, hashes } = makeBundle(d, { 'Contents/Resources/AppIcon.icns': 'icon' })
-    expect(bundleFiles(app)).toEqual(Object.keys(hashes).sort())
-    expect(verifyBundle(app, hashes)).toBeNull()
-  })
-
-  const built = path.resolve('packages', `darwin-${ARCH}`, 'app', WINDOW_APP)
-  it.skipIf(!fs.existsSync(built) || WINDOW_SHA256[ARCH] === undefined)('the built package bundle matches the committed WINDOW_SHA256', () => {
-    const root = tmp()
-    fs.mkdirSync(pkgDir(path.join(root, 'node_modules')), { recursive: true })
-    fs.symlinkSync(built, path.join(pkgDir(path.join(root, 'node_modules')), WINDOW_APP))
-    expect(resolveWindow(ON, fromRoot(root))).toEqual({ ok: true, bundle: { path: fs.realpathSync(built), dev: false, bundleId: WINDOW_BUNDLE_ID } })
+  it('a module that does not exist resolves to nothing', () => {
+    expect(resolveWindow(ON, pathToFileURL(path.join(tmp(), 'nope', 'dist', 'window', 'launch.js')).href))
+      .toEqual({ ok: false, why: 'cannot locate the load-secrets installation' })
   })
 })
 
@@ -177,6 +158,8 @@ function fakeHost(home: string, reply: (m: WindowShow) => unknown = () => ({ typ
 }
 
 const BUNDLE = '/Applications/Fake/Load Secrets.app'
+const DEV_APP = '/repo/.tmp-dist/electron-dev/Load Secrets Dev.app'
+const DEV_BUILD = '/repo/.tmp-dist/electron-dev/build'
 const LAUNCH = (home: string): WindowLaunch => ({
   home,
   selection: { kind: 'create', name: 'web', scope: { kind: 'repo', identity: 'github.com/acme/web' } },
@@ -187,7 +170,7 @@ function deps(over: Partial<LaunchDeps> & { opened?: string[][]; agents?: string
   const opened = over.opened ?? []
   const agents = over.agents ?? []
   return {
-    resolve: (): WindowResolution => ({ ok: true, bundle: { path: BUNDLE, dev: false, bundleId: WINDOW_BUNDLE_ID } }),
+    resolve: (): WindowResolution => ({ ok: true, bundle: { path: BUNDLE, dev: false, bundleId: WINDOW_BUNDLE_ID, args: [] } }),
     open: async args => { opened.push(args) },
     startAgent: async home => { agents.push(home) },
     defaultHome: '/nonexistent/default-home',
@@ -237,6 +220,16 @@ describe('launchWindow', () => {
     expect(host!.shows[0]).toMatchObject({ v: 1, type: 'show', agentCommand: LAUNCH(home).agentCommand })
   })
 
+  it('the dev app gets its build directory before --home', async () => {
+    const home = tmp()
+    const d = deps({
+      resolve: () => ({ ok: true, bundle: { path: DEV_APP, dev: true, bundleId: WINDOW_DEV_BUNDLE_ID, args: [DEV_BUILD] } }),
+      open: async args => { d.opened.push(args); await fakeHost(home) },
+    })
+    expect(await launchWindowWith(LAUNCH(home), d)).toBe('opened')
+    expect(d.opened).toEqual([['-n', '-a', DEV_APP, '--args', DEV_BUILD, '--home', home]])
+  })
+
   it('no host on the default home: open without -n; a host that binds late is waited for', async () => {
     const home = tmp()
     let host: FakeHost | null = null
@@ -275,10 +268,11 @@ describe('launchWindow', () => {
     expect(d3.opened).toHaveLength(1)
   })
 
-  it('fails with io before any open when the bundle does not verify or the agent cannot start', async () => {
+  it('fails with io before any open when there is no window or the agent cannot start', async () => {
     const h1 = tmp()
-    const d1 = deps({ resolve: () => ({ ok: false, why: 'the bundle at X does not match this version of load-secrets: app.js does not match its pinned hash' }) })
-    expect((await ioError(launchWindowWith(LAUNCH(h1), d1))).message).toContain('does not match its pinned hash')
+    const d1 = deps({ resolve: () => ({ ok: false, why: 'no .tmp-dist/electron-dev/Load Secrets Dev.app in this checkout (npm run dev makes it)' }) })
+    expect((await ioError(launchWindowWith(LAUNCH(h1), d1))).message)
+      .toBe('the load-secrets window did not start (no .tmp-dist/electron-dev/Load Secrets Dev.app in this checkout (npm run dev makes it))')
     expect(d1.opened).toEqual([])
 
     const h2 = tmp()

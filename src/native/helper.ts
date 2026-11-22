@@ -4,13 +4,16 @@
  * sheet, lock/sleep notifications with session-root exit watches, the concealed pasteboard write, and the kernel
  * identity of a socket's peer. One process per call; one JSON request on stdin, one JSON line on stdout.
  *
- * - Resolution (findHelper) never reads a path from the environment or from a client, and never uses Node's module
- *   resolution (which honours NODE_PATH and ~/.node_modules): `LOAD_SECRETS_HELPER=none` disables the helper,
- *   anything else is ignored. Candidates, each realpath'd, in order: the package `@load-secrets/darwin-<arch>` in our
- *   own package root's node_modules, the same package hoisted next to our package root in the same node_modules, and
- *   the dev build `<repo>/native/helper/bin/load-secrets-helper`. A package binary is accepted only when its SHA-256
- *   is the one native/helper/build.sh recorded for that arch in helper-hashes.ts, and that hash is checked again
- *   before every spawn; the dev build is exempt only while its real path is inside this repo's native/helper/bin.
+ * - Resolution (findHelper, docs/electron-app.md §5.3) never reads a path from the environment or from a client, and
+ *   never uses Node's module resolution (which honours NODE_PATH and ~/.node_modules): `LOAD_SECRETS_HELPER=none`
+ *   disables the helper, anything else is ignored. When this module's real path is inside `Load Secrets.app`
+ *   (`BUNDLE/Contents/Resources/cli/dist/native/helper.js`), the only candidate is
+ *   `BUNDLE/Contents/Helpers/load-secrets-helper`, accepted once per process when `/usr/bin/codesign --verify --strict
+ *   -R '=anchor apple generic and certificate leaf[subject.OU] = "TEAM" and identifier "com.load-secrets.helper"'`
+ *   passes (no TEAM compiled in, signing.ts: no helper, fail closed). Before every spawn its file identity (device,
+ *   inode, size, mtime, ctime) is compared with the verified one, and any change is verified again before it runs.
+ *   Otherwise the only candidate is the dev build `<repo>/native/helper/bin/load-secrets-helper`, while its real path
+ *   is inside this repo's native/helper/bin (not code-checked: the dev helper is the developer's own build).
  * - Every child gets helperEnv() (run/spawn.ts), never process.env: inside `secrets run -- zsh` that holds every
  *   injected value. `HelperOptions.extraEnv` adds FAKE_HELPER_* variables for the test fake only (any other name is
  *   refused); it is a constructor option set by code, never from a request, a file or the environment.
@@ -23,8 +26,7 @@
  *   gets no durations whatever the caller built. A decision is checked against the panel that was sent.
  * - Nothing here logs. Failure messages name subcommands and fields, never values.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import type net from 'node:net'
 import path from 'node:path'
@@ -39,9 +41,10 @@ import {
 } from '../types.js'
 import { helperEnv } from '../run/spawn.js'
 import { P256_SCALAR_BYTES, decodeBase64, isP256PublicKey, padScalar, zero } from '../crypto/index.js'
-import { HELPER_SHA256 } from './helper-hashes.js'
+import { HELPER_ID, HELPER_NAME, bundleOfCliModule, layout } from '../bundle.js'
+import { CODESIGN, SIGNING_TEAM, codesignVerifyArgs } from './signing.js'
 
-export const HELPER_BINARY = 'load-secrets-helper'
+export const HELPER_BINARY = HELPER_NAME
 /** The helper protocol this module speaks (`version.protocol`). */
 export const HELPER_PROTOCOL = 2
 /** `se-agree.reason` limit (§8.3): 1-120 characters. */
@@ -200,12 +203,6 @@ export interface PeerOptions {
 export interface HelperOptions {
   /** Added to helperEnv() for every child. Tests only: names must match FAKE_HELPER_*. */
   extraEnv?: Readonly<Record<string, string>>
-  /**
-   * The binary's expected SHA-256 (hex), checked before every spawn: a mismatch fails the call (`internal`) without
-   * running anything. Default: the hash findHelper() verified for this path (a package binary), else none (the dev
-   * build, a test fixture).
-   */
-  sha256?: string
   /** Deadline for the non-interactive calls, default 10 s. */
   timeoutMs?: number
   /** se-agree backstop after timeout_s, default 10 s (tests shorten it). */
@@ -615,42 +612,6 @@ function isExecutableFile(p: string): boolean {
   }
 }
 
-/** Hex SHA-256 of a file's bytes, or null when it cannot be read. */
-export function sha256File(p: string): string | null {
-  try {
-    return createHash('sha256').update(fs.readFileSync(p)).digest('hex')
-  } catch {
-    return null
-  }
-}
-
-/** Real paths of package binaries findHelper() verified, with their hash: Helper checks it again before every spawn. */
-const verified = new Map<string, string>()
-
-export interface HelperBinary {
-  /** The binary's real path (what is spawned). */
-  path: string
-  /** Its verified SHA-256 for a package binary; null for the dev build (exempt). */
-  sha256: string | null
-  /** Where it was found. */
-  source: 'package' | 'hoisted' | 'dev'
-}
-
-export interface FindHelperOptions {
-  /** Tests: the hash table, npm arch → hex SHA-256. Default HELPER_SHA256 (written by native/helper/build.sh). */
-  hashes?: Readonly<Record<string, string>>
-}
-
-/** The package root of the module at `from`: two levels above src/native/helper.ts or dist/native/helper.js. */
-function packageRootOf(from: string): string {
-  return path.resolve(path.dirname(fileURLToPath(from)), '..', '..')
-}
-
-/** `<dir>/@load-secrets/darwin-<arch>/bin/load-secrets-helper`. */
-function packageBinary(nodeModules: string): string {
-  return path.join(nodeModules, '@load-secrets', `darwin-${process.arch}`, 'bin', HELPER_BINARY)
-}
-
 function realpathOrNull(p: string): string | null {
   try {
     return fs.realpathSync(p)
@@ -659,60 +620,103 @@ function realpathOrNull(p: string): string | null {
   }
 }
 
-/**
- * The candidates, in order, never through Node's module resolution: our own `<root>/node_modules/@load-secrets/…`,
- * the hoisted sibling when `<root>` itself sits in a node_modules folder (`…/node_modules/load-secrets` →
- * `…/node_modules/@load-secrets/…`, also for a scoped parent), and the dev build `<root>/native/helper/bin`.
- */
-function helperCandidates(root: string): { path: string; source: HelperBinary['source'] }[] {
-  const out: { path: string; source: HelperBinary['source'] }[] = [{ path: packageBinary(path.join(root, 'node_modules')), source: 'package' }]
-  const parent = path.dirname(root)
-  if (path.basename(parent) === 'node_modules') {
-    out.push({ path: packageBinary(parent), source: 'hoisted' })
-  } else if (path.basename(parent).startsWith('@') && path.basename(path.dirname(parent)) === 'node_modules') {
-    out.push({ path: packageBinary(path.dirname(parent)), source: 'hoisted' })
+/** What identifies a file's bytes without reading them: a change of any field means it must be verified again. */
+function fileIdentity(p: string): string | null {
+  try {
+    const st = fs.statSync(p, { bigint: true })
+    return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':')
+  } catch {
+    return null
   }
-  out.push({ path: path.join(root, 'native', 'helper', 'bin', HELPER_BINARY), source: 'dev' })
-  return out
+}
+
+/** The code-signing check of a bundled helper: true when `/usr/bin/codesign --verify` accepts `args`. */
+export type CodesignVerify = (args: readonly string[]) => boolean
+
+const runCodesign: CodesignVerify = args => {
+  try {
+    execFileSync(CODESIGN, [...args], { env: helperEnv(), stdio: 'ignore', timeout: 15_000 })
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
- * The helper binary with how it was verified, or null (docs/m2-design.md §4, as fixed after the milestone-2 review):
- * `LOAD_SECRETS_HELPER=none` → null; not macOS → null; then the candidates of helperCandidates(), each realpath'd and
- * accepted only as an executable regular file: a package binary (own or hoisted) only when its SHA-256 equals the
- * hash recorded for `process.arch` (a planted or stale package is skipped), the dev build only while its real path is
- * inside `<root>/native/helper/bin` (realpath'd root). No environment variable can name a path; NODE_PATH and
- * $HOME/.node_modules play no part. `from` is the module URL whose package root is searched (tests).
+ * Real paths of bundled helpers verified in this process, with what verified them and the file identity they had:
+ * a Helper re-checks the identity before every spawn and verifies again when it changed.
+ */
+const verified = new Map<string, { args: readonly string[]; verify: CodesignVerify; identity: string }>()
+
+/** null when the verified helper at `p` may run now (verifying it again if its file changed); else why not. */
+function stillVerified(p: string): string | null {
+  const v = verified.get(p)
+  if (v === undefined) return null
+  const now = fileIdentity(p)
+  if (now !== null && now === v.identity) return null
+  if (now === null || !v.verify(v.args) || fileIdentity(p) !== now) {
+    return 'the helper binary changed and no longer passes its code-signing check; refusing to run it'
+  }
+  v.identity = now
+  return null
+}
+
+export interface HelperBinary {
+  /** The binary's real path (what is spawned). */
+  path: string
+  /** `release`: BUNDLE/Contents/Helpers, code-signing verified; `dev`: this repo's native/helper/bin. */
+  source: 'release' | 'dev'
+}
+
+export interface FindHelperOptions {
+  /** Tests: TEAM. Default SIGNING_TEAM (signing.ts, set in the bundle by scripts/build-app.mjs). */
+  team?: string | null
+  /** Tests: the codesign check. Default: runs /usr/bin/codesign. */
+  verify?: CodesignVerify
+}
+
+/**
+ * The helper binary with how it was found, or null (see the module header): `LOAD_SECRETS_HELPER=none` → null; not
+ * macOS → null; inside `Load Secrets.app` → its Helpers/load-secrets-helper when it is an executable regular file and
+ * the codesign check passes (once per process; null without TEAM); otherwise the dev build while its real path is
+ * inside `<root>/native/helper/bin` (realpath'd root). `from` is this module's URL (tests pass another).
  */
 export function resolveHelper(env: NodeJS.ProcessEnv = process.env, from: string = import.meta.url, opts: FindHelperOptions = {}): HelperBinary | null {
   if (env['LOAD_SECRETS_HELPER'] === 'none') return null
   if (process.platform !== 'darwin') return null
-  const hashes = opts.hashes ?? HELPER_SHA256
-  let root: string
+  let module: string
   try {
-    root = packageRootOf(from)
+    module = fileURLToPath(from)
   } catch {
     return null
   }
-  const realRoot = realpathOrNull(root)
-  for (const c of helperCandidates(root)) {
-    const real = realpathOrNull(c.path)
-    if (real === null || !isExecutableFile(real)) continue
-    if (c.source === 'dev') {
-      if (realRoot === null || path.dirname(real) !== path.join(realRoot, 'native', 'helper', 'bin')) continue
-      return { path: real, sha256: null, source: 'dev' }
-    }
-    const expected = hashes[process.arch]
-    if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) continue
-    if (sha256File(real) !== expected) continue
-    verified.set(real, expected)
-    return { path: real, sha256: expected, source: c.source }
+  const realModule = realpathOrNull(module)
+  if (realModule === null) return null
+  const bundle = bundleOfCliModule(realModule, 'native', 'helper.js')
+  if (bundle !== null) {
+    const real = realpathOrNull(layout(bundle).helper)
+    if (real === null || real !== layout(bundle).helper || !isExecutableFile(real)) return null
+    if (verified.has(real)) return stillVerified(real) === null ? { path: real, source: 'release' } : null
+    const team = opts.team !== undefined ? opts.team : SIGNING_TEAM
+    if (team === null) return null
+    const args = codesignVerifyArgs(real, HELPER_ID, team)
+    if (args === null) return null
+    const verify = opts.verify ?? runCodesign
+    const identity = fileIdentity(real)
+    if (identity === null || !verify(args) || fileIdentity(real) !== identity) return null
+    verified.set(real, { args, verify, identity })
+    return { path: real, source: 'release' }
   }
-  return null
+  const root = path.resolve(path.dirname(module), '..', '..')
+  const realRoot = realpathOrNull(root)
+  const real = realpathOrNull(path.join(root, 'native', 'helper', 'bin', HELPER_BINARY))
+  if (real === null || realRoot === null || !isExecutableFile(real)) return null
+  if (path.dirname(real) !== path.join(realRoot, 'native', 'helper', 'bin')) return null
+  return { path: real, source: 'dev' }
 }
 
 /**
- * resolveHelper()'s path, or null. A package binary found here stays pinned to its verified hash: a Helper built on
+ * resolveHelper()'s path, or null. A bundled helper found here stays pinned to its verified file: a Helper built on
  * this path re-checks it before every spawn.
  */
 export function findHelper(env: NodeJS.ProcessEnv = process.env, from: string = import.meta.url, opts: FindHelperOptions = {}): string | null {
@@ -791,8 +795,6 @@ export class Helper {
   private readonly timeoutMs: number
   private readonly killGraceMs: number
   private readonly peerTimeoutMs: number
-  /** Expected SHA-256 of the binary, checked before every spawn; null = not pinned (dev build, test fixture). */
-  readonly sha256: string | null
 
   /** `helperPath` comes from findHelper() or, in tests, a fixture; never from a request or the environment. */
   constructor(helperPath: string, opts: HelperOptions = {}) {
@@ -806,10 +808,7 @@ export class Helper {
       }
       extra[name] = value
     }
-    const pinned = opts.sha256 ?? verified.get(helperPath) ?? null
-    if (pinned !== null && !/^[0-9a-f]{64}$/.test(pinned)) throw new SecretsError('internal', 'the helper hash must be 64 hex digits')
     this.path = helperPath
-    this.sha256 = pinned
     this.extraEnv = Object.freeze(extra)
     this.timeoutMs = opts.timeoutMs ?? CALL_TIMEOUT_MS
     this.killGraceMs = opts.killGraceMs ?? SE_AGREE_KILL_GRACE_MS
@@ -820,10 +819,14 @@ export class Helper {
     return helperEnv(this.extraEnv)
   }
 
-  /** null when the binary may be spawned; else why not (its bytes no longer hash to the pinned SHA-256). */
+  /** Whether this path is a bundled helper findHelper() verified (a code-signing check guards each spawn). */
+  get pinned(): boolean {
+    return verified.has(this.path)
+  }
+
+  /** null when the binary may be spawned; else why not (a verified helper changed and fails its check again). */
   private unverified(): string | null {
-    if (this.sha256 === null) return null
-    return sha256File(this.path) === this.sha256 ? null : 'the helper binary does not match its recorded SHA-256; refusing to run it'
+    return stillVerified(this.path)
   }
 
   /**

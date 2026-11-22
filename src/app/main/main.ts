@@ -1,0 +1,223 @@
+/**
+ * The app's entry (docs/electron-app.md §7.2 Startup, §7.3 main.ts; 0.4 main.swift). The order is the rule:
+ *
+ * 1. The argv check (args.ts) before anything else: a refusal logs the flag name and exits 64, before any window.
+ * 2. The home (home.ts): absolute, 0700, real, ours; in dev and test builds never the default home, whatever spelling
+ *    reached it (exit 64, checked again on the real path before anything else uses it); its socket paths fit
+ *    sun_path. Then userData = `<home>/app` (0700), set before anything touches userData, and no saved window state is
+ *    ever restored.
+ * 3. Electron's single instance lock (in userData, so one instance per home): a second instance quits at once and the
+ *    first brings its window forward (second-instance).
+ * 4. No host name resolution (hardening.ts HOST_RESOLVER_RULES, every build), lsw:// registered as privileged
+ *    (standard, secure; nothing more), the sandbox enforced for every renderer, no popup or <webview> and WebRTC on
+ *    proxied connections only for any WebContents (DevTools in dev builds included), and the activation policy
+ *    ('prohibited' offscreen, else 'regular'). Outside test builds, the names of environment variables that keep the
+ *    helper from attesting the window (environment.ts) are logged (`window_env`): with them, no edit session.
+ * 5. On ready: no DNS-over-HTTPS, the default session's proxy fails closed like the app's own (hardening.ts), the
+ *    main session (hardening.ts, scheme.ts), the window (window.ts), the bridge with its agent link and window state
+ *    (bridge-core's modules) driven by the sheets (sheets.ts) and the ApprovalUi, window.sock (host.ts), the menu and
+ *    updates. Then the page loads.
+ * 6. Closing the window ends the edit session (bridge.shutdown) and quits; any quit awaits that shutdown once, bounded.
+ *    The screen locking, the Mac sleeping, the session resigning or the displays sleeping end the edit session too
+ *    (0.4 Host.swift observeLocks); display sleep comes from the activation addon, since Electron has no event for it
+ *    and the helper's `watch` does not report it.
+ * 7. copy_name writes Electron's clipboard, except in test builds: the test hooks' list (never the user's pasteboard).
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { app, clipboard, ipcMain, powerMonitor, protocol, session, systemPreferences } from 'electron'
+import type { Logger } from '../contracts.js'
+import { APP_SCHEME } from '../contracts.js'
+import { pathsFor } from '../../paths.js'
+import { addonPath, loadActivation } from './activation.js'
+import { createAgentLink } from './agent.js'
+import type { ArgsContext, ArgsResult } from './args.js'
+import { parseDevArgs, parseReleaseArgs, parseTestArgs } from './args.js'
+import { Bridge } from './bridge.js'
+import { windowEnvironmentRefusals } from './environment.js'
+import { HOST_RESOLVER, HOST_RESOLVER_RULES, prepareSession, proxyConfig, WEBRTC_POLICY } from './hardening.js'
+import { defaultHome, HomeError, isDefaultHome, prepareAppData, prepareHome, socketPathFits } from './home.js'
+import { devControls, startHost } from './host.js'
+import type { DevControls, HostServer } from './host.js'
+import { createLogger } from './log.js'
+import { installMenu } from './menu.js'
+import { Sheets } from './sheets.js'
+import { openWindowState } from './state.js'
+import { installTestHooks, recordingWriter } from './test-hooks.js'
+import type { TestHooks } from './test-hooks.js'
+import { startUpdates } from './updates.js'
+import type { Updates } from './updates.js'
+import { MAIN_PARTITION, MainWindow } from './window.js'
+
+const SHUTDOWN_BOUND_MS = 2_000
+const EXIT_USAGE = 64
+const EXIT_FAIL = 2
+
+const stdout = (line: string): void => { process.stdout.write(line + '\n') }
+const testHooks: TestHooks | null = __LS_BUILD__ === 'test' ? installTestHooks() : null
+const log: Logger = createLogger(__LS_BUILD__ === 'test' && testHooks !== null ? recordingWriter(testHooks, stdout) : stdout)
+
+function exitNow(code: number, type: string, fields: Record<string, unknown>): never {
+  log.event(type, fields)
+  process.exit(code)
+}
+
+function checkArgs(): ArgsResult {
+  const argv = process.argv.slice(1)
+  const ctx: ArgsContext = { appPath: app.getAppPath(), isDefaultHome }
+  if (__LS_BUILD__ === 'release') {
+    return parseReleaseArgs(argv)
+  } else if (__LS_BUILD__ === 'dev') {
+    return parseDevArgs(argv, ctx)
+  } else {
+    // A refused test launch must not show up in the Dock either.
+    if (argv.includes('--offscreen')) app.setActivationPolicy('prohibited')
+    return parseTestArgs(argv, ctx)
+  }
+}
+
+function start(): void {
+  const checked = checkArgs()
+  if (!checked.ok) exitNow(EXIT_USAGE, 'refused', { flag: checked.flag, reason: checked.reason })
+  const { home: rawHome, devUrl, offscreen } = checked.args
+
+  let home: string
+  let userData: string
+  try {
+    home = prepareHome(rawHome ?? defaultHome())
+  } catch (e) {
+    exitNow(EXIT_FAIL, 'error', { message: e instanceof HomeError ? e.message : 'home: cannot prepare' })
+  }
+  // The argv check compared the path as given; this compares the directory it turned out to be.
+  if (__LS_BUILD__ !== 'release' && isDefaultHome(home)) {
+    exitNow(EXIT_USAGE, 'refused', { flag: '--home', reason: 'development and test builds never serve the default home' })
+  }
+  try {
+    userData = prepareAppData(home)
+  } catch (e) {
+    exitNow(EXIT_FAIL, 'error', { message: e instanceof HomeError ? e.message : 'home: cannot prepare' })
+  }
+  const paths = pathsFor(home)
+  if (!socketPathFits(paths.windowSocket) || !socketPathFits(paths.socket)) {
+    exitNow(EXIT_FAIL, 'error', { message: 'the home path is too long for its sockets (at most 103 bytes)' })
+  }
+  app.setPath('userData', userData)
+  systemPreferences.registerDefaults({ NSQuitAlwaysKeepsWindows: false, ApplePersistenceIgnoreState: true })
+
+  if (!app.requestSingleInstanceLock()) {
+    log.event('handed_off', { home })
+    app.exit(0)
+    return
+  }
+  app.commandLine.appendSwitch('host-resolver-rules', HOST_RESOLVER_RULES)
+  if (__LS_BUILD__ !== 'test') {
+    const names = windowEnvironmentRefusals(process.env)
+    if (names.length > 0) log.event('window_env', { names, attested: false, fix: 'launchctl unsetenv NAME, then open the app again' })
+  }
+  protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges: { standard: true, secure: true } }])
+  app.enableSandbox()
+  // A backstop for any WebContents (DevTools in dev builds included): no popups, no <webview>.
+  app.on('web-contents-created', (_event, wc) => {
+    wc.setWebRTCIPHandlingPolicy(WEBRTC_POLICY)
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+    wc.on('will-attach-webview', event => event.preventDefault())
+  })
+  app.setActivationPolicy(offscreen ? 'prohibited' : 'regular')
+
+  const build = __LS_BUILD__
+  const isDefault = isDefaultHome(home)
+  let shutdown: Promise<void> | null = null
+  let stopping: (() => Promise<void>) | null = null
+  const shutdownOnce = (): Promise<void> => {
+    shutdown ??= (async () => {
+      const bound = new Promise<void>(resolve => setTimeout(resolve, SHUTDOWN_BOUND_MS).unref())
+      await Promise.race([stopping?.().catch(() => undefined) ?? Promise.resolve(), bound])
+    })()
+    return shutdown
+  }
+  let quitting = false
+  app.on('before-quit', event => {
+    if (quitting) return
+    event.preventDefault()
+    void shutdownOnce().finally(() => {
+      quitting = true
+      app.quit()
+    })
+  })
+  app.on('window-all-closed', () => {
+    void shutdownOnce().finally(() => {
+      quitting = true
+      app.quit()
+    })
+  })
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, () => app.quit())
+  let mainWindow: MainWindow | null = null
+  app.on('second-instance', () => mainWindow?.bringForward('second-instance', true))
+  app.on('activate', () => mainWindow?.bringForward('reopen', false))
+
+  void app.whenReady().then(async () => {
+    const appPath = app.getAppPath()
+    const webRoot = path.join(appPath, 'web')
+    app.configureHostResolver(HOST_RESOLVER)
+    await session.defaultSession.setProxy(proxyConfig(devUrl?.origin ?? null))
+    await prepareSession(session.fromPartition(MAIN_PARTITION), { devOrigin: devUrl?.origin ?? null, webRoot, log, label: 'main' })
+
+    const activation = loadActivation(addonPath(build, { resourcesPath: process.resourcesPath, appPath, arch: process.arch }), log)
+    const main = new MainWindow({ appPath, build, offscreen, devUrl, log, activation })
+    mainWindow = main
+    if (testHooks !== null) {
+      testHooks.mainWindow = main.win
+      testHooks.approvalUi = main.approvalUi
+    }
+
+    const sheets = new Sheets({ main, appPath, build, offscreen, log, testHooks })
+    sheets.attach(ipcMain)
+    if (testHooks !== null) testHooks.presenter = sheets
+    const state = openWindowState(paths.windowState, build, log)
+    const agent = createAgentLink({ paths, build, log, state, execPath: fs.realpathSync(process.execPath) })
+    const bridge = new Bridge({
+      paths, build, devOrigin: devUrl?.origin ?? null, presenter: sheets, approvalUi: main.approvalUi, agent, state, log,
+      writeText: __LS_BUILD__ === 'test' && testHooks !== null ? text => { testHooks.clipboard.push(text) } : text => clipboard.writeText(text),
+      onAuthenticate: () => main.bringForward('authenticate', true),
+    })
+    bridge.attach(ipcMain, main.win.webContents)
+
+    let host: HostServer | null = null
+    let updates: Updates | null = null
+    stopping = async () => {
+      sheets.closeAll()
+      await bridge.shutdown()
+      await updates?.beforeQuit()
+      await host?.close()
+    }
+    main.win.once('closed', () => sheets.closeAll())
+
+    let dev: DevControls | null = null
+    if (__LS_BUILD__ !== 'release' && devUrl !== null) {
+      dev = devControls({ url: devUrl.url, quit: () => app.quit(), reload: () => { if (!main.win.isDestroyed()) main.load() } })
+    }
+    try {
+      host = await startHost({
+        paths, bridge, state, log, dev, isDefaultHome: isDefault,
+        bringForward: activate => main.bringForward('show', activate),
+      })
+    } catch (e) {
+      exitNow(EXIT_FAIL, 'error', { message: e instanceof Error ? e.message : 'window.sock' })
+    }
+    installMenu({ build, log, window: () => (main.win.isDestroyed() ? null : main.win) })
+    updates = startUpdates({ build, feed: __LS_UPDATE_FEED__, agent, log, window: () => (main.win.isDestroyed() ? null : main.win) })
+
+    const endSession = (): void => bridge.endWindowSession()
+    powerMonitor.on('lock-screen', endSession)
+    powerMonitor.on('suspend', endSession)
+    powerMonitor.on('user-did-resign-active', endSession)
+    activation.onScreensSleep(endSession)
+
+    main.load()
+    log.event('serving', {
+      pid: process.pid, ppid: process.ppid, socket: paths.windowSocket, live: !offscreen, build, dev: devUrl !== null,
+    })
+  }).catch(e => exitNow(EXIT_FAIL, 'error', { message: e instanceof Error ? e.message : 'startup failed' }))
+}
+
+start()
