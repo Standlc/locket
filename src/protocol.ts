@@ -221,6 +221,8 @@ export interface EntrySummary {
   notes?: string
   created_at: string
   updated_at: string
+  /** Present when the stored value is zero bytes long. */
+  empty?: true
   /**
    * What `secrets run` does with it (computed from the ciphertext length, never by decrypting): 'masked'; 'too_short'
    * (a value under MIN_MASK_BYTES: never masked).

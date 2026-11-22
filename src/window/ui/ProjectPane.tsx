@@ -338,7 +338,12 @@ function EntryRow({ entry, project, busy, actions }: {
         </div>
         </div>
       </div>
-      <EntryValue key={`${entry.env}:${entry.name}:${entry.updated_at}`} projectId={id} entry={entry} busy={busy} actions={actions} />
+      {entry.empty ? (
+        <div className="entry-value">
+          <Badge variant="warning" className="ui-mx-1 ui-size-4 ui-shrink-0 ui-justify-center ui-rounded-full ui-p-0 ui-font-bold" aria-hidden="true">!</Badge>
+          <span className="entry-empty-label">Empty</span>
+        </div>
+      ) : <EntryValue key={`${entry.env}:${entry.name}:${entry.updated_at}`} projectId={id} entry={entry} busy={busy} actions={actions} />}
       <div className="entry-actions">
         <Menu open={menu} onOpenChange={setMenu} tooltip="More actions"
           trigger={<Button type="button" variant="ghost" size="icon" aria-label={`More for ${entry.name}`} disabled={busy}

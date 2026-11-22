@@ -115,7 +115,7 @@ export function ImportSecrets({ project, file, initialEnv, busy, actions, onClos
     if (await actions.importValues(project.id, env, rows.map(({ name, value }) => ({ name, value })))) onClose()
   }
   return <Dialog title="Import secrets" description={file.name} wide showClose={false} onClose={() => { if (!busy) onClose() }}
-    headerAside={warningSummary ? <Badge variant="secondary" className="ui-rounded-full ui-bg-[var(--warn-bg)] ui-text-[var(--warn)]" role="status">
+    headerAside={warningSummary ? <Badge variant="warning" className="ui-rounded-full" role="status">
       {warningSummary}
     </Badge> : undefined}>
     <form className="form import-form" data-testid="import-form" aria-busy={busy} onSubmit={event => { event.preventDefault(); void save() }}>

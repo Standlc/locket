@@ -267,9 +267,14 @@ export function resolvedView(projects: readonly ProjectLike[], ctx: ScopeContext
  * 'too_short' for a value under MIN_MASK_BYTES (or a malformed ciphertext, which cannot be masked either);
  * else 'masked'.
  */
+function valueSummary(value: Entry['value']): Pick<EntrySummary, 'masking' | 'empty'> {
+  const length = plaintextLength(value)
+  if (length === 0) return { masking: 'too_short', empty: true }
+  return { masking: length === null || length < MIN_MASK_BYTES ? 'too_short' : 'masked' }
+}
+
 export function entryMasking(entry: Pick<Entry, 'kind' | 'value'>): EntrySummary['masking'] {
-  const n = plaintextLength(entry.value)
-  return n === null || n < MIN_MASK_BYTES ? 'too_short' : 'masked'
+  return valueSummary(entry.value).masking
 }
 
 /** Metadata of one project for `list` and `project` responses: entries sorted by environment (project order), then name. */
@@ -281,7 +286,7 @@ export function projectSummary(project: Project, ctx: ScopeContext): ProjectSumm
     .map(e => {
       const s: EntrySummary = {
         id: e.id, env: e.env, name: e.name, kind: 'value', created_at: e.created_at, updated_at: e.value.updated_at,
-        masking: entryMasking(e),
+        ...valueSummary(e.value),
       }
       if (e.notes !== undefined) s.notes = e.notes
       return s

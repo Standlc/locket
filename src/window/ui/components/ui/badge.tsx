@@ -12,6 +12,8 @@ const badgeVariants = cva(
           "ui-border-transparent ui-bg-primary ui-text-primary-foreground",
         secondary:
           "ui-border-transparent ui-bg-secondary ui-text-secondary-foreground",
+        warning:
+          "ui-border-transparent ui-bg-[var(--warn-bg)] ui-text-[var(--warn)]",
         destructive:
           "ui-border-transparent ui-bg-destructive/10 ui-text-destructive",
         outline: "ui-border-border ui-text-foreground",

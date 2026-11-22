@@ -595,6 +595,18 @@ describe('environments and entries', () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger))
   })
 
+  it('shows a warning and Empty in place of the value controls only for zero-byte secrets', async () => {
+    setup(b => { b.projects[0]!.entries.push({ ...entry('staging', 'EMPTY_KEY', 'too_short'), empty: true }) })
+    const empty = await screen.findByText('Empty', { exact: true })
+    const valueCell = empty.parentElement!
+    expect(within(valueCell).getByText('!').getAttribute('aria-hidden')).toBe('true')
+    expect(within(valueCell).queryByRole('button')).toBeNull()
+    expect(valueCell.querySelector('.entry-copy-mask')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Copy name EMPTY_KEY' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reveal PIN' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy PIN' })).toBeTruthy()
+  })
+
   it('reveals inline text and keeps masked copies authenticated with inline feedback', async () => {
     const b = setup()
     await waitFor(() => expect(header()).toBe('api'))

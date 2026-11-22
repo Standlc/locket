@@ -513,6 +513,7 @@ describe('entry writes (§9.1: a write grant covers them in its project and envi
       entries: [{ name: 'EMPTY', value: '' }, { name: 'DB_URL', value: '' }], auth: { passphrase: PW },
     }, human())), 'project')
     expect(result.imported).toEqual({ created: ['EMPTY'], updated: ['DB_URL'] })
+    expect(result.project.entries.filter(e => e.empty).map(e => e.name).sort()).toEqual(['DB_URL', 'EMPTY'])
     const read = expectType(await h.core.handle(run({ only: ['EMPTY', 'DB_URL'], auth: { passphrase: PW } })), 'run')
     expect(read.values.map(({ name, value }) => [name, unb64(value)]).sort())
       .toEqual([['DB_URL', ''], ['EMPTY', '']])
