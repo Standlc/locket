@@ -160,7 +160,7 @@ function start(): void {
     const webRoot = path.join(appPath, 'web')
     app.configureHostResolver(HOST_RESOLVER)
     await session.defaultSession.setProxy(proxyConfig(devUrl?.origin ?? null))
-    await prepareSession(session.fromPartition(MAIN_PARTITION), { devOrigin: devUrl?.origin ?? null, webRoot, log, label: 'main' })
+    await prepareSession(session.fromPartition(MAIN_PARTITION), { build, devOrigin: devUrl?.origin ?? null, webRoot, log, label: 'main' })
 
     const activation = loadActivation(addonPath(build, { resourcesPath: process.resourcesPath, appPath, arch: process.arch }), log)
     const main = new MainWindow({ appPath, build, offscreen, devUrl, log, activation })

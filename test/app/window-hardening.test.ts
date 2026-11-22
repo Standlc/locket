@@ -264,7 +264,7 @@ describe('proxyConfig', () => {
 })
 
 describe('prepareSession', () => {
-  it('denies permissions, cancels foreign requests and downloads, registers lsw once', async () => {
+  it.each(['dev', 'release', 'test'] as const)('applies the %s session rules and registers lsw once', async build => {
     const events: Record<string, unknown>[] = []
     const handlers: Record<string, unknown> = {}
     const emitter = new EventEmitter()
@@ -280,7 +280,7 @@ describe('prepareSession', () => {
       protocol: { handle: (scheme: string) => { if (scheme === 'lsw') registered++ } },
       setProxy: async (p: unknown) => { proxy = p },
     })
-    const o = { devOrigin: 'http://127.0.0.1:5173', webRoot: '/app/web', log: log(events), label: 'main' }
+    const o = { build, devOrigin: 'http://127.0.0.1:5173', webRoot: '/app/web', log: log(events), label: 'main' }
     await prepareSession(ses as unknown as Session, o)
     await prepareSession(ses as unknown as Session, o)
     expect(registered).toBe(1)
@@ -294,8 +294,19 @@ describe('prepareSession', () => {
     let streams: unknown = 'unset'
     ;(handlers['display'] as (r: unknown, cb: (s: unknown) => void) => void)({}, s => { streams = s })
     expect(streams).toBeNull()
-    const before = handlers['before'] as (d: { url: string }, cb: (r: { cancel: boolean }) => void) => void
-    const decision = (url: string): boolean => { let c = false; before({ url }, r => { c = r.cancel }); return c }
+    const before = handlers['before'] as (d: { url: string; webContents?: { getType(): string } }, cb: (r: { cancel: boolean }) => void) => void
+    const decision = (url: string, type?: string): boolean => {
+      let cancelled = false
+      before({ url, webContents: type ? { getType: () => type } : undefined }, r => { cancelled = r.cancel })
+      return cancelled
+    }
+    for (const url of ['devtools://devtools/bundled/devtools_app.html', 'devtools://theme/colors.css?sets=ui,chrome']) {
+      expect(decision(url, 'remote')).toBe(build !== 'dev')
+      expect(decision(url, 'window')).toBe(true)
+      expect(decision(url)).toBe(true)
+    }
+    expect(decision('devtools://devtools/remote/serve_file/script.js', 'remote')).toBe(true)
+    expect(decision('https://example.com/script.js', 'remote')).toBe(true)
     expect(decision('lsw://app/index.html')).toBe(false)
     expect(decision('http://127.0.0.1:5173/dev.html')).toBe(false)
     expect(decision('https://example.com/?q=secret')).toBe(true)

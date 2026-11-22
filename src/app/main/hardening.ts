@@ -16,7 +16,8 @@
  * - Session: every permission request and check denied (clipboard-read included: a page never pastes by itself),
  *   device and display-media pickers cancelled, downloads cancelled, spellcheck off, and webRequest cancels every URL
  *   whose scheme is not lsw, except exactly the dev origin over http and ws (Vite and its HMR socket) when there is
- *   one. Sockets webRequest never sees (WebRTC's ICE, TURN over TCP, preconnects) fail closed: the proxy is DEAD_PROXY,
+ *   one. In dev builds the DevTools frontend also loads its bundled files and local theme. Sockets webRequest never
+ *   sees (WebRTC's ICE, TURN over TCP, preconnects) fail closed: the proxy is DEAD_PROXY,
  *   loopback included (`<-loopback>`), and only the dev origin's host and port bypass it. lsw: is not network, so
  *   never proxied.
  * - WebContents, before the first load: WebRTC may use proxied connections only (`disable_non_proxied_udp`, so no
@@ -101,6 +102,7 @@ export function navigationAllowed(url: string, isMainFrame: boolean, allowed: re
 }
 
 export interface SessionOptions {
+  build: BuildKind
   /** `http://127.0.0.1:PORT` in development, else null. */
   devOrigin: string | null
   /** `<appPath>/web`, served at lsw://app/. */
@@ -133,7 +135,12 @@ export async function prepareSession(ses: Session, o: SessionOptions): Promise<v
   })
   ses.setSpellCheckerEnabled(false)
   ses.webRequest.onBeforeRequest((details, callback) => {
-    const ok = requestAllowed(details.url, o.devOrigin)
+    // Electron loads the inspector in a separate 'remote' WebContents in the inspected window's session.
+    const { url } = details
+    const inspectorAsset = o.build === 'dev' &&
+      (url.startsWith('devtools://devtools/bundled/') || url.split('?', 1)[0] === 'devtools://theme/colors.css') &&
+      details.webContents?.getType() === 'remote'
+    const ok = inspectorAsset || requestAllowed(url, o.devOrigin)
     if (!ok) o.log.event('request_cancelled', { session: o.label, scheme: details.url.split(':', 1)[0] ?? '', path: loggedPath(details.url) })
     callback({ cancel: !ok })
   })

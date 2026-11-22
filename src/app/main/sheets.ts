@@ -140,7 +140,7 @@ export class Sheets implements Presenter {
       return true
     }
     if (refused()) return null
-    await prepareSession(session.fromPartition(SHEET_PARTITION), { devOrigin: null, webRoot: path.join(this.o.appPath, 'web'), log: this.o.log, label: 'sheet' })
+    await prepareSession(session.fromPartition(SHEET_PARTITION), { build: this.o.build, devOrigin: null, webRoot: path.join(this.o.appPath, 'web'), log: this.o.log, label: 'sheet' })
     if (refused()) return null
     this.o.main.sheetWillOpen()
     const win = new BrowserWindow({
