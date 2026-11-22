@@ -19,6 +19,7 @@ export const APP_HOST = 'app'
 export const APP_ORIGIN = 'lsw://app'
 export const START_URL = 'lsw://app/index.html'
 export const SHEET_URL = 'lsw://app/sheet.html'
+export const TOKEN_PANEL_URL = 'lsw://app/token.html'
 
 /** Everything from our origin only; nothing inline, no eval, no network, no frames, no forms, no workers. */
 export const APP_CSP = [
@@ -45,6 +46,8 @@ export const APP_FILES: Readonly<Record<string, string>> = {
   '/app.js': 'text/javascript; charset=utf-8',
   '/sheet.html': 'text/html; charset=utf-8',
   '/sheet.js': 'text/javascript; charset=utf-8',
+  '/token.html': 'text/html; charset=utf-8',
+  '/token.js': 'text/javascript; charset=utf-8',
 }
 
 /**
@@ -70,6 +73,8 @@ export function parseDevUrl(raw: string): { url: string; origin: string } | null
 // IPC channels. The page never sees ipcRenderer: the preloads expose only the functions below (contextBridge).
 
 export const IPC = {
+  tokenAsk: 'token:ask',
+  tokenDone: 'token:done',
   /** preload → main, sendSync at preload start: a fresh documentId for this page load (or null when refused). */
   hello: 'secrets:hello',
   /** preload → main, invoke: one BridgeCall with the documentId added; resolves to a BridgeReply. */

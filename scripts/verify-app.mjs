@@ -102,8 +102,8 @@ export const EXPECTED_FUSES = Object.freeze({
 
 /** What app.asar holds (scripts/build-app-code.mjs), as @electron/asar lists it. */
 export const ASAR_FILES = Object.freeze([
-  '/main', '/main/main.mjs', '/package.json', '/preload', '/preload/bridge.cjs', '/preload/sheet.cjs',
-  '/web', '/web/app.css', '/web/app.js', '/web/index.html', '/web/sheet.html', '/web/sheet.js',
+  '/main', '/main/main.mjs', '/package.json', '/preload', '/preload/bridge.cjs', '/preload/sheet.cjs', '/preload/token.cjs',
+  '/web', '/web/app.css', '/web/app.js', '/web/index.html', '/web/sheet.html', '/web/sheet.js', '/web/token.html', '/web/token.js',
 ])
 
 /** Info.plist's LSEnvironment (packaging/Info.plist): Electron's MallocNanoZone=0, and no compile cache in main. */

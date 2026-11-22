@@ -21,7 +21,7 @@ import Security
 ///   still holds it valid (CS_VALID) and not debugged (CS_DEBUGGED), and its entitlements are exactly the allowed set of
 ///   its kind: the app `com.apple.security.cs.allow-jit`; the bundled node the same on arm64, and on x86_64 also
 ///   `com.apple.security.cs.allow-unsigned-executable-memory` (the official x64 Node's V8 does not use MAP_JIT and
-///   aborts without it; native/spike-electron/README.md). No entitlements at all also fails.
+///   aborts without it; native/spike-electron/README.md). The approval helper has an empty entitlement set.
 enum Installation: Equatable {
     case release(bundle: String)
     case development(repo: String)
@@ -172,7 +172,7 @@ enum CodeSigning {
               let status = info[kSecCodeInfoStatus as String] as? NSNumber,
               status.uint32Value & csValid != 0,
               status.uint32Value & csDebugged == 0,
-              entitlementsAllowed(info[kSecCodeInfoEntitlementsDict as String] as? [String: Any], allowed: allowed)
+              entitlementsAllowed(info[kSecCodeInfoEntitlementsDict as String] as? [String: Any] ?? [:], allowed: allowed)
         else { return nil }
         return code
     }

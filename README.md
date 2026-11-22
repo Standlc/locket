@@ -127,6 +127,8 @@ An agent asks for exactly what a command needs:
     $ secrets request --env staging --only PSQL_URL,STRIPE_KEY --for 1h --as "claude: fix the payment tests"
       waiting for approval in the load-secrets panel…
 
+The Swift helper opens a separate Electron window for the React token form, even when the vault window is closed.
+After you choose Allow, the helper validates your choices and macOS asks you to authenticate.
 The token panel shows who asks (`claude (4242) asks for a token`), the process chain, the session the token will be
 bound to, its label as the agent's own claim, `api [staging]`, one checkbox per name and a duration (15 minutes,
 1 hour, 4 hours, Until this session exits, Custom… up to 30 days), preselected from `--for`. Untick names, change the

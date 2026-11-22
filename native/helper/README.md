@@ -2,7 +2,7 @@
 
 The native macOS side of load-secrets: a plain Swift command-line binary (no app bundle), built with `swiftc` from
 the Command Line Tools and signed ad hoc, bundle id `com.load-secrets.helper` in its embedded Info.plist. The agent
-spawns it once per operation. It creates the Secure Enclave key, shows the approval and token panels, performs the
+spawns it once per operation. It creates the Secure Enclave key, shows approval panels, opens the Electron token form, performs the
 ECDH behind the system Touch ID / password sheet, reads the kernel identity of the process at the other end of the
 agent's socket, streams lock and sleep events and session-root exits, and writes the pasteboard for `get --copy`. It
 never sees the vault key: Node does all the symmetric crypto.
@@ -115,6 +115,12 @@ release flavour has no pin path. The 0.4 cdhash pins (`WindowPins.swift`) are go
 `npm run dev:swift` is no longer attested.
 
 ### `se-agree`: panels and the decision (§12.1, §12.3)
+
+For a token request, the helper starts the installed app in its dedicated `--token-panel` mode. The
+app checks its parent before opening a window. The helper verifies the running app before sending
+display text and again when accepting its answer. The private pipes carry the form model and selected
+indices and duration. Swift maps the indices back to the original request and validates the decision
+before asking for Touch ID. A source-only checkout without the Electron build uses the AppKit token form.
 
 `panel` is required: types.ts `ApprovalPanel` or `TokenPanel`, keys exactly the types.ts field names. Validated
 before any UI (`bad_request`), in characters as Swift counts them:

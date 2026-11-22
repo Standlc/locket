@@ -15,6 +15,7 @@ enum Subcommand: String {
     case peer
     // Debug, never shown in usage, never show UI.
     case launcherCheck = "launcher-check"
+    case tokenPanelParent = "token-panel-parent"
     case panelSnapshot = "panel-snapshot"
     case debugDecision = "debug-decision"
     case debugReadPasteboard = "debug-read-pasteboard"
@@ -52,6 +53,8 @@ case .seAgree:
 case .launcherCheck:
     let launcher = LauncherCheck.run()
     Output.finish(Response.launcher(ok: launcher.ok, why: launcher.why))
+case .tokenPanelParent:
+    exit(TokenPanelLauncher.trusted() ? 0 : 1)
 default:
     break
 }
@@ -86,7 +89,7 @@ do {
         Copy.run(input)
     case .peer:
         Output.finish(try PeerIdentity.run(input))
-    case .launcherCheck:
+    case .launcherCheck, .tokenPanelParent:
         Output.finish(HelperError(.internalError, "unreachable"))
     case .panelSnapshot:
         Output.finish(try PanelSnapshot.run(input))

@@ -89,9 +89,12 @@ export async function buildCss({ out, browsers, sheets }) {
 
 /** The sheet page's script (sheet.js); exported for the dev watcher. */
 export async function buildSheetScript({ out, target, mode }) {
-  const r = await esbuild.build(pageScriptOptions({ entry: path.join(SHEETS, 'sheet.tsx'), outfile: path.join(out, 'sheet.js'), target, mode }))
-  checkInputs(r.metafile, [SHEETS])
-  noEval(path.join(out, 'sheet.js'))
+  for (const name of ['sheet', 'token']) {
+    const outfile = path.join(out, name + '.js')
+    const r = await esbuild.build(pageScriptOptions({ entry: path.join(SHEETS, name + '.tsx'), outfile, target, mode }))
+    checkInputs(r.metafile, [SHEETS])
+    noEval(outfile)
+  }
 }
 
 /**
@@ -101,11 +104,6 @@ export async function buildSheetScript({ out, target, mode }) {
 export async function buildUi({ out, target, browsers, sheets = false, mode = 'release' }) {
   const html = fs.readFileSync(path.join(UI, 'index.html'), 'utf8')
   checkHtml(html, 'app.js', 'index.html')
-  let sheetHtml = null
-  if (sheets) {
-    sheetHtml = fs.readFileSync(path.join(SHEETS, 'sheet.html'), 'utf8')
-    checkHtml(sheetHtml, 'sheet.js', 'sheet.html')
-  }
   fs.rmSync(out, { recursive: true, force: true })
   fs.mkdirSync(out, { recursive: true })
 
@@ -116,7 +114,11 @@ export async function buildUi({ out, target, browsers, sheets = false, mode = 'r
   fs.writeFileSync(path.join(out, 'index.html'), html)
   if (sheets) {
     await buildSheetScript({ out, target, mode })
-    fs.writeFileSync(path.join(out, 'sheet.html'), sheetHtml)
+    for (const name of ['sheet', 'token']) {
+      const html = fs.readFileSync(path.join(SHEETS, name + '.html'), 'utf8')
+      checkHtml(html, name + '.js', name + '.html')
+      fs.writeFileSync(path.join(out, name + '.html'), html)
+    }
   }
   return { files: fs.readdirSync(out).sort() }
 }

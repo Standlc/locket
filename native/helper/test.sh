@@ -1612,6 +1612,17 @@ const run = (sub, req) => {
   return JSON.parse(lines[0]);
 };
 const decide = (panel, state) => run("debug-decision", state === undefined ? { panel } : { panel, state });
+const tokenAnswer = { selected: [1], duration: "custom", amount: "3", unit: "days" };
+const fromElectron = changes => run("debug-decision", { panel: T, tokenAnswer: { ...tokenAnswer, ...changes } });
+const narrowed = fromElectron({});
+if (narrowed.enabled && narrowed.decision.names.join() === T.names[1] && narrowed.decision.duration.minutes === 4320)
+  ok("Electron checkbox selection maps to original names and duration");
+else fail("Electron checkbox selection and duration", JSON.stringify(narrowed));
+for (const changes of [{ selected: [] }, { selected: [0, 0] }, { selected: [-1] }, { selected: [2] }, { amount: "31" }, { duration: "once" }]) {
+  const r = fromElectron(changes);
+  if (r.enabled === false && r.decision === null) ok("invalid Electron answer refused " + JSON.stringify(changes));
+  else fail("invalid Electron answer", JSON.stringify(r));
+}
 const without = (o, k) => { const c = { ...o }; delete c[k]; return c; };
 const s = n => "x".repeat(n);
 const items = n => Array.from({ length: n }, (_, i) => `N${i}`);

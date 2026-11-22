@@ -646,12 +646,21 @@ enum DebugDecision {
     struct Request: Decodable {
         let panel: PanelRequest
         let state: PanelStateRequest?
+        let tokenAnswer: TokenPanelAnswer?
     }
 
     static func run(_ input: RequestInput) throws -> JSONValue {
         let req = try RequestDecoder.decode(Request.self, from: input)
         let model = try PanelModel(validating: req.panel)
-        let decision = model.decision(try model.state(applying: req.state))
+        let decision: JSONValue?
+        if let answer = req.tokenAnswer {
+            guard case .token(let token) = model, req.state == nil else {
+                throw HelperError(.badRequest, "tokenAnswer requires a token panel without state")
+            }
+            decision = answer.decision(for: token)
+        } else {
+            decision = model.decision(try model.state(applying: req.state))
+        }
         return .object([
             (Key.type, .string(ResponseType.decision)),
             (Key.enabled, .bool(decision != nil)),

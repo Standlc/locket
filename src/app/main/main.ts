@@ -41,6 +41,7 @@ import { devControls, startHost } from './host.js'
 import type { DevControls, HostServer } from './host.js'
 import { createLogger } from './log.js'
 import { installMenu } from './menu.js'
+import { presentTokenPanel, startTokenPanel } from './token-panel.js'
 import { Sheets } from './sheets.js'
 import { openWindowState } from './state.js'
 import { installTestHooks, recordingWriter } from './test-hooks.js'
@@ -168,6 +169,7 @@ function start(): void {
     if (testHooks !== null) {
       testHooks.mainWindow = main.win
       testHooks.approvalUi = main.approvalUi
+      testHooks.tokenPanel = model => presentTokenPanel(model, true)
     }
 
     const sheets = new Sheets({ main, appPath, build, offscreen, log, testHooks })
@@ -220,4 +222,10 @@ function start(): void {
   }).catch(e => exitNow(EXIT_FAIL, 'error', { message: e instanceof Error ? e.message : 'startup failed' }))
 }
 
-start()
+const argv = process.argv.slice(1)
+const panelArgs = __LS_BUILD__ === 'release' ? ['--token-panel'] : [app.getAppPath(), '--token-panel']
+if (__LS_BUILD__ !== 'test' && argv.length === panelArgs.length && argv.every((a, i) => a === panelArgs[i])) {
+  startTokenPanel()
+} else {
+  start()
+}

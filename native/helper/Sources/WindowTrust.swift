@@ -116,6 +116,16 @@ enum WindowTrust {
     /// after dynamic validation, and again after authentication, so exec/pid reuse cannot carry an approval over.
     static func attests(_ process: Process) -> Bool { attest(process, audit: nil) }
 
+    /// A helper-owned token panel has its own argv and can never attest as a vault window.
+    static func attestsTokenPanel(_ process: Process) -> Bool { attest(process, audit: nil, tokenPanel: true) }
+
+    static func tokenPanelArguments(_ form: Form) -> [String] {
+        switch form {
+        case .release: return ["--token-panel"]
+        case .development(let build): return [build, "--token-panel"]
+        }
+    }
+
     /// Only complete kernel argv, and only the arguments the app is launched with (see the header).
     static func permittedArguments(_ args: PeerIdentity.ProcArgs, form: Form) -> Bool {
         guard args.complete, args.argc == args.argv.count, !args.argv.isEmpty else { return false }
@@ -166,7 +176,7 @@ enum WindowTrust {
         return (1...65535).contains(n)
     }
 
-    private static func attest(_ process: Process, audit: Data?) -> Bool {
+    private static func attest(_ process: Process, audit: Data?, tokenPanel: Bool = false) -> Bool {
         var scan = EnvironmentRules.Scan(.window)
         guard mayAttest, let before = try? PeerIdentity.info(process.pid), process.matches(before),
               let helperPath = PeerIdentity.path(getpid()), let helper = LauncherCheck.realPath(helperPath),
@@ -175,7 +185,12 @@ enum WindowTrust {
                                                     onTrailing: { scan.add($0, trailing: true) }).0,
               arguments.envCount > 0, scan.problem == nil,
               let candidate = candidates(helper: helper).first(where: {
-                  LauncherCheck.realPath($0.executable) == executable && permittedArguments(arguments, form: $0.form)
+                  guard LauncherCheck.realPath($0.executable) == executable else { return false }
+                  if tokenPanel {
+                      return arguments.complete && arguments.argc == arguments.argv.count
+                          && Array(arguments.argv.dropFirst()) == tokenPanelArguments($0.form)
+                  }
+                  return permittedArguments(arguments, form: $0.form)
               }),
               let signature = signature(candidate), let requirement = CodeSigning.requirement(signature.requirement)
         else { return false }
