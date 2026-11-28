@@ -3,6 +3,10 @@ dist/
 .tmp-dist/
 *.log
 .DS_Store
+# Internal handoff, specifications, and design notes
+/HANDOFF.md
+/SPEC.md
+/ARCHITECTURE.md
 /docs/
 .env*
 # Photos and screenshots (including uppercase extensions).
