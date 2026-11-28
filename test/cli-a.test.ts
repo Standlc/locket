@@ -91,12 +91,12 @@ describe('main', () => {
     expect(f.launched).toEqual([])
   })
 
-  it('--help starts with the same line; --version prints 0.4.0', async () => {
+  it('--help starts with the same line; --version prints 0.5.0', async () => {
     expect(await fake().run(['--help'])).toBe(0)
     expect(stdout().split('\n')[0]).toBe(HELP_FIRST_LINE)
     resetOutput()
     expect(await fake().run(['--version'])).toBe(0)
-    expect(stdout()).toBe('0.4.0\n')
+    expect(stdout()).toBe('0.5.0\n')
   })
 
   it('the tui command is gone (unknown command, exit 2)', async () => {

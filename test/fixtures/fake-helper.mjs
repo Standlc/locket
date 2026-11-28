@@ -66,7 +66,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 
-const VERSION = '0.4.0'
+const VERSION = '0.5.0'
 const PROTOCOL = 2
 const APPROVAL_DURATIONS = ['once', 'minutes:15', 'minutes:60', 'minutes:240', 'until-lock', 'custom']
 const TOKEN_DURATIONS = ['minutes:15', 'minutes:60', 'minutes:240', 'session', 'custom']

@@ -21,6 +21,7 @@ cask "locket" do
   homepage "https://example.invalid/locket"
 
   auto_updates true
+  # Homebrew declares the major release here. Locket.app requires Ventura 13.5 or later.
   depends_on macos: ">= :ventura"
 
   app "Locket.app"

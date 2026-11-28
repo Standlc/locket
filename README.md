@@ -12,7 +12,7 @@ so they never sit in `.env` files, shell exports or `ps`. It is built for workin
 - Output of `locket run` is **masked** (`[DB_URL]`) wherever an agent could read it.
 - A native Mac window shows the whole vault. Values and the passphrase only ever appear in native controls.
 
-Locket runs on macOS. The app includes the Node runtime for its `locket` command.
+Locket requires macOS Ventura 13.5 or later. The app includes the Node runtime for its `locket` command.
 
 ## Install
 

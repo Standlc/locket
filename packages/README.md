@@ -73,12 +73,12 @@ account that may publish to it):
 6. `npm publish --access public` in `packages/darwin-arm64` and `packages/darwin-x64`
    (scoped packages are private by default).
 7. Only then add them to the root `package.json`, pinned to the same version:
-   `"optionalDependencies": { "@locket/darwin-arm64": "0.4.0", "@locket/darwin-x64": "0.4.0" }`,
+   `"optionalDependencies": { "@locket/darwin-arm64": "0.5.0", "@locket/darwin-x64": "0.5.0" }`,
    and publish `locket`. Listing them before they exist on the registry breaks
    `npm install` for contributors.
 8. Check an install from the registry in a throwaway prefix and home:
    `P=$(mktemp -d) && npm install -g --prefix "$P" locket && LOCKET_HOME=$(mktemp -d /tmp/lsXXXX) "$P/bin/locket" doctor`
-   shows `✓ helper …/node_modules/@locket/darwin-<arch>/bin/locket-helper 0.4.0, protocol 2`
+   shows `✓ helper …/node_modules/@locket/darwin-<arch>/bin/locket-helper 0.5.0, protocol 2`
    and the window bundle under `…/app/Locket.app`.
 
 npm does not set the quarantine attribute, so Gatekeeper does not assess these

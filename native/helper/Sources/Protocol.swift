@@ -4,7 +4,7 @@ import Foundation
 /// object in on stdin, one JSON line out on stdout (`watch` streams several), exit 0 whenever a line was written.
 /// The TypeScript side is src/native/helper.ts; test/fixtures/fake-helper.mjs speaks the same wire format.
 enum HelperInfo {
-    static let version = "0.4.0"
+    static let version = "0.5.0"
     static let protocolVersion = 2
 }
 
