@@ -4,8 +4,8 @@
 //   OUT/package.json               name, productName "Load Secrets", version, main
 //   OUT/main/main.mjs              the main process (ESM, `electron` external), from src/app/main/main.ts
 //   OUT/preload/bridge.cjs         the main page's preload (sandboxed: CommonJS, only `electron` external)
-//   OUT/preload/sheet.cjs          the sheet pages' preload
-//   OUT/web/index.html app.js app.css sheet.html sheet.js    served at lsw://app/ (scheme.ts)
+//   OUT/preload/{sheet,token,run}.cjs   each standalone sheet's preload
+//   OUT/web/                       local HTML, JavaScript and shared CSS served at lsw://app/ (scheme.ts)
 //   OUT/addon/…                    (when present) the activation addon, copied by whoever builds it
 //
 //   node scripts/build-app-code.mjs --mode release|dev|test --out DIR
@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as esbuild from 'esbuild'
-import { buildUi, buildSheetScript, buildCss, BuildError, ROOT, SHEETS } from './lib/build-ui.mjs'
+import { buildUi, buildSheetScript, buildCss, BuildError, ROOT, SHEETS, SHEET_PAGES } from './lib/build-ui.mjs'
 
 const APP = path.join(ROOT, 'src', 'app')
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
@@ -67,7 +67,7 @@ function mainOptions(mode, out, updateFeed) {
 function preloadOptions(mode, out) {
   return {
     logLevel: 'warning', legalComments: 'none', charset: 'utf8',
-    entryPoints: Object.fromEntries(['bridge', 'sheet', 'token'].map(name => [name, path.join(APP, 'preload', name + '.ts')])),
+    entryPoints: Object.fromEntries(['bridge', ...SHEET_PAGES].map(name => [name, path.join(APP, 'preload', name + '.ts')])),
     outdir: path.join(out, 'preload'),
     outExtension: { '.js': '.cjs' },
     bundle: true,
@@ -105,7 +105,7 @@ export const RELEASE_FORBIDDEN = [
   'playwright-core/lib/server/electron', '--inspect=0', '--remote-debugging-port=0', '--offscreen', '--dev-url',
   'parseTestArgs', 'parseDevArgs',
 ]
-export const RELEASE_CHECKED = ['main/main.mjs', 'preload/bridge.cjs', 'preload/sheet.cjs', 'preload/token.cjs']
+export const RELEASE_CHECKED = ['main/main.mjs', 'preload/bridge.cjs', ...SHEET_PAGES.map(name => `preload/${name}.cjs`)]
 
 /** Throws when a release build's main process or a preload carries test or dev code. */
 export function checkRelease(out) {
@@ -163,7 +163,7 @@ export async function watchAppCode({ mode, out, onMain, onReload, onError = e =>
   const pre = await esbuild.context({ ...preloadOptions(mode, out), plugins: [notify(onReload, 'preload')] })
   const sheetOpts = {
     logLevel: 'warning', legalComments: 'none', charset: 'utf8', target: CHROME_TARGET,
-    entryPoints: ['sheet', 'token'].map(name => path.join(SHEETS, name + '.tsx')), outdir: path.join(out, 'web'),
+    entryPoints: SHEET_PAGES.map(name => path.join(SHEETS, name + '.tsx')), outdir: path.join(out, 'web'),
     bundle: true, minify: false, format: 'iife', platform: 'browser', jsx: 'automatic',
     alias: { '@': path.join(ROOT, 'src', 'window', 'ui') },
     define: { 'process.env.NODE_ENV': '"development"', __LS_BUILD__: JSON.stringify(mode) },

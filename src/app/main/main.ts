@@ -41,7 +41,7 @@ import { devControls, startHost } from './host.js'
 import type { DevControls, HostServer } from './host.js'
 import { createLogger } from './log.js'
 import { installMenu } from './menu.js'
-import { presentTokenPanel, startTokenPanel } from './token-panel.js'
+import { presentConsentPanel, runPanel, startConsentPanel, tokenPanel } from './consent-panel.js'
 import { Sheets } from './sheets.js'
 import { openWindowState } from './state.js'
 import { installTestHooks, recordingWriter } from './test-hooks.js'
@@ -169,7 +169,8 @@ function start(): void {
     if (testHooks !== null) {
       testHooks.mainWindow = main.win
       testHooks.approvalUi = main.approvalUi
-      testHooks.tokenPanel = model => presentTokenPanel(model, true)
+      testHooks.tokenPanel = model => presentConsentPanel(tokenPanel, model, true)
+      testHooks.runPanel = model => presentConsentPanel(runPanel, model, true)
     }
 
     const sheets = new Sheets({ main, appPath, build, offscreen, log, testHooks })
@@ -223,9 +224,13 @@ function start(): void {
 }
 
 const argv = process.argv.slice(1)
-const panelArgs = __LS_BUILD__ === 'release' ? ['--token-panel'] : [app.getAppPath(), '--token-panel']
-if (__LS_BUILD__ !== 'test' && argv.length === panelArgs.length && argv.every((a, i) => a === panelArgs[i])) {
-  startTokenPanel()
+// Match the helper's attested argv exactly. The regular window parser rejects both panel flags.
+const panelArgv = __LS_BUILD__ === 'release' ? argv.length === 1 : argv.length === 2 && argv[0] === app.getAppPath()
+const panelFlag = __LS_BUILD__ !== 'test' && panelArgv ? argv.at(-1) : undefined
+if (panelFlag === '--token-panel') {
+  startConsentPanel(tokenPanel)
+} else if (panelFlag === '--run-panel') {
+  startConsentPanel(runPanel)
 } else {
   start()
 }

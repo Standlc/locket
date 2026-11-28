@@ -1,7 +1,7 @@
 /**
  * The preloads' document-start guards (src/app/preload/guards.ts): drops refused before any main-world listener, so
  * neither page script nor Blink's own <input type=file> handling gets a dropped file; nothing dragged out; WebRTC's
- * globals deleted from the main world. The real behaviour is checked end to end in test/app/e2e/hardening.spec.ts.
+ * globals deleted from the main world.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 

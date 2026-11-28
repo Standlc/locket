@@ -1,6 +1,6 @@
 // The page bundle shared by the Swift host (scripts/build-window.mjs, target safari15) and the Electron app
-// (scripts/build-app-code.mjs, target the pinned Electron's Chrome): index.html + app.js + app.css, plus the sheet
-// page (sheet.html + sheet.js) for Electron.
+// (scripts/build-app-code.mjs, target the pinned Electron's Chrome): index.html + app.js + app.css, plus Electron's
+// passphrase/setup, token request and run approval pages.
 //
 // app.js is one IIFE, minified, React in production mode, no inline code and no eval: the page runs under
 // `script-src 'self'` with no 'unsafe-inline' or 'unsafe-eval'. The HTML must not carry an inline script or style, or
@@ -18,6 +18,7 @@ import { radixCspPlugin } from '../radix-csp.mjs'
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const UI = path.join(ROOT, 'src', 'window', 'ui')
 export const SHEETS = path.join(ROOT, 'src', 'app', 'sheets')
+export const SHEET_PAGES = ['sheet', 'token', 'run']
 
 export class BuildError extends Error {}
 
@@ -87,9 +88,9 @@ export async function buildCss({ out, browsers, sheets }) {
   })
 }
 
-/** The sheet page's script (sheet.js); exported for the dev watcher. */
+/** Bundle each standalone sheet's renderer. */
 export async function buildSheetScript({ out, target, mode }) {
-  for (const name of ['sheet', 'token']) {
+  for (const name of SHEET_PAGES) {
     const outfile = path.join(out, name + '.js')
     const r = await esbuild.build(pageScriptOptions({ entry: path.join(SHEETS, name + '.tsx'), outfile, target, mode }))
     checkInputs(r.metafile, [SHEETS])
@@ -99,7 +100,7 @@ export async function buildSheetScript({ out, target, mode }) {
 
 /**
  * Builds the page into `out` (emptied first). `target`: esbuild target (e.g. 'safari15', 'chrome156');
- * `browsers`: autoprefixer's list; `sheets`: also build sheet.html + sheet.js (Electron).
+ * `browsers`: autoprefixer's list; `sheets`: also build the Electron sheet pages.
  */
 export async function buildUi({ out, target, browsers, sheets = false, mode = 'release' }) {
   const html = fs.readFileSync(path.join(UI, 'index.html'), 'utf8')
@@ -114,7 +115,7 @@ export async function buildUi({ out, target, browsers, sheets = false, mode = 'r
   fs.writeFileSync(path.join(out, 'index.html'), html)
   if (sheets) {
     await buildSheetScript({ out, target, mode })
-    for (const name of ['sheet', 'token']) {
+    for (const name of SHEET_PAGES) {
       const html = fs.readFileSync(path.join(SHEETS, name + '.html'), 'utf8')
       checkHtml(html, name + '.js', name + '.html')
       fs.writeFileSync(path.join(out, name + '.html'), html)

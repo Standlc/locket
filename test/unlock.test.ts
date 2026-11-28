@@ -15,6 +15,7 @@ import {
 } from '../src/cli/unlock.js'
 import type { AgentClient } from '../src/agent/client.js'
 import type { PromptIO } from '../src/prompt/tty.js'
+import { API, summary } from './helpers/cli.js'
 import { grantPromptLabel } from '../src/prompt/tty.js'
 import { clock, when } from '../src/cli/format.js'
 import { pathsFor } from '../src/paths.js'
@@ -212,13 +213,28 @@ describe('send: the waiting line', () => {
 })
 
 describe('send: needs_unlock', () => {
-  it('re-sends under the prompt lock with caller.gui false; a covering answer returns without a prompt', async () => {
-    const { client, requests, lockAt } = fakeClient([need(), runOk({ outcome: 'grant' })])
+  const setReq: Request = { type: 'set', v: PROTOCOL_VERSION, caller, name: 'A', value: 'eA==' }
+  const projectOk = { type: 'project' as const, project: summary(API, caller) }
+  const writeNeed = (over: Partial<NeedsUnlock> = {}) => need({ reason: 'write', op: 'set', names: ['A'], ...over })
+
+  it.each([true, false])('a run never retries or opens a terminal prompt (gui=%s)', async gui => {
+    const req = { ...runReq, caller: { ...caller, gui } }
+    const { client, requests } = fakeClient([need({ canGrant: true, grantKind: 'run' })])
     const t = fakeTerminal([])
-    const res = await send(client, runReq, { io: t.io, hasTty: true })
-    expect(res).toMatchObject({ type: 'run', outcome: 'grant' })
+    await expect(send(client, req, { io: t.io, hasTty: true })).rejects.toMatchObject({ code: gui ? 'no_auth_method' : 'no_gui' })
+    expect(requests).toEqual([req])
+    expect(t.shown).toEqual([])
+    expect(err()).toBe('')
+    expect(await fs.stat(lockPath()).catch(() => null)).toBeNull()
+  })
+
+  it('re-sends under the prompt lock with caller.gui false; a covering answer returns without a prompt', async () => {
+    const { client, requests, lockAt } = fakeClient([writeNeed(), projectOk])
+    const t = fakeTerminal([])
+    const res = await send(client, setReq, { io: t.io, hasTty: true })
+    expect(res).toMatchObject({ type: 'project' })
     expect(requests).toHaveLength(2)
-    expect((requests[1] as Extract<Request, { type: 'run' }>).caller.gui).toBe(false)
+    expect((requests[1] as Extract<Request, { type: 'set' }>).caller.gui).toBe(false)
     expect(lockAt[0]).toBeNull()
     expect(lockAt[1]).toBe(`${process.pid}\n`)
     expect(t.shown).toEqual([])
@@ -226,23 +242,23 @@ describe('send: needs_unlock', () => {
   })
 
   it('still needs_unlock and no terminal: no_auth_method (exit 5), the lock released', async () => {
-    const { client } = fakeClient([need(), need()])
-    await expect(send(client, runReq, { hasTty: false })).rejects.toMatchObject({ code: 'no_auth_method', message: NO_TERMINAL, hints: ['run from an interactive shell'] })
+    const { client } = fakeClient([writeNeed(), writeNeed()])
+    await expect(send(client, setReq, { hasTty: false })).rejects.toMatchObject({ code: 'no_auth_method', message: NO_TERMINAL, hints: ['run from an interactive shell'] })
     expect(exitCodeFor('no_auth_method')).toBe(5)
     expect(await fs.readFile(lockPath()).catch(() => null)).toBeNull()
   })
 
   it('unverified requester: the header says the approval covers this request only, no grant question; the retry pins project and env', async () => {
-    const { client, requests } = fakeClient([need(), need(), runOk()])
+    const { client, requests } = fakeClient([writeNeed(), writeNeed(), projectOk])
     const t = fakeTerminal(['correct horse\r'])
-    await send(client, runReq, { io: t.io, hasTty: true })
+    await send(client, setReq, { io: t.io, hasTty: true })
     expect(t.shown).toEqual(['Passphrase: '])
     expect(err()).toBe([
-      'secrets: npm test needs 2 secrets from api [staging]',
+      'secrets: change A in api [staging]',
       'this approval covers this request only: the native helper is not available, so the calling process cannot be verified',
       '',
     ].join('\n'))
-    const retry = requests[2] as Extract<Request, { type: 'run' }>
+    const retry = requests[2] as Extract<Request, { type: 'set' }>
     expect(retry.auth).toEqual({ passphrase: 'correct horse' })
     expect(retry.project).toEqual({ id: 'p-api' })
     expect(retry.env).toBe('staging')
@@ -253,27 +269,26 @@ describe('send: needs_unlock', () => {
   it('canGrant: the grant question (no [l] when untilLock is false), the chosen grant on the retry, the remembered line', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 10, 8, 12, 0).getTime())
     const grant: GrantView = {
-      id: 'g2', kind: 'run', project: { id: 'p-api', name: 'api' }, env: 'staging', names: 'all', until: 'time',
+      id: 'g2', kind: 'write', project: { id: 'p-api', name: 'api' }, env: 'staging', names: 'all', until: 'time',
       created_at: Date.now(), expires_at: Date.now() + 15 * 60_000, requester: 'secrets ← zsh ← iTerm2',
     }
-    const n = need({ verified: true, whyUnverified: undefined, canGrant: true, grantKind: 'run', untilLock: false, maxMinutes: 720 })
-    const { client, requests } = fakeClient([n, n, runOk({ grant })])
+    const n = writeNeed({ verified: true, whyUnverified: undefined, canGrant: true, grantKind: 'write', untilLock: false, maxMinutes: 720 })
+    const { client, requests } = fakeClient([n, n, { ...projectOk, grant }])
     const t = fakeTerminal(['f', 'pw\r'])
-    await send(client, runReq, { io: t.io, hasTty: true })
-    const label = grantPromptLabel({ project: 'api', env: 'staging', kind: 'run' }, { untilLock: false })
-    expect(label).toBe('Remember for api [staging] (runs)? [o]nce  [f] 15 min  [h] 1 hour  [4] 4 hours  [c] custom  (Enter = once)')
+    await send(client, setReq, { io: t.io, hasTty: true })
+    const label = grantPromptLabel({ project: 'api', env: 'staging', kind: 'write' }, { untilLock: false })
+    expect(label).toBe('Remember for api [staging] (writes)? [o]nce  [f] 15 min  [h] 1 hour  [4] 4 hours  [c] custom  (Enter = once)')
     expect(t.shown).toEqual([`${label} `, 'Passphrase: '])
-    expect((requests[2] as Extract<Request, { type: 'run' }>).grant).toEqual({ type: 'minutes', minutes: 15 })
+    expect((requests[2] as Extract<Request, { type: 'set' }>).grant).toEqual({ type: 'minutes', minutes: 15 })
     expect(err()).toBe([
-      'secrets: npm test needs 2 secrets from api [staging]',
-      `remembered until ${clock(grant.expires_at)} for api [staging] (runs)  (secrets grants ls)`,
+      'secrets: change A in api [staging]',
+      `remembered until ${clock(grant.expires_at)} for api [staging] (writes)  (secrets grants ls)`,
       '',
     ].join('\n'))
   })
 
   it('once sends no grant; with untilLock the question offers [l]; a write grant says (writes)', async () => {
     const n = need({ reason: 'write', op: 'set', names: ['A'], verified: true, canGrant: true, grantKind: 'write', untilLock: true })
-    const setReq: Request = { type: 'set', v: PROTOCOL_VERSION, caller: { ...caller, command: [] }, name: 'A', value: 'eA==' }
     const { client, requests } = fakeClient([n, n, { type: 'project', project: {} as never }])
     const t = fakeTerminal(['\r', 'pw\r'])
     await send(client, setReq, { io: t.io, hasTty: true })
@@ -284,9 +299,9 @@ describe('send: needs_unlock', () => {
   })
 
   it('three wrong passphrases: bad_passphrase (exit 4), with the attempts left in between', async () => {
-    const { client, requests } = fakeClient([need(), need(), BAD, BAD, BAD])
+    const { client, requests } = fakeClient([writeNeed(), writeNeed(), BAD, BAD, BAD])
     const t = fakeTerminal(['a\r', 'b\r', 'c\r'])
-    await expect(send(client, runReq, { io: t.io, hasTty: true })).rejects.toMatchObject({ code: 'bad_passphrase' })
+    await expect(send(client, setReq, { io: t.io, hasTty: true })).rejects.toMatchObject({ code: 'bad_passphrase' })
     expect(exitCodeFor('bad_passphrase')).toBe(4)
     expect(requests).toHaveLength(5)
     expect(err()).toContain('! wrong passphrase (2 attempts left)\n! wrong passphrase (1 attempt left)\n')
@@ -294,15 +309,15 @@ describe('send: needs_unlock', () => {
   })
 
   it('a wrong passphrase then the right one succeeds', async () => {
-    const { client } = fakeClient([need(), need(), BAD, runOk()])
+    const { client } = fakeClient([writeNeed(), writeNeed(), BAD, projectOk])
     const t = fakeTerminal(['a\r', 'b\r'])
-    expect(await send(client, runReq, { io: t.io, hasTty: true })).toMatchObject({ type: 'run' })
+    expect(await send(client, setReq, { io: t.io, hasTty: true })).toMatchObject({ type: 'project' })
   })
 
   it('a second needs_unlock after the passphrase is internal', async () => {
-    const { client } = fakeClient([need(), need(), need()])
+    const { client } = fakeClient([writeNeed(), writeNeed(), writeNeed()])
     const t = fakeTerminal(['a\r'])
-    await expect(send(client, runReq, { io: t.io, hasTty: true })).rejects.toMatchObject({ code: 'internal' })
+    await expect(send(client, setReq, { io: t.io, hasTty: true })).rejects.toMatchObject({ code: 'internal' })
   })
 })
 

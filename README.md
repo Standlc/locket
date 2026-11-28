@@ -101,6 +101,12 @@ in that same folder. Until then, select the project in the app or pass `--projec
     $ secrets run --env prod -- npm run migrate             # prod works the same way: a panel, or a live prod grant
     $ secrets run --only PSQL_URL -- node probe.js          # just these names; --strict makes a missing one fatal
 
+When a run needs approval on this Mac, the app opens a standalone window showing the command, working directory,
+project, environment and secret names. The window approves this invocation only. Timed approvals from the run window are deprecated.
+For repeated runs in an agent session, use `secrets request` to choose the secrets and token duration.
+After you approve, macOS asks for Touch ID or your login password. If the window times out or can't open,
+`secrets run` exits before starting the program. It never asks for permission in the terminal.
+
 Commands use `--env` when supplied, otherwise the project's saved default or its only environment. With multiple
 environments and no saved default, the command fails with both fixes (`secrets run --env staging -- npm test  # once`,
 `secrets env default staging`). The automatic choice for a single environment is not saved, so adding a second
@@ -129,10 +135,11 @@ An agent asks for exactly what a command needs:
 
 The Swift helper opens a separate Electron window for the React token form, even when the vault window is closed.
 After you choose Allow, the helper validates your choices and macOS asks you to authenticate.
-The token panel shows who asks (`claude (4242) asks for a token`), the process chain, the session the token will be
-bound to, its label as the agent's own claim, `api [staging]`, one checkbox per name and a duration (15 minutes,
-1 hour, 4 hours, Until this session exits, Custom… up to 30 days), preselected from `--for`. Untick names, change the
-duration to anything, then Allow with Touch ID. stdout carries only data, one `KEY=value` per line:
+The token panel shows who asks (`claude (4242) asks for a token`), the project name with an environment badge,
+one checkbox per secret and the duration requested with `--for`. Open **Request details** to review the process
+chain, the session the token is bound to and any label the requester supplied. You can untick names and choose
+15 minutes, 1 hour, 4 hours, until the session exits or a custom duration up to 30 days. Choose Allow to authenticate.
+stdout carries only data, one `KEY=value` per line:
 
     SECRETS_TOKEN=lst_Q2x0…
     SECRETS_TOKEN_ID=5c41e0a2-…
@@ -196,9 +203,9 @@ A verified native app uses the system Touch ID prompt directly for its initial u
 Its edit session belongs to that running signed app only; terminal commands and AI agents cannot reuse it.
 If lifecycle monitoring is unavailable, the session is limited to 15 minutes.
 
-For other clients, a fresh approval is the panel and Touch ID at the Mac, or the passphrase on the terminal (over SSH, without the
-helper, when the screen is locked). The panel's duration (Once, 15 minutes, 1 hour, 4 hours, Until the screen locks,
-Custom… up to 12 hours) creates a grant; Once is preselected. **Your grants never cover a process chain that contains
+The CLI uses the approval window for fresh run permissions. Commands such as `get` and `add` can also ask for the
+passphrase on the terminal when the panel is unavailable. An eligible write approval offers a duration (Once, 15 minutes, 1 hour, 4 hours, Until the screen locks,
+Custom… up to 12 hours). Choosing a longer duration creates a write grant. **Your grants never cover a process chain that contains
 an AI agent, or one that cannot be verified**: those requests get Once only, and agents use tokens. Grants and tokens
 live in the daemon's memory and end when the vault locks (screen lock, sleep, `secrets lock`), when the daemon exits,
 on revoke, and when their project or environment is removed.
@@ -232,9 +239,10 @@ does not cover the run, 130 cancelled. `run` otherwise mirrors the program's exi
 
 ## Over SSH
 
-No panel or window ever appears on the Mac's screen: approvals ask for the passphrase on your terminal, bare
-`secrets` prints the command summary, `get --copy` is refused (the clipboard is the Mac's; use `--reveal`), and
-`secrets request` fails (exit 5: the token panel needs the Mac's screen). A daemon started over SSH exits two
+Over SSH, `secrets run` exits with code 5 if it needs fresh approval. Runs covered by a valid token or grant can proceed.
+`secrets request` also exits with code 5 because the approval window needs the Mac's screen. Other commands that support
+passphrase approval prompt in the terminal. Bare `secrets` prints the command summary, and `get --copy` is refused
+(the clipboard is the Mac's; use `--reveal`). A daemon started over SSH exits two
 seconds after its last request while nothing is live. A tmux session last attached over SSH counts as SSH.
 
 ## Limits
@@ -264,7 +272,7 @@ What this does not stop, plainly:
   daemon). Install where only an administrator can write if that matters to you.
 - **The helper shows its panels only to the daemon of its own installation**, started as `node <entry>` with no
   `NODE_OPTIONS` or `DYLD_*`. A pnpm or Yarn PnP layout whose real paths do not match, or a daemon started any other
-  way, gets the passphrase instead of the panel (and so no grants and no tokens).
+  way, cannot open the approval window. Runs needing approval and token requests then exit with code 5.
 - Names, value lengths and metadata are readable by anyone who can read the 0600 vault file; values are not.
 - Anything running as you can read a running program's environment.
 - Not verified by a person yet (scripts/manual-test.sh): whether the Touch ID panel takes keyboard focus over the
@@ -292,10 +300,14 @@ CSS in `src/window/ui/` to see changes immediately; React Fast Refresh preserves
 The native host builds automatically on first use. Restart the command after Swift or daemon changes; changed
 Swift sources are rebuilt automatically. Close the window or press Ctrl-C to stop Vite, the window and its agent.
 
+`npm run dev` signs the app, helper, and activation addon ad hoc by default, so local builds need no Keychain
+signing approval. The dev helper verifies the app by its code hash. To test Team ID verification and library
+validation, set `CODESIGN_IDENTITY` to your signing certificate name.
+
 The dev vault is separate and persistent at `.tmp-dist/window-dev/`: set it up once in the window. Use
 `npm run dev -- --port 5174` for a different port, or `--home /tmp/lsdev` for another dev vault. The regular vault
-is refused in this mode. `npm run test:dev` checks Fast Refresh, CSS updates and startup/shutdown offscreen with
-temporary homes. The Vite URL needs the native bridge for app features; use the window opened by the command.
+is refused in this mode. Use the window opened by the command to review UI changes. Run `npm test` for backend
+and CLI coverage and `npm run typecheck` to check TypeScript across the project.
 
 In a second terminal in this checkout, add data to the same dev vault:
 

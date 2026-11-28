@@ -12,12 +12,14 @@
  */
 import type { BrowserWindow } from 'electron'
 import type { ApprovalUi, Presenter } from '../contracts.js'
+import type { RunAnswer, RunPresentation } from '../sheets/run-model.js'
 import type { TokenAnswer, TokenPresentation } from '../sheets/token-model.js'
 
 export const MAX_EVENTS = 5_000
 
 export interface TestHooks {
   tokenPanel?: (model: TokenPresentation) => Promise<TokenAnswer | null>
+  runPanel?: (model: RunPresentation) => Promise<RunAnswer | null>
   events: Record<string, unknown>[]
   folder: string | null
   importFile: string | null

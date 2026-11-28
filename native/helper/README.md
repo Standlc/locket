@@ -2,7 +2,7 @@
 
 The native macOS side of load-secrets: a plain Swift command-line binary (no app bundle), built with `swiftc` from
 the Command Line Tools and signed ad hoc, bundle id `com.load-secrets.helper` in its embedded Info.plist. The agent
-spawns it once per operation. It creates the Secure Enclave key, shows approval panels, opens the Electron token form, performs the
+spawns it once per operation. It creates the Secure Enclave key, presents approval panels, performs the
 ECDH behind the system Touch ID / password sheet, reads the kernel identity of the process at the other end of the
 agent's socket, streams lock and sleep events and session-root exits, and writes the pasteboard for `get --copy`. It
 never sees the vault key: Node does all the symmetric crypto.
@@ -116,11 +116,11 @@ release flavour has no pin path. The 0.4 cdhash pins (`WindowPins.swift`) are go
 
 ### `se-agree`: panels and the decision (§12.1, §12.3)
 
-For a token request, the helper starts the installed app in its dedicated `--token-panel` mode. The
-app checks its parent before opening a window. The helper verifies the running app before sending
-display text and again when accepting its answer. The private pipes carry the form model and selected
-indices and duration. Swift maps the indices back to the original request and validates the decision
-before asking for Touch ID. A source-only checkout without the Electron build uses the AppKit token form.
+For `secrets run` approvals and token requests, the helper starts the installed app in `--run-panel` or
+`--token-panel` mode. The app checks its parent before opening the React form. The helper verifies the running
+app before sending display text and again when accepting its answer. The private pipes carry the form model,
+the chosen duration and, for tokens, the indices of the selected names. Swift checks the answer against the
+original request before asking for Touch ID. A source-only checkout without the Electron build uses the AppKit forms.
 
 `panel` is required: types.ts `ApprovalPanel` or `TokenPanel`, keys exactly the types.ts field names. Validated
 before any UI (`bad_request`), in characters as Swift counts them:
@@ -139,8 +139,8 @@ before any UI (`bad_request`), in characters as Swift counts them:
 Least privilege on top of the TypeScript side's: an approval panel for an unverified requester or an agent shows no
 duration pop-up, whatever `durations` says, so its decision is always Once.
 
-Layout and wording are §12.3; the review images are `snapshots/*.png`. The duration is a pop-up menu (Duration: …):
-approval Once (preselected), 15 minutes, 1 hour, 4 hours, Until the screen locks (when offered), Custom…; token 15
+Layout and wording are §12.3; the review images are `snapshots/*.png`. Run approval is single-use, including when an older caller supplies durations.
+Write approvals and token requests offer a duration menu. Write approval offers Once (preselected), 15 minutes, 1 hour, 4 hours, Until the screen locks (when offered), Custom…; token 15
 minutes, 1 hour, 4 hours, Until this session exits, Custom…, preselected from `preselect`. Custom… shows a number field
 and a unit pop-up on the same row (approval: minutes, hours; token: minutes, hours, days), prefilled with the
 preselected duration in its largest whole unit (an approval starts at 30 minutes, a session preselection at 1 day);

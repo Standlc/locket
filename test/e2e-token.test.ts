@@ -24,7 +24,7 @@ import type { PeerIdentity } from '../src/types.js'
 import { EXIT, TOKEN_RE } from '../src/types.js'
 import { FAKE_HELPER, VALUES, buildWorld, cleanup, homeWith, sensitive } from './helpers/authz.js'
 import type { World } from './helpers/authz.js'
-import { CLAUDE_NATIVE, CLAUDE_NPM, FakeExitWatcher, FakePeerProvider, MARKER_ONLY } from './fixtures/fake-peer.js'
+import { CLAUDE_NATIVE, CLAUDE_NPM, FakeExitWatcher, FakePeerProvider, HUMAN_API, MARKER_ONLY } from './fixtures/fake-peer.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const TSX_CLI = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs')
@@ -104,6 +104,29 @@ function parseRequest(stdout: string): Record<string, string> {
 }
 
 const PRINT = ['--', process.execPath, '-e', "console.log('db=' + process.env.DB_URL); console.log('key=' + process.env.API_KEY); console.log('tok=' + (process.env.SECRETS_TOKEN ?? 'none'))"]
+
+it('a UI-approved run starts the child and masks piped output, and a timeout stops it', async () => {
+  const s = await setup(HUMAN_API)
+  const args = ['run', '--project', 'api', '--env', 'staging']
+  await fs.writeFile(s.modeFile, 'approve')
+  const print = ['--', process.execPath, '-e', `
+    const { DB_URL, API_KEY, __LOAD_SECRETS_RUN_ENV, SECRETS_TOKEN } = process.env
+    console.log([DB_URL, encodeURIComponent(DB_URL), Buffer.from(API_KEY).toString('base64'), __LOAD_SECRETS_RUN_ENV, SECRETS_TOKEN === undefined].join('|'))
+  `]
+  const masked = await secrets(s, [...args, ...print])
+  expect(masked.code).toBe(0)
+  expect(masked.stdout).toBe('[DB_URL]|[DB_URL]|[API_KEY]|staging|true\n')
+  const raw = await secrets(s, [...args, '--no-mask', ...print])
+  expect(raw.code).toBe(0)
+  const { DB_URL, API_KEY } = VALUES.api.staging
+  expect(raw.stdout).toBe([DB_URL, encodeURIComponent(DB_URL), Buffer.from(API_KEY).toString('base64'), 'staging', 'true'].join('|') + '\n')
+  await fs.writeFile(s.modeFile, 'deny:timeout')
+  const expired = await secrets(s, [...args, ...print])
+  expect(expired.code).toBe(4)
+  expect(expired.stdout).toBe('')
+  expect(expired.stderr).toContain('no answer within')
+  expect(expired.stderr).not.toMatch(/Remember for|Passphrase:/)
+}, 60_000)
 
 describe('e2e: an agent token from request to expiry (fake helper, fake peer)', () => {
   it('request → panel decision → run with SECRETS_TOKEN, masked into a pipe → another session 7 → mismatch 8 → expiry 7', async () => {

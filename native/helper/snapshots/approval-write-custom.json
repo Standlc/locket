@@ -1,19 +1,15 @@
 {
   "panel": {
     "kind": "approval",
-    "op": "run",
-    "title": "Run npm test with 3 secrets",
+    "op": "set",
+    "title": "Add PSQL_URL",
     "project": "api",
     "env": "staging",
     "names": [
-      "DATABASE_URL",
-      "STRIPE_KEY",
-      "SESSION_SECRET"
+      "PSQL_URL"
     ],
-    "missing": [
-      "SENTRY_DSN"
-    ],
-    "command": "npm test",
+    "missing": [],
+    "command": "secrets add PSQL_URL --env staging",
     "cwd": "~/code/acme/api",
     "chain": [
       {
@@ -45,7 +41,8 @@
       "until-lock",
       "custom"
     ],
-    "maxMinutes": 720
+    "maxMinutes": 720,
+    "detail": "a write grant covers adding, editing, removing and renaming secrets in api [staging]"
   },
   "state": {
     "duration": "custom",

@@ -2,7 +2,7 @@
   "panel": {
     "kind": "approval",
     "op": "run",
-    "title": "Run npm test with 3 secrets",
+    "title": "Allow npm to use 3 secrets?",
     "project": "api",
     "env": "staging",
     "names": [

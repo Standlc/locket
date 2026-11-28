@@ -110,14 +110,12 @@ npm run dev
 Vite serves the React page inside **Load Secrets — Development** with Fast Refresh and live CSS updates. The
 separate vault at `.tmp-dist/window-dev/` persists across restarts. Close the window or press Ctrl-C to stop.
 Swift and daemon edits need a restart; the launcher rebuilds changed Swift sources. Requires Node 22.12+.
-`npm run test:dev` verifies HMR inside offscreen WebKit, including preserving component state.
 
 To add a component and validate a packaged build:
 
 ```sh
 npx shadcn add separator
 npm run typecheck
-npm test -- test/window/ui.test.tsx
 npm run build:window
 bash native/window/build.sh
 ```
@@ -126,13 +124,13 @@ bash native/window/build.sh
 bundles, then updates `src/native/window-hashes.ts` and the helper's trusted window code pins. Build the helper
 after the window (`bash native/helper/build.sh`), then the CLI (`npm run build`). The dev launcher rebuilds the
 helper when its pins change. Quit and reopen Load Secrets to see a rebuilt app. The native
-test runner, `bash native/window/test.sh --no-build`, checks it offscreen in temporary homes and refreshes snapshots.
+test runner, `bash native/window/test.sh --no-build`, checks the host and bridge in temporary homes.
 
 Integration details:
 
 - Tailwind **3.4** preserves the existing Safari 15 build target. Tailwind 4 requires Safari 16.4 or newer; adopting
   it needs an explicit compatibility change. See the [Tailwind upgrade guide](https://tailwindcss.com/docs/upgrade-guide).
-- `components.json` configures the generator. Both TypeScript configs and Vitest map `@/` to `src/window/ui/`.
+- `components.json` configures the generator. The TypeScript configs map `@/` to `src/window/ui/`.
 - Utilities use the `ui-` prefix. `lib/utils.ts` configures `tailwind-merge` with the same prefix.
 - Theme variables use `--ui-*`, mapped in `tailwind.config.js`; layout aliases (`--muted`, `--accent`, etc.) derive
   from the same palette in `app.css`. Change both appearances together and check small text contrast.
@@ -149,9 +147,7 @@ Integration details:
   esbuild and Vite's dependency optimizer use this adapter; it fails the build if the pinned upstream stylesheet
   changes. Its plugin name includes a source fingerprint so Vite discards stale optimized dependencies when
   the adapter changes. When updating Radix or Sonner, review
-  these adapters and rerun the native overlay checks. Never add `unsafe-inline` or `unsafe-eval` for UI libraries.
+  these adapters and check the overlays in the dev app. Never add `unsafe-inline` or `unsafe-eval` for UI libraries.
 - Before adding overlays or other complex primitives, verify them under the host's Content Security Policy and
   focus handling in WebKit. Some libraries inject styles dynamically. Secret entry, reveal and authorization still
-  use the native bridge; installing components does not change that boundary. Test dialogs, menus and keyboard
-  paths with `test/window/parts.test.tsx` and `test/window/ui.test.tsx`; inspect the native runner's full-size and
-  compact screenshots before changing layout rules.
+  use the native bridge. Review dialogs, menus, and keyboard interaction in the dev app at full and compact sizes.

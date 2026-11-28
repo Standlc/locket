@@ -402,16 +402,10 @@ describe('run: every caller × Touch ID approve / deny / timeout (the fake helpe
       const e = expectType(await h.core.handle(runReq(kind)), 'error')
       expect([e.code, e.message]).toEqual(['denied', 'request denied'])
     })
-    const tty = callerFor(kind).tty
-    it(`${kind}: timeout → ${tty ? 'needs_unlock (the passphrase at its terminal)' : 'denied (no terminal to fall back to)'}`, async () => {
+    it(`${kind}: timeout → denied (exit 4)`, async () => {
       const h = await coreFor('deny:timeout')
-      const r = await h.core.handle(runReq(kind))
-      if (tty) {
-        expectNeedsRun(r, kind)
-      } else {
-        const e = expectType(r, 'error')
-        expect([e.code, e.message]).toEqual(['denied', 'no answer within 60 s'])
-      }
+      const e = expectType(await h.core.handle(runReq(kind)), 'error')
+      expect([e.code, e.message]).toEqual(['denied', 'no answer within 60 s'])
     })
   }
 })

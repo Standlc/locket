@@ -22,6 +22,7 @@ import type { BuildKind, Logger, PassphraseAnswer, PassphraseAsk, Presenter, She
 import { IPC, SHEET_URL } from '../contracts.js'
 import { checkAnswer } from '../sheets/model.js'
 import { hardenContents, hardenedWebPreferences, prepareSession } from './hardening.js'
+import { nextSheetHeight } from './sheet-size.js'
 import type { TestHooks } from './test-hooks.js'
 import { dialogPath } from './validate.js'
 import { backgroundColor } from './window.js'
@@ -31,24 +32,7 @@ export const SHEET_PARTITION = 'lsw-sheet'
 export const SHEET_WIDTH = 392
 const MIN_HEIGHT = 120
 const MAX_HEIGHT = 640
-/** The isolated world the sheet's height is read from (the page's own scripts cannot reach it). */
-const MEASURE_WORLD = 1001
 const SHOW_FALLBACK_MS = 1_000
-
-/**
- * Resolves with the document's height and whether the form rendered, once the height differs from `last` (at once
- * when it already does). Runs in an isolated world: it reads the DOM, never the page's JavaScript objects.
- */
-function measureScript(last: number): string {
-  return `new Promise(resolve => {
-    const el = document.documentElement
-    const now = () => ({ height: Math.ceil(el.getBoundingClientRect().height), ready: document.querySelector('form') !== null })
-    const first = now()
-    if (first.height !== ${last}) return resolve(first)
-    const ro = new ResizeObserver(() => { const n = now(); if (n.height !== ${last}) { ro.disconnect(); resolve(n) } })
-    ro.observe(el)
-  })`
-}
 
 interface OpenSheet {
   win: BrowserWindow
@@ -183,19 +167,15 @@ export class Sheets implements Presenter {
   private async fit(s: OpenSheet, show: () => void): Promise<void> {
     let last = -1
     while (!s.done && !s.win.isDestroyed()) {
-      let r: unknown
       try {
-        r = await s.win.webContents.executeJavaScriptInIsolatedWorld(MEASURE_WORLD, [{ code: measureScript(last) }])
+        last = await nextSheetHeight(s.win.webContents, last)
       } catch {
         return
       }
-      const m = r as { height?: unknown; ready?: unknown } | null
       // No resize once the renderer is condemned or gone: AppKit would lay out a view Chromium is tearing down.
       if (s.done || s.win.isDestroyed() || s.condemned() || s.win.webContents.isCrashed()) return
-      if (typeof m?.height !== 'number' || !Number.isFinite(m.height)) return
-      last = m.height
       s.win.setContentSize(SHEET_WIDTH, Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, last)))
-      if (m.ready === true) show()
+      show()
     }
   }
 

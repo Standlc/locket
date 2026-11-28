@@ -25,7 +25,8 @@ describe('release hygiene', () => {
   it('the release main process and preloads hold no test or dev marker; a test build holds them', async () => {
     const release = await buildAppCode({ mode: 'release', out: path.join(root, 'release') }) as string
     const test = await buildAppCode({ mode: 'test', out: path.join(root, 'test') }) as string
-    expect(RELEASE_CHECKED).toEqual(['main/main.mjs', 'preload/bridge.cjs', 'preload/sheet.cjs', 'preload/token.cjs'])
+    const preloads = ['preload/bridge.cjs', 'preload/sheet.cjs', 'preload/token.cjs', 'preload/run.cjs']
+    expect(RELEASE_CHECKED).toEqual(['main/main.mjs', ...preloads])
     for (const rel of RELEASE_CHECKED as string[]) {
       const text = read(release, rel)
       expect({ rel, found: (RELEASE_FORBIDDEN as string[]).filter(m => text.includes(m)) }).toEqual({ rel, found: [] })
@@ -37,7 +38,7 @@ describe('release hygiene', () => {
     for (const dir of [release, test]) {
       expect(read(dir, 'main/main.mjs')).toContain('disable_non_proxied_udp')
       expect(read(dir, 'main/main.mjs')).toContain('Page.setInterceptFileChooserDialog')
-      for (const preload of ['preload/bridge.cjs', 'preload/sheet.cjs', 'preload/token.cjs']) expect(read(dir, preload)).toContain('executeInMainWorld')
+      for (const preload of preloads) expect(read(dir, preload)).toContain('executeInMainWorld')
     }
   }, 120_000)
 

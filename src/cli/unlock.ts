@@ -9,22 +9,22 @@
  *    any other op that can need approval prints, once per client, `note: SECRETS_TOKEN is ignored here; tokens cover
  *    secrets run only` when it is set.
  * 2. Otherwise: send; while pending, after 1.5 s, one dim stderr line `waiting for approval in the load-secrets
- *    panel…` for a GUI caller without `auth` on an op that can show a panel. `needs_unlock` → take the prompt lock
+ *    panel…` for a GUI caller without `auth` on an op that can show a panel. A run that still needs approval ends
+ *    here: only the run window may ask. For other operations, `needs_unlock` → take the prompt lock
  *    (pathsFor(home).promptLock, 'wx', stale when its pid is dead or it is older than 5 min, refreshed every minute
  *    while held) and re-send with `caller.gui: false` (a covering grant may have appeared; the agent must not put its
  *    panel up a second time); still `needs_unlock` → without a TTY `no_auth_method` "cannot authenticate: no terminal
  *    for the passphrase prompt" (hint `run from an interactive shell`, exit 5).
- * 3. The header, always printed (also with `run -q`): `secrets: CMD needs N secrets from PROJECT [ENV]` (run),
- *    `secrets: reveal NAME from …` / `copy NAME from …` / `export N secrets from …` (reveal), `secrets: change NAMES in
+ * 3. Terminal headers: `secrets: reveal NAME from …` / `copy NAME from …` / `export N secrets from …` (reveal), `secrets: change NAMES in
  *    PROJECT [ENV]` (write), `secrets: OP PROJECT` (admin); then `detail` on its own line; then `requested by an AI
  *    agent: AGENT; this approval covers this request only` when an agent is in the chain, else `this approval covers
  *    this request only: WHY` when the requester is not verified.
- * 4. canGrant → askGrant (prompt/tty.ts: `Remember for PROJECT [ENV] (runs|writes)? …`, `[l]` only when untilLock).
+ * 4. canGrant → askGrant (prompt/tty.ts: `Remember for PROJECT [ENV] (writes)? …`, `[l]` only when untilLock).
  *    Then `Passphrase:` (masked), three attempts with `! wrong passphrase (N attempts left)`, then `bad_passphrase`
  *    (exit 4).
  * 5. Re-send with `auth`, `grant` (only when canGrant and not once), `project: {id}` when needs_unlock.project.id is
  *    not null (for ops with a project ref; a pinned project drops `create.project`), and `env` = needs_unlock.env for
- *    ops whose `env` selects the environment (run, get, export, set, update_entry, remove, rename, import). Release
+ *    ops whose `env` selects the environment (get, export, set, update_entry, remove, rename, import). Release
  *    the lock.
  * 6. A response with `grant` → `remembered until HH:MM for PROJECT [ENV] (KIND)  (secrets grants ls)`; a `project`
  *    response's `warnings` → one `note: …` line each. Both always printed, by send() itself unless `report: false`
@@ -397,6 +397,12 @@ export async function send(client: AgentClient, req: Request, opts: SendOptions 
   const first = await requestWithWaiting(client, req, waiting, opts.waitingAfterMs ?? WAITING_AFTER_MS)
   if (first.type !== 'needs_unlock') return finish(first)
   if (req.type === 'token_request') throw new SecretsError('internal', TOKEN_NEEDS_UNLOCK)
+  if (req.type === 'run') {
+    if (!req.caller.gui) throw new SecretsError('no_gui', 'this run needs approval on the Mac’s screen')
+    throw new SecretsError('no_auth_method', 'this run needs approval in the Load Secrets window', [
+      'secrets doctor  # check approval window availability',
+    ])
+  }
 
   const release = await acquirePromptLock(pathsFor(client.home).promptLock, {
     onWait: pid => prompter.blocked?.(pid),

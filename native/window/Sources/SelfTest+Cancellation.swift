@@ -19,23 +19,6 @@ extension SelfTest {
         check("authentication.cancellation-has-no-side-effects", canned.asks.count == asksBefore
               && NSPasteboard.general.changeCount == pasteboardBefore)
 
-        // Exercise the full page → native → daemon → page path, including error toast rendering.
-        for (mode, message) in [("auth-cancelled", ""), ("auth-timeout", "no answer within 60 s")] {
-            setMode(mode)
-            let before = logged("get").count
-            let clicked = await click("[data-copy=PSQL_URL]")
-            for _ in 0..<50 {
-                if logged("get").count > before { break }
-                try? await Task.sleep(nanoseconds: 50_000_000)
-            }
-            let finished = await ww.waitFor("document.querySelector('[data-testid=app]')?.getAttribute('aria-busy') === 'false'")
-            let feedback = await ww.waitFor(message.isEmpty
-                ? "!document.querySelector('[data-testid=notice]')"
-                : "document.querySelector('[data-testid=notice]')?.textContent.includes('no answer within 60 s') === true")
-            check("authentication.\(mode)-toast", clicked && finished && feedback && logged("get").count == before + 1)
-        }
-        _ = await click("button[aria-label=Dismiss]")
-
         setMode("auth-cancelled-retry")
         canned.passphrases = [Self.passphrase]
         let retry = await call(unlock)

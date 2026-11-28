@@ -1082,7 +1082,7 @@ window_argv "$REL" false "release: an empty serial" "[$EXE,\"-psn_\"]"
 window_argv "$REL" false "release: a serial with letters" "[$EXE,\"-psn_0x1\"]"
 for sw in --remote-debugging-port=0 --remote-debugging-pipe --inspect --inspect=0 --inspect-brk --inspect-port=0 \
   --js-flags=--allow-natives-syntax --user-data-dir=/tmp/x --enable-logging --no-sandbox --disable-web-security \
-  --dev-url --test-mode /tmp/app.js .; do
+  --dev-url --test-mode --run-panel --token-panel /tmp/app.js .; do
   window_argv "$REL" false "release: $sw" "[$EXE,$(js_str "$sw")]"
 done
 window_argv "$REL" false "release: --home ABS then --remote-debugging-port=0" "[$EXE,\"--home\",\"/h\",\"--remote-debugging-port=0\"]"
@@ -1101,6 +1101,8 @@ window_argv "$DEV" false "dev: the executable alone (the release form)" "[$DEXE]
 window_argv "$DEV" false "dev: another build directory" "[$DEXE,$(js_str "$L/other-build"),\"--home\",\"/h\"]"
 window_argv "$DEV" false "dev: a relative build directory" "[$DEXE,\"build\",\"--home\",\"/h\"]"
 window_argv "$DEV" false "dev: no --home" "[$DEXE,$BUILD_J]"
+window_argv "$DEV" false "dev: the run panel is not a vault window" "[$DEXE,$BUILD_J,\"--run-panel\"]"
+window_argv "$DEV" false "dev: the token panel is not a vault window" "[$DEXE,$BUILD_J,\"--token-panel\"]"
 window_argv "$DEV" false "dev: --home before the build directory" "[$DEXE,\"--home\",\"/h\",$BUILD_J]"
 window_argv "$DEV" false "dev: --home relative" "[$DEXE,$BUILD_J,\"--home\",\"h\"]"
 window_argv "$DEV" false "dev: a serial" "[$DEXE,$BUILD_J,\"--home\",\"/h\",\"-psn_0_1\"]"
@@ -1603,7 +1605,8 @@ const [helper, fixtures] = process.argv.slice(2);
 const ok = m => console.log(`ok   ${m}`);
 const fail = (m, d = "") => console.log(`FAIL ${m}${d ? "\n     " + d : ""}`);
 const load = n => JSON.parse(fs.readFileSync(path.join(fixtures, `${n}.json`), "utf8")).panel;
-const A = load("approval-run");
+const A = { ...load("approval-write"), durations: ["once", "minutes:15", "minutes:60", "minutes:240", "until-lock", "custom"] };
+const legacyRun = { ...load("approval-run"), durations: A.durations };
 const T = load("token-agent");
 const run = (sub, req) => {
   const p = spawnSync(helper, [sub], { input: JSON.stringify(req) });
@@ -1704,6 +1707,15 @@ const D = (name, panel, state, expected) => {
 };
 const appr = choice => ({ kind: "approval", choice });
 const mins = minutes => ({ type: "minutes", minutes });
+for (const [answer, expected] of [
+  [{ duration: "once", amount: "30", unit: "minutes" }, appr({ type: "once" })],
+  ...["minutes:15", "minutes:60", "until-lock", "custom"].map(duration => [{ duration, amount: "30", unit: "minutes" }, null]),
+]) {
+  const r = run("debug-decision", { panel: legacyRun, runAnswer: answer });
+  if (r.enabled === (expected !== null) && JSON.stringify(r.decision) === JSON.stringify(expected)) ok("Electron run approval: " + answer.duration);
+  else fail("Electron run approval: " + answer.duration, JSON.stringify(r));
+}
+D("AppKit run with legacy durations approves once", legacyRun, undefined, appr({ type: "once" }));
 D("approval initial state: Once", A, undefined, appr({ type: "once" }));
 D("approval 15 minutes", A, { duration: "minutes:15" }, appr(mins(15)));
 D("approval 1 hour", A, { duration: "minutes:60" }, appr(mins(60)));
@@ -1750,6 +1762,7 @@ D("token preselected 15 minutes", { ...T3, preselect: "minutes:15" }, undefined,
 const odd = { ...T, names: ["A‮B", "C←D", "E".repeat(1024)] };
 D("token decision names are the strings sent, whatever the display shows", odd, undefined, tok(odd.names, mins(60)));
 const refusedStates = [
+  ["a timed run approval from a legacy caller", legacyRun, { duration: "minutes:15" }],
   ["a duration the approval panel does not offer", noLock, { duration: "until-lock" }],
   ["a token option on an approval panel", A, { duration: "session" }],
   ["an approval option on a token panel", T, { duration: "once" }],

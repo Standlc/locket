@@ -183,18 +183,19 @@ unlocked explicitly, rather than opening a new approval panel for each attempted
 
 At the Mac with the Secure Enclave key enrolled (`secrets enroll-touch-id`; on a Mac without Touch ID it works with the
 login password), the agent shows the **approval panel** (what, which project and environment, the names, the command
-and directory, the requesting process chain such as `secrets ← zsh ← iTerm2`, and a duration pop-up), then the
-system sheet (Touch ID, or the login password). Over SSH, without the helper or the Secure Enclave key, or when the
-screen is locked, the passphrase is asked on the terminal instead (in the window: a native passphrase sheet); without
-a terminal there is no way to approve (exit 5). A denial, a cancelled sheet or 60 seconds without an answer ends the
-request (exit 4) and never falls back to the passphrase. Ctrl-C closes the panel.
+and directory, and any requester warnings), then the
+system sheet (Touch ID, or the login password). For `secrets run`, denial, cancellation or 60 seconds without an
+answer ends the request (exit 4). If the window is unavailable, for example over SSH, the run exits with code 5.
+Other CLI operations that support passphrase approval can prompt at the terminal when their panel is unavailable.
+Ctrl-C closes the panel.
 
 For the verified native window's initial unlock and subsequent value reads, the system authentication prompt opens
 directly: no helper Approve panel and no visible web approval overlay. Each value read uses fresh authentication.
 
 ### 6.3 User grants
 
-A user grant is created from an approval by picking a duration: **Once** (preselected: no grant), 15 minutes, 1 hour,
+Timed approvals from the `secrets run` window are deprecated. The window approves one invocation.
+Eligible write approvals offer **Once** (preselected, no grant), 15 minutes, 1 hour,
 4 hours, **Until the screen locks** (only when the lock watch runs, as in v1; 12 hours at most), or **Custom…** (1
 minute to 12 hours). A grant is scoped to (project, environment, entries): a run grant covers `run` for all entries of
 that project and environment (a `run` without `--only`) or the entries approved (`run --only`: those exact entries;
@@ -204,7 +205,7 @@ and environment. The native app instead uses its own process-bound edit session 
 User grants never cover a request whose process chain contains an AI agent (section 6.5), nor one whose process could
 not be verified (it might be an agent): those need a token or an approval per use. Then the panel offers no duration
 and says that the approval covers this request only. Without the native helper nothing can be verified, so there are
-no user grants at all: every run asks.
+no user grants at all. A CLI run that needs fresh approval exits if the helper is unavailable.
 
 Grants and tokens end at expiry, when the vault locks (screen lock, user switching, sleep when `lock_on_sleep` is on,
 `secrets lock`), when the agent daemon exits, on revoke, when their project is removed, and when their environment is
@@ -326,8 +327,8 @@ concealed pasteboard, and (new) reads the kernel-verified identity of the proces
 that need an approval, a grant or a token, and watches session roots for exit. The helper and the window app are ad-hoc signed and
 pinned by SHA-256, checked before every launch by the CLI and the agent (a launch from the Dock skips that check).
 
-Unchanged from v1 as well: over SSH (SSH variables, or a tmux session last attached over SSH) no panel or window ever
-appears on the Mac's screen and the passphrase is asked on the terminal; a daemon started from SSH exits two seconds
+Over SSH (SSH variables, or a tmux session last attached over SSH), approval windows are unavailable. Runs needing
+fresh approval and token requests exit with code 5. A daemon started from SSH exits two seconds
 after its last request while nothing is live. `get --copy` writes the pasteboard through the helper (concealed,
 transient, this Mac only), clears it after 30 seconds (`--clipboard-seconds`) unless something else was copied, falls
 back to `pbcopy`, and is refused over SSH. Copy in the window goes the same way, but the agent writes the pasteboard
@@ -603,7 +604,7 @@ $ rm .env && echo .env >> .gitignore
 ### Running
 
 ```
-$ secrets run --env staging -- npm test                      # panel: Run npm test with 8 secrets · api [staging]
+$ secrets run --env staging -- npm test                      # Allow npm to use 8 secrets? · Requested secrets from api (staging)
   → 8 secrets from api [staging] into npm test
 $ secrets run -- npm test                                    # the project's default (staging)
 $ secrets add PSQL_URL --env prod                            # a separate entry; prod follows the same rules

@@ -5,7 +5,8 @@ export interface TokenPresentation {
   title: string
   chain: string
   bound: string
-  place: string
+  project: string
+  env: string
   footer: string
   rootPath?: string
   cwd?: string

@@ -76,9 +76,9 @@ Appearance → Dark).
 
 | # | command | what to do | expected |
 |---|---|---|---|
-| A1 | `ask approval-run` | do not click anything | the panel appears centred, in front of every window, with keyboard focus (Return and Escape work without a click). Title "Run npm test with 3 secrets", `api [staging]`, the names, `no entry in staging: SENTRY_DSN` greyed, `npm test` in a box, `in ~/code/acme/api`, `secrets ← zsh ← iTerm2`, `Duration: Once` |
+| A1 | `ask approval-run` | do not click anything | the panel appears centred with keyboard focus. The title reads “Allow npm to use 3 secrets?” and the list is labelled “Requested secrets from api (staging)”. The directory appears above the full command `npm test`, and SENTRY_DSN is shown as missing. |
 | A2 | same | press Return, authenticate (Touch ID or the login password) | the system sheet shows the reason; answer `{"type":"shared",…,"decision":{"kind":"approval","choice":{"type":"once"}}}`, `unwrap OK` |
-| A3 | same | click the Duration pop-up | a pop-up **menu** (not inline options) listing Once, 15 minutes, 1 hour, 4 hours, Until the screen locks, Custom…; pick 1 hour, Approve, authenticate → `"choice":{"type":"minutes","minutes":60}` |
+| A3 | `ask approval-write-custom` | click the Duration pop-up | a pop-up **menu** (not inline options) listing Once, 15 minutes, 1 hour, 4 hours, Until the screen locks, Custom…; pick 1 hour, Approve, authenticate → `"choice":{"type":"minutes","minutes":60}` |
 | A4 | same | pick Until the screen locks, Approve | `"choice":{"type":"until-lock"}` |
 | A5 | same | pick Custom… | a number field (30) and a `minutes` pop-up appear on the same row, the field takes focus; the unit pop-up lists minutes and hours only |
 | A6 | same | Custom…, type 13, unit hours | Approve is greyed; Return does nothing; 12 hours → Approve enabled; Return, authenticate → `"minutes":720` |
@@ -97,7 +97,7 @@ Appearance → Dark).
 | A19 | `ask approval-many` | look | 8 names then `and 4 more`; the missing line ends `…LAUNCHDARKLY_SDK_KEY` |
 | A20 | `ask approval-setup` | look | `Confirm Touch ID`, no project line, no names, no pop-up |
 | A21 | `ask approval-run`, Return, then lock the screen (Ctrl-Cmd-Q) while the sheet is up | | `{"type":"error","code":"auth_failed",…}` (the system closed the sheet), not `denied` |
-| A22 | VoiceOver on (Cmd-F5), `ask approval-run`, Custom… | | the field is announced as "Custom duration, 1 minute to 12 hours" |
+| A22 | VoiceOver on (Cmd-F5), `ask approval-write`, Custom… | | the field is announced as "Custom duration, 1 minute to 12 hours" |
 
 ## B. The token panel
 
@@ -130,9 +130,9 @@ protector; uses a throwaway home, never the real vault.
 |---|---|---|
 | D1 | From Terminal: `printf '{}' \| native/helper/bin/load-secrets-helper se-agree` | `{"type":"error","code":"untrusted_launcher",…}` at once, nothing on screen |
 | D2 | `export LOAD_SECRETS_HOME=$(mktemp -d /tmp/lsXXXX)`; `secrets setup` (choose Touch ID); `secrets add X --env prod` in a scratch repo; `secrets run --env prod -- true` | the approval panel appears (the agent started by the CLI passes the check); Approve, authenticate, the command runs |
-| D3 | `secrets agent stop`; start the agent by hand with a code-injecting variable: `env -i PATH="$PATH" HOME="$HOME" LOAD_SECRETS_HOME="$LOAD_SECRETS_HOME" NODE_OPTIONS=--no-warnings node dist/agent/main.js &`; then `secrets run --env prod -- true` | no panel: the CLI asks for the passphrase (the helper refused with `untrusted_launcher`, the agent fell back to `needs_unlock`); the agent log shows the code only; `secrets agent stop` afterwards |
+| D3 | `secrets agent stop`; start the agent by hand with a code-injecting variable: `env -i PATH="$PATH" HOME="$HOME" LOAD_SECRETS_HOME="$LOAD_SECRETS_HOME" NODE_OPTIONS=--no-warnings node dist/agent/main.js &`; then `secrets run --env prod -- true` | the helper refuses with `untrusted_launcher` and the CLI exits 5 without prompting. Stop the test agent with `secrets agent stop` afterwards. |
 | D4 | From a Claude Code session in the scratch repo: `secrets request --env prod --only X --for 15m --as "manual check"` | the token panel shows `claude (PID) asks for a token`, the label as its own claim, the chain through Claude Code; Allow → the token is printed |
-| D5 | Inside tmux (`tmux new`), `secrets run --env prod -- true` | approval panel with a chain line through the tmux server (an adopted process: the chain is still verified, so the Duration pop-up is offered); `secrets doctor` shows the same chain |
+| D5 | Inside tmux (`tmux new`), `secrets run --env prod -- true` | the single-run approval window opens. `secrets doctor` shows the verified chain through the tmux server. |
 | D6 | With the token of D4 still live, quit Claude Code; then, from the terminal, `secrets grants ls` | the token is gone (ended when its session exited: the helper's `watch` reported the root's exit) |
 
 Clean up: `secrets agent stop; rm -rf "$LOAD_SECRETS_HOME"; unset LOAD_SECRETS_HOME`.

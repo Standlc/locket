@@ -2,8 +2,7 @@
  * End-to-end, the minimal v2 flow of ARCHITECTURE §18 "cli": the real CLI as a subprocess (tsx), a real auto-started
  * agent with the helper off (LOAD_SECRETS_HELPER=none, test/helpers/e2e.ts), a real git repo with a second worktree,
  * a pseudo-terminal (macOS `script`) for the /dev/tty prompts. Setup, add (the repo's project created, the missing
- * environment asked), run with masked output into a pipe, ls, rm through the default environment. Nothing is ever
- * verified without the helper, so no grant is ever offered or created: every approval is a passphrase. Tests run in
+ * environment asked), UI-only run approval with no helper, ls, rm through the default environment. Tests run in
  * order and share one vault.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
@@ -12,7 +11,7 @@ import { execFileSync } from 'node:child_process'
 import { pathsFor } from '../src/paths.js'
 import { displayPath } from '../src/scopes.js'
 import {
-  PASSPHRASE, REPO_IDENTITY, agentPid, cli, cliTty, createWorld, destroyWorld, errorText, nodePrint, pidAlive, waitFor,
+  OVER_SSH, PASSPHRASE, REPO_IDENTITY, agentPid, cli, cliTty, createWorld, destroyWorld, errorText, pidAlive, waitFor,
   type World,
 } from './helpers/e2e.js'
 
@@ -116,29 +115,16 @@ describe('e2e (helper off)', () => {
     expect(r.stdout + r.stderr).not.toContain(DB_URL)
   }, T)
 
-  it('run: the output into a pipe is masked, encodings included; --no-mask shows it; the child gets the values', async () => {
-    const print = nodePrint('process.env.DATABASE_URL + "|" + encodeURIComponent(process.env.DATABASE_URL) + "|" + Buffer.from(process.env.API_TOKEN).toString("base64") + "|" + process.env.__LOAD_SECRETS_RUN_ENV + "|" + (process.env.SECRETS_TOKEN === undefined)')
-    const r = await cliTty(w, ['run', '--env', 'staging', '--', ...print], {
-      cwd: w.repo,
-      steps: [{ expect: 'Passphrase: ', send: `${PASSPHRASE}\r` }],
-    })
-    expect(r.code).toBe(0)
-    expect(r.stdout).toBe('[DATABASE_URL]|[DATABASE_URL]|[API_TOKEN]|staging|true')
-    expect(r.stderr.split('\n')[0]).toMatch(/^secrets: node -e '.+' needs 2 secrets from app \[staging\]$/)
-    expect(r.stderr).toMatch(/^→ 2 secrets from app \[staging\] into node -e /m)
-    expect(r.pty).not.toContain('Remember for')
-    const raw = await cliTty(w, ['run', '--env', 'staging', '--no-mask', '--', ...nodePrint('process.env.DATABASE_URL')], {
-      cwd: w.repo,
-      steps: [{ expect: 'Passphrase: ', send: `${PASSPHRASE}\r` }],
-    })
-    expect(raw.code).toBe(0)
-    expect(raw.stdout).toBe(DB_URL)
-  }, T)
-
-  it('run without a terminal cannot ask for the passphrase (exit 5); no grant ever covered it', async () => {
-    const r = await cli(w, ['run', '--env', 'staging', '--', 'true'], { cwd: w.repo })
-    expect(r.code).toBe(5)
-    expect(r.stderr).toBe(errorText(NO_TERMINAL, ['run from an interactive shell']))
+  it('a run without an approval window exits without prompting or executing the child, with or without a tty', async () => {
+    const args = ['run', '--env', 'staging', '--', 'echo', 'child executed']
+    const tty = await cliTty(w, args, { cwd: w.repo, steps: [] })
+    const piped = await cli(w, args, { cwd: w.repo })
+    for (const result of [tty, piped]) {
+      expect(result.code).toBe(5)
+      expect(result.stdout).toBe('')
+      expect(result.stderr).toContain(OVER_SSH ? 'approval on the Mac’s screen' : 'approval in the Load Secrets window')
+    }
+    expect(tty.pty).not.toMatch(/Remember for|Passphrase:/)
     const g = await cli(w, ['grants', 'ls'], { cwd: w.repo })
     expect(g.code).toBe(0)
     expect(g.stderr).toBe('no grants or tokens\n')
@@ -261,13 +247,10 @@ describe('e2e (helper off)', () => {
     git('worktree', 'add', '-q', '--detach', worktree)
     const nested = `${worktree}/packages/api`
     await fs.mkdir(nested, { recursive: true })
-    const run = await cliTty(w, ['run', '--', ...nodePrint('process.env.PENDING')], {
-      cwd: nested,
-      steps: [{ expect: 'Passphrase: ', send: `${PASSPHRASE}\r` }],
-    })
-    expect(run.code).toBe(0)
-    expect(run.stdout).toBe('[PENDING]')
-    expect(run.stderr).toContain('future [prod]')
+    const listing = await cli(w, ['ls'], { cwd: nested })
+    expect(listing.code).toBe(0)
+    expect(listing.stdout).toContain('future')
+    expect(listing.stdout).toContain('PENDING')
   }, T)
 
   it('doctor shows this process as unverified (no helper) and the agent lists', async () => {

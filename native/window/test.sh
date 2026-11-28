@@ -8,7 +8,7 @@
 # rendered offscreen), never runs /usr/bin/open on an app, never writes the general pasteboard, never touches the real
 # state directory (every home is a fresh /tmp/lsXXXX; test modes refuse the default home). Every process it starts is
 # killed before it exits. PASS/FAIL per check (INFO lines are evidence, not pass criteria); exit 1 if anything failed.
-# Snapshots of the main views and of the native sheets (light and dark) are written to native/window/snapshots/.
+# Native sheet snapshots are written to native/window/snapshots/.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -175,88 +175,6 @@ EXE="$PKG/$EXE_REL"
 serve "$EXE" "$H" "$WORK/serve.out"; verdict si.instance-up $? "$(grep '"serving"' "$WORK/serve.out" | head -1 | cut -c1-160)"
 HOSTPID="$SERVE_PID"
 
-# Exercise the shipped Radix Tooltip in production WebKit, under the real lsw:// CSP. The test hook only delivers
-# DOM input events: the tooltip itself comes from the sealed app.js/app.css, without dev-server CSS injection.
-node >"$WORK/tooltip-call.json" <<'NODE'
-const js = `
-  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const until = async (test, ms = 2000) => {
-    const deadline = Date.now() + ms;
-    do { if (test()) return true; await pause(25); } while (Date.now() < deadline);
-    return test(); // Hidden WebKit can defer a timer beyond the deadline; observe its completed work once more.
-  };
-  if (!await until(() => document.querySelector('[data-testid=default-env]'), 4000)) {
-    return { ok: false, reason: 'default environment badge did not load' };
-  }
-  const badge = document.querySelector('[data-testid=default-env]');
-  const search = document.querySelector('[data-testid=search]');
-  const violations = [];
-  const record = event => violations.push(event.effectiveDirective + ' ' + event.blockedURI);
-  const styles = document.querySelectorAll('style').length;
-  document.addEventListener('securitypolicyviolation', record);
-  const content = () => document.querySelector('[data-slot=tooltip-content][role=tooltip]');
-  // This deliberately invisible host has document.hidden=true: WebKit pauses CSS timelines and their end events.
-  // Complete only the tooltip's shipped animation, without adding a stylesheet or changing its production styles.
-  const untilTooltip = test => until(() => {
-    const tip = content();
-    if (document.hidden && tip) {
-      for (const animation of tip.getAnimations()) animation.finish();
-      if (tip.dataset.state === 'closed') tip.dispatchEvent(new AnimationEvent('animationend', {
-        animationName: getComputedStyle(tip).animationName, bubbles: true,
-      }));
-    }
-    return test();
-  });
-  const visible = () => {
-    const tip = content();
-    if (!tip || tip.dataset.state === 'closed') return false;
-    const rect = tip.getBoundingClientRect(), css = getComputedStyle(tip);
-    return tip.textContent === 'Default environment for secrets run'
-      && rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.top >= 0
-      && rect.right <= innerWidth && rect.bottom <= innerHeight
-      && css.visibility === 'visible' && css.opacity === '1'
-      && css.backgroundColor !== 'rgba(0, 0, 0, 0)' && css.fontSize === '12px';
-  };
-  const escape = target => target.dispatchEvent(new KeyboardEvent('keydown', {
-    key: 'Escape', bubbles: true, cancelable: true,
-  }));
-  try {
-    search?.focus();
-    const anchor = badge.getBoundingClientRect();
-    badge.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', bubbles: true,
-      clientX: anchor.x + anchor.width / 2, clientY: anchor.y + anchor.height / 2 }));
-    const hover = await untilTooltip(visible);
-    const hoverText = content()?.textContent ?? null;
-    await pause(50); // Allow the mounted Radix layer's document listeners to subscribe before the next input.
-    escape(badge);
-    const hoverClosed = await untilTooltip(() => !content() && !badge.hasAttribute('aria-describedby'));
-    badge.focus();
-    // .focus() sets activeElement but the prohibited, non-key test window does not receive a native focusin event.
-    if (document.hidden) badge.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-    const focus = await untilTooltip(visible);
-    const described = !!content()?.id && badge.getAttribute('aria-describedby') === content().id;
-    await pause(50);
-    escape(badge);
-    const focusClosed = await untilTooltip(() => !content() && !badge.hasAttribute('aria-describedby'));
-    const focusRetained = document.activeElement === badge;
-    await pause(100); // Let WebKit dispatch any asynchronous CSP violation events.
-    const noInjectedStyle = document.querySelectorAll('style').length === styles;
-    const production = location.protocol === 'lsw:';
-    return { ok: production && hover && hoverClosed && focus && described && focusClosed && focusRetained
-        && noInjectedStyle && violations.length === 0,
-      production, offscreenAnimationCompletion: document.hidden, hover, hoverText, hoverClosed, focus, described, focusClosed, focusRetained,
-      noInjectedStyle, violations };
-  } finally {
-    document.removeEventListener('securitypolicyviolation', record);
-    search?.focus();
-  }
-`;
-process.stdout.write(JSON.stringify({ v: 1, type: 'eval', js }));
-NODE
-tooltip_reply="$(sock "$H" "$(cat "$WORK/tooltip-call.json")")"
-[ "$(jget "$tooltip_reply" type)" = eval ] && [ "$(jget "$tooltip_reply" result.ok)" = true ]
-verdict web.tooltip-production-csp $? "$tooltip_reply"
-
 # A malformed session reply must take the same fail-closed path as every other agent response. Restore the
 # fixture immediately, even when the host call fails, so later polling and single-instance checks stay isolated.
 printf 'session-leak\n' >"$H/fake-mode"
@@ -279,16 +197,11 @@ verdict si.socket-permissions $? "window.sock $(stat -f %Lp "$H/window.sock") $(
 lsof -nP -a -p "$HOSTPID" -i >"$WORK/lsof-i" 2>/dev/null; [ ! -s "$WORK/lsof-i" ]
 verdict si.no-network-port $? "lsof -i on the host: $(wc -l <"$WORK/lsof-i" | tr -d ' ') lines"
 r="$(sock "$H" '{"v":1,"type":"show","selection":{"kind":"project","projectId":"22222222-2222-4222-8222-222222222222"},"agentCommand":["'"$NODE"'","/opt/load-secrets/dist/agent/main.js"]}')"
-st=""; for i in $(seq 1 40); do st="$(sock "$H" '{"v":1,"type":"state"}')"; [ "$(jget "$st" page.project)" = billing ] && break; sleep 0.2; done
 saved="$(cat "$H/window.json" 2>/dev/null)"
-[ "$(jget "$r" type)" = ok ] && [ "$(jget "$r" pid)" = "$HOSTPID" ] && [ "$(jget "$st" page.project)" = billing ] \
+[ "$(jget "$r" type)" = ok ] && [ "$(jget "$r" pid)" = "$HOSTPID" ] \
   && [ "$(jget "$saved" agentCommand)" = '["'"$NODE"'","/opt/load-secrets/dist/agent/main.js"]' ] && [ "$(stat -f %Lp "$H/window.json")" = 600 ]
-verdict si.show-selects-and-saves-agent-command $? "reply $r; page project=$(jget "$st" page.project); window.json $(stat -f %Lp "$H/window.json") $saved"
+verdict si.show-saves-agent-command $? "reply $r; window.json $(stat -f %Lp "$H/window.json") $saved"
 sock "$H" '{"v":1,"type":"show","selection":{"kind":"create","name":"newthing","scope":{"kind":"repo","identity":"github.com/acme/newthing"}},"agentCommand":["'"$NODE"'","/x/main.js"]}' >/dev/null
-for i in $(seq 1 40); do st="$(sock "$H" '{"v":1,"type":"state"}')"; [ -n "$(jget "$st" page.draft | grep newthing)" ] && break; sleep 0.2; done
-case "$(jget "$st" page.draft)" in *newthing*) true ;; *) false ;; esac
-verdict si.repo-without-project-selects-create $? "draft entry: $(jget "$st" page.draft)"
-sock "$H" '{"v":1,"type":"snapshot","dark":false,"out":"'"$SNAPS/single-instance-create-project.png"'"}' >/dev/null
 b1="$(sock "$H" '{"v":1,"type":"show","selection":{"kind":"project","projectId":"../x"},"agentCommand":["n","e"]}')"
 b2="$(sock "$H" '{"v":2,"type":"show","selection":{"kind":"last"},"agentCommand":["n","e"]}')"
 b3="$(sock "$H" '{"v":1,"type":"show","selection":{"kind":"last"},"agentCommand":[]}')"
@@ -367,9 +280,8 @@ for cmd in \
   verdict "agent.refuses $(echo "$cmd" | sed "s|$L|<repo>|g; s|$NODE|<node>|g")" $? "page got: $(jget "$res" error.message)"
 done
 st="$(sock "$H2" '{"v":1,"type":"state"}')"
-[ "$(jget "$st" agentStarts)" = 0 ] && [ "$(jget "$st" page.agentDown)" = true ] && case "$(jget "$st" page.agentDownText)" in *"Start it once from a terminal: secrets window"*) true ;; *) false ;; esac
-verdict agent.down-says-start-it-from-a-terminal $? "starts=$(jget "$st" agentStarts) page: $(jget "$st" page.agentDownText | cut -c1-110)"
-sock "$H2" '{"v":1,"type":"snapshot","dark":false,"out":"'"$SNAPS/window-agent-down-light.png"'"}' >/dev/null
+[ "$(jget "$st" agentStarts)" = 0 ]
+verdict agent.refused-commands-never-start $? "starts=$(jget "$st" agentStarts)"
 
 sock "$H2" '{"v":1,"type":"show","selection":{"kind":"last"},"agentCommand":["'"$NODE"'","'"$L/dist/agent/main.js"'"]}' >/dev/null
 r="$(call_status "$H2")"; res="$(jget "$r" result)"

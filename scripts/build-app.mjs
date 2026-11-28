@@ -68,8 +68,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
-  ADDON_ID, APP_ID, APP_NAME, EXPECTED_FUSES, HELPER_APPS, HELPER_ID, NODE_ID, NODE_VERSION, ROOT,
-  cdhashOf, expectedCode, isMachO, readPlist, walk,
+  ADDON_ID, APP_ID, APP_NAME, EXPECTED_FUSES, HELPER_ID, NODE_ID, NODE_VERSION, ROOT,
+  cdhashOf, electronSigningTargets, expectedCode, isMachO, readPlist, walk,
 } from './verify-app.mjs'
 
 /** SHA-256 of the official tarballs (https://nodejs.org/dist/v24.22.3/SHASUMS256.txt). */
@@ -429,24 +429,10 @@ async function fuseAndSign(src, app, arch, identity, adHoc) {
   // Electron's code: hardened with a Team ID only (see the header).
   const signElectron = (file, extra = {}) => sign(file, { runtime: !adHoc, ...extra })
   const contents = path.join(app, 'Contents')
-  const frameworks = path.join(contents, 'Frameworks')
   const covered = new Set()
-  // Everything inside each framework, deepest first, then the framework itself.
-  for (const fw of fs.readdirSync(frameworks).filter(n => n.endsWith('.framework')).sort()) {
-    const fwDir = path.join(frameworks, fw)
-    const main = `Versions/A/${fw.slice(0, -'.framework'.length)}`
-    const inner = walk(fwDir).filter(e => e.kind === 'file' && isMachO(e.abs) && e.rel !== main)
-    for (const e of inner.sort((a, b) => b.rel.split('/').length - a.rel.split('/').length)) {
-      signElectron(e.abs)
-      covered.add(path.relative(app, e.abs))
-    }
-    signElectron(fwDir)
-    covered.add(path.relative(app, path.join(fwDir, main)))
-  }
-  for (const s of HELPER_APPS) {
-    const helperApp = path.join(frameworks, `Load Secrets Helper${s}.app`)
-    signElectron(helperApp, { entitlements: ENTITLEMENTS.app })
-    covered.add(path.relative(app, path.join(helperApp, 'Contents', 'MacOS', `Load Secrets Helper${s}`)))
+  for (const { file, executable } of electronSigningTargets(app, 'Load Secrets Helper')) {
+    signElectron(file, file.endsWith('.app') ? { entitlements: ENTITLEMENTS.app } : {})
+    covered.add(path.relative(app, executable))
   }
   sign(path.join(contents, 'Helpers', 'node'), { identifier: NODE_ID, entitlements: ENTITLEMENTS.node[arch] })
   sign(path.join(contents, 'Helpers', 'load-secrets-helper'), { identifier: HELPER_ID })

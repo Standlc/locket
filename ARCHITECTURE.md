@@ -67,8 +67,7 @@ at version 0.4.0 with `"files": ["bin", "app"]`; `.gitignore` gains `native/wind
 Dependencies (cli edits package.json and runs `npm install` once; exact versions pinned, current at build time):
 runtime stays `commander`, `picocolors`, `picomatch`, `zod`. `react` moves to devDependencies (the window UI is
 bundled at build time; no Node code imports React). Added devDependencies: `react-dom` (same version as `react`,
-19.2.9), `@types/react-dom` (matching `@types/react`), `esbuild` (0.28.2, the version the window spike used), `jsdom`,
-`@testing-library/react`. The published
+19.2.9), `@types/react-dom` (matching `@types/react`) and `esbuild` (0.28.2, the version the window spike used). The published
 package keeps no install scripts in its runtime dependency tree. Version 0.4.0 everywhere.
 
 `tsconfig.json` excludes `src/window/ui/**`; `src/window/ui/tsconfig.json` (lib ES2022 + DOM, `types: ["node"]` for
@@ -520,7 +519,7 @@ user's grants.
 |---|---|---|---|
 | `status`, `shutdown`, `list`, `describe_dir`, `grants_list`, `grant_revoke`, `lock` | always (`auth` ignored) | — | — |
 | `run` with `token` | that token only: §9.5 | — | — (never a panel) |
-| `run` | a live **run grant** for (project, env) covering every injected entry ('all', or its id in `entryIds`), when the requester is grant-eligible | run grant (project, env, `only` ? the injected entries : 'all') | approval set when grant-eligible, else `[]` |
+| `run` | a live **run grant** for (project, env) covering every injected entry ('all', or its id in `entryIds`), when the requester is grant-eligible | none from the CLI (the protocol still accepts an explicit passphrase and grant choice) | `[]` (this run only) |
 | `get`, `export` | never | — | `[]` |
 | `set`, `import` (creating nothing), `update_entry` (same environment), `remove`, `rename` | a live **write grant** for (project, env), when the requester is grant-eligible | write grant (project, env) | approval set when grant-eligible, else `[]` |
 | `set`, `import` with `create.project` or `create.env` taking effect | never | write grant (project, env) | approval set when grant-eligible, else `[]` |
@@ -555,11 +554,11 @@ For every op that goes through authorization, after full validation:
    signal. (The Secure Enclave key's `.userPresence` accepts Touch ID or, on a Mac without Touch ID, the login
    password.) `shared` → `tryShared` → `unlock(K)`; the decision's `choice` replaces the client's `grant` (validated
    the same way; ignored when `canGrant` is false). `denied` → `error denied` ("request denied" / "authentication
-   cancelled" / "no answer within 60 s"), audit `denied` with detail = why, except `timeout` with `caller.tty`, which
-   goes to step 4. Any helper error (`untrusted_launcher` included, §12.1), crash, malformed answer or a shared secret
+   cancelled" / "no answer within 60 s"), audit `denied` with detail = why. A timeout on an operation other than
+   `run` with `caller.tty` goes to step 4. Any helper error (`untrusted_launcher` included, §12.1), crash, malformed answer or a shared secret
    that does not open the protector → logged, step 4.
-4. `needs_unlock` (protocol.ts), nothing else happens. The client asks for the passphrase on its terminal (the window:
-   its native passphrase sheet).
+4. `needs_unlock` (protocol.ts). The CLI ends a run with exit 5 before starting the child. For operations that
+   support passphrase approval, the CLI prompts in the terminal and the app uses its native passphrase sheet.
 
 `token_request` never reaches step 4 (§9.5).
 
@@ -876,7 +875,13 @@ timeout, a malformed answer or a crash is `internal`); every field validated by 
 
 ### 12.3 Panel text
 
-Approval panel, top to bottom: the `title` (bold); `PROJECT [ENV]`; the names (8, then `and N more`) and, greyed,
+For a GUI run approval, the helper launches the signed Electron app with `--run-panel`. The React form shows
+the working directory, command, a `Requested secrets from PROJECT (ENV)` label, the resolved and missing names, and any
+requester warnings. Long lists scroll. Timed run-window approvals are deprecated. Both the Electron and AppKit
+run panels approve one invocation. Token requests have their own duration selector. Source-only checkouts
+without an Electron build use the AppKit form.
+
+AppKit approval panel, top to bottom: the `title` (bold); `PROJECT [ENV]`; the names (8, then `and N more`) and, greyed,
 `no entry in ENV: …`; the command in monospace and `in CWD`; `detail`; the chain line (`chainText`); when
 `!verified`: `This process could not be verified (WHY). This approval covers this request only.` instead of the chain
 line; when `agent`: `Requested by an AI agent (NAME). This approval covers this request only.`; the duration pop-up
@@ -884,7 +889,7 @@ when `durations` is non-empty (Once, 15 minutes, 1 hour, 4 hours, Until the scre
 Custom… shows a number field and a minutes/hours pop-up, Approve disabled while it is outside 1..maxMinutes); buttons
 Deny (Escape) and Approve (Return). Input is ignored for 0.35 s after it appears.
 
-Titles: run `Run CMD with N secret(s)`; get `Reveal NAME` / `Copy NAME`; export `Export N secrets`; entry writes
+Titles: run `Allow PROGRAM to use N secret(s)?` (the executable's basename); get `Reveal NAME` / `Copy NAME`; export `Export N secrets`; entry writes
 `Change secrets` (`Add NAME`, `Edit NAME`, `Remove NAME`, `Rename A to B`, `Import N secrets` when one op); admin ops
 `Change PROJECT` / `Change load-secrets settings` / `Migrate the vault`; setup `Confirm Touch ID`.
 
@@ -918,18 +923,18 @@ auto-starts (never a request carrying `auth`). A newer agent, or one whose versi
    answer to a request with a token is `internal` "the agent asked for approval of a token request"; nothing is
    prompted. Return the response (errors go through `expect()` and exit 7 or 8).
 2. Otherwise v1: send; while pending, after 1.5 s, one dim stderr line `waiting for approval in the load-secrets
-   panel…` for a GUI caller without `auth` on an op that can show a panel. `needs_unlock` → take the prompt lock
+   panel…` for a GUI caller without `auth` on an op that can show a panel. On `needs_unlock`, a run exits with
+   code 5 before taking the prompt lock. Other requests that support passphrase approval take the prompt lock
    (v1), re-send with `caller.gui: false`; still `needs_unlock` → no TTY → `no_auth_method` "cannot authenticate: no
    terminal for the passphrase prompt" (hint `run from an interactive shell`), exit 5.
-3. Header, always printed (also with `run -q`), from the needs_unlock fields:
-   - run: `secrets: CMD needs N secret(s) from PROJECT [ENV]`
+3. Terminal prompt headers come from the `needs_unlock` fields:
    - reveal: `secrets: reveal NAME from PROJECT [ENV]` / `copy NAME …` / `export N secrets from PROJECT [ENV]`
    - write: `secrets: change NAMES in PROJECT [ENV]`
    - admin: `secrets: OP` plus ` PROJECT` when there is one
    then `detail` on its own line, then when `agent`: `requested by an AI agent: AGENT; this approval covers this
    request only`, else when `!verified`: `this approval covers this request only: WHYUNVERIFIED`.
-4. `canGrant` → `Remember for PROJECT [ENV] (KIND)? [o]nce  [f] 15 min  [h] 1 hour  [4] 4 hours  [l] until lock (max
-   12h)  [c] custom  (Enter = once)`, KIND `runs` or `writes`, without `[l] …` when `untilLock` is false; `c` asks
+4. `canGrant` → `Remember for PROJECT [ENV] (writes)? [o]nce  [f] 15 min  [h] 1 hour  [4] 4 hours  [l] until lock (max
+   12h)  [c] custom  (Enter = once)`, without `[l] …` when `untilLock` is false; `c` asks
    `Minutes (1-720): ` until an integer in range (three tries, then `cancelled`). Then `Passphrase:` (masked), three
    attempts (`! wrong passphrase (N attempts left)`), then exit 4.
 5. Re-send with `auth`, `grant` (only when canGrant and not once), `project: {id}` when needs_unlock.project.id is not
@@ -1086,7 +1091,7 @@ is unchanged. The launcher saves the source agent command, rebuilds changed Swif
 Vite, the dev window and its agent when the window closes or the command is interrupted. `npm run dev:cli` runs
 the CLI from source using the same default dev home (shared in `scripts/dev-paths.mjs`); an explicit
 `LOAD_SECRETS_HOME` overrides it. The CLI launcher prints the selected path to stderr and preserves argv, stdin
-and exit codes. `npm run test:dev` validates actual WebKit HMR offscreen in temporary homes.
+and exit codes.
 
 Shared UI primitives use shadcn/ui (owned React source), Radix Slot and Lucide icons. Tailwind 3.4 + PostCSS build
 the CSS in both dev and production, retaining the Safari 15 target; utilities and theme variables use `ui-` /
@@ -1378,9 +1383,7 @@ Owners write the tests for their files; `npm run typecheck` and `npm test` pass 
   gone (`gone`).
 - **window**: `native/window/test.sh` (the spike's non-interactive checks, ported, against a fake daemon: scheme and
   CSP, navigation, the bridge's refusals and the response filter, single-instance races and a stale socket, socket
-  permissions, no network port, nothing persisted under ~/Library); jsdom component tests with a fake bridge
-  (selection, the draft project and draft tab flows, + New project with choose_folder, tabs, Sessions, error and
-  cancelled replies, no value ever in the DOM or in a message to the UI); `launch.test.ts` (findWindow pinning on
+  permissions, no network port, nothing persisted under ~/Library); `launch.test.ts` (findWindow pinning on
   temporary bundles, show to a fake host on window.sock, the opened/focused paths with `open` replaced by a fake);
   nothing is shown.
 - **integration**: `test/e2e-token.test.ts`, the fake helper and the fake peer through the real CLI against the real

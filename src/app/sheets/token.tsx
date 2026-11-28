@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Checkbox } from '@/components/ui/checkbox'
+import { ConsentDuration, ConsentFooter, ConsentHeading } from './consent-form.js'
 import { durations, validAnswer } from './token-model.js'
 import type { TokenPanelHost, TokenPresentation } from './token-model.js'
 
@@ -11,54 +11,39 @@ declare global {
 
 export function TokenForm({ model, host }: { model: TokenPresentation; host: TokenPanelHost }) {
   const [checked, setChecked] = useState(() => model.names.map(() => true))
-  const [duration, setDuration] = useState(model.duration)
-  const [amount, setAmount] = useState(model.amount)
-  const [unit, setUnit] = useState(model.unit)
-  const answer = { selected: checked.flatMap((on, i) => on ? [i] : []), duration, amount, unit }
+  const [duration, setDuration] = useState({ duration: model.duration, amount: model.amount, unit: model.unit })
+  const answer = { selected: checked.flatMap((on, i) => on ? [i] : []), ...duration }
   const valid = validAnswer(answer, model.names.length)
-  return <form className="sheet ui-flex ui-flex-col ui-gap-3 ui-p-5 ui-break-words" onSubmit={e => {
+  return <form className="sheet form ui-p-5 ui-break-words" onSubmit={e => {
     e.preventDefault()
     if (valid) host.submit(answer)
   }}>
-    <h1 className="sheet-title ui-m-0 ui-text-base ui-font-semibold">{model.title}</h1>
-    {model.noAgent && <p className="ui-m-0">{model.noAgent}</p>}
-    {model.label && <p className="muted ui-m-0">{model.label}</p>}
-    <div className="ui-grid ui-gap-1">
-      <p className="ui-m-0 ui-font-mono ui-text-xs">{model.chain}</p>
-      <p className="ui-m-0">{model.bound}</p>
-      {model.rootPath && <p className="muted ui-m-0 ui-font-mono ui-text-xs">{model.rootPath}</p>}
-    </div>
-    <fieldset className="ui-min-w-0 ui-m-0 ui-border-0 ui-border-t ui-border-solid ui-border-border ui-p-0">
-      <legend className="ui-font-semibold">{model.place}</legend>
-      {model.cwd && <p className="muted ui-my-1">{model.cwd}</p>}
-      <div className="ui-max-h-44 ui-overflow-y-auto ui-py-1">
-        {model.names.map((name, i) => <label key={i} className="ui-flex ui-items-center ui-gap-2 ui-py-0.5 ui-font-mono">
-          <input type="checkbox" checked={checked[i]} onChange={e => {
-            const on = e.currentTarget.checked
-            setChecked(current => current.map((v, j) => i === j ? on : v))
-          }} />{name}
-        </label>)}
-      </div>
+    <ConsentHeading title={model.title} project={model.project} env={model.env}>
+      {model.noAgent && <p className="muted">{model.noAgent}</p>}
+    </ConsentHeading>
+    <fieldset className="field">
+      <legend className="ui-w-full">
+        <span className="ui-flex ui-items-baseline ui-justify-between ui-gap-2">
+          Secrets <span className="muted ui-text-[11px] ui-font-normal">{answer.selected.length} of {model.names.length} selected</span>
+        </span>
+      </legend>
+      <ul className="plain-list ui-max-h-40 ui-overflow-y-auto ui-rounded-lg ui-bg-[hsl(var(--ui-control-tint))] ui-p-1">
+        {model.names.map((name, i) => <li key={i} className="ui-relative ui-flex ui-items-center ui-rounded hover:ui-bg-foreground/5">
+          <Checkbox id={`token-secret-${i}`} className="ui-absolute ui-left-2" checked={checked[i]}
+            onCheckedChange={on => setChecked(current => current.map((v, j) => i === j ? on === true : v))} />
+          <label htmlFor={`token-secret-${i}`} className="mono ui-min-w-0 ui-flex-1 ui-py-1.5 ui-pl-8 ui-pr-2">{name}</label>
+        </li>)}
+      </ul>
     </fieldset>
-    <div className="ui-flex ui-items-center ui-gap-2">
-      <label htmlFor="token-duration">Duration</label>
-      <select id="token-duration" value={duration} onChange={e => setDuration(e.target.value)}>
-        {durations.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-    </div>
-    {duration === 'custom' && <div className="ui-flex ui-items-center ui-gap-2">
-      <Input className="ui-w-20" aria-label="Custom duration" inputMode="numeric" maxLength={6}
-        value={amount} onChange={e => setAmount(e.target.value)} />
-      <select aria-label="Duration unit" value={unit} onChange={e => setUnit(e.target.value)}>
-        {['minutes', 'hours', 'days'].map(u => <option key={u}>{u}</option>)}
-      </select>
-      <span className="muted">Up to 30 days</span>
-    </div>}
-    <p className="muted ui-m-0">{model.footer}</p>
-    <div className="ui-flex ui-justify-end ui-gap-2">
-      <Button type="button" variant="ghost-muted" onClick={() => host.cancel()}>Deny</Button>
-      <Button type="submit" autoFocus disabled={!valid}>Allow</Button>
-    </div>
+    <ConsentDuration value={duration} onChange={setDuration} options={durations} units={['minutes', 'hours', 'days']} limit="Up to 30 days" />
+    <ConsentFooter approve="Allow" valid={valid} onDeny={() => host.cancel()}>
+      {model.label && <p className="session-line">{model.label}</p>}
+      <p className="session-line">{model.bound}</p>
+      <p className="session-line muted mono">{model.chain}</p>
+      {model.rootPath && <p className="session-line muted mono">{model.rootPath}</p>}
+      {model.cwd && <p className="session-line muted mono">{model.cwd}</p>}
+      <p className="session-line muted">{model.footer}</p>
+    </ConsentFooter>
   </form>
 }
 

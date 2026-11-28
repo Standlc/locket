@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error a plain .mjs script without declarations
-import { checkOptions, codesignArgs, launchEnv, markerCurrent, markerEntry, nativeEnv, parseArgs, parseCDHash, prepareDevHome, samePath, signingIdentity } from '../../scripts/dev-app.mjs'
+import { checkOptions, devSigningCommands, launchEnv, markerCurrent, markerEntry, nativeEnv, parseArgs, parseCDHash, prepareDevHome, samePath, signingIdentity } from '../../scripts/dev-app.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
 
@@ -176,25 +176,16 @@ describe('the native builds follow the dev app identity', () => {
 })
 
 describe('signingIdentity', () => {
-  it('CODESIGN_IDENTITY, else the first Apple Development or Developer ID Application identity, else ad hoc', () => {
-    const saved = process.env['CODESIGN_IDENTITY']
-    delete process.env['CODESIGN_IDENTITY']
-    try {
-      const listing = [
-        '  1) 1111111111111111111111111111111111111111 "Mac Developer: Old (AAAAAAAAAA)"',
-        '  2) ABCDEF0123456789ABCDEF0123456789ABCDEF01 "Apple Development: Me (TEAM123456)"',
-        '  3) 2222222222222222222222222222222222222222 "Developer ID Application: Me (TEAM123456)"',
-        '     3 valid identities found',
-      ].join('\n')
-      expect(signingIdentity(() => listing)).toEqual({ id: 'ABCDEF0123456789ABCDEF0123456789ABCDEF01', label: 'Apple Development: Me (TEAM123456)', adhoc: false })
-      expect(signingIdentity(() => '     0 valid identities found\n')).toEqual({ id: '-', label: 'ad hoc', adhoc: true })
-      expect(signingIdentity(() => { throw new Error('no security') })).toEqual({ id: '-', label: 'ad hoc', adhoc: true })
-      process.env['CODESIGN_IDENTITY'] = 'Developer ID Application: X (Y)'
-      expect(signingIdentity(() => listing)).toEqual({ id: 'Developer ID Application: X (Y)', label: 'Developer ID Application: X (Y)', adhoc: false })
-    } finally {
-      if (saved === undefined) delete process.env['CODESIGN_IDENTITY']
-      else process.env['CODESIGN_IDENTITY'] = saved
-    }
+  it('signs ad hoc by default and when explicitly requested', () => {
+    const adhoc = { id: '-', label: 'ad hoc', adhoc: true }
+    expect(signingIdentity({})).toEqual(adhoc)
+    expect(signingIdentity({ CODESIGN_IDENTITY: '' })).toEqual(adhoc)
+    expect(signingIdentity({ CODESIGN_IDENTITY: '-' })).toEqual(adhoc)
+  })
+
+  it('uses a certificate when explicitly selected', () => {
+    const id = 'Developer ID Application: X (Y)'
+    expect(signingIdentity({ CODESIGN_IDENTITY: id })).toEqual({ id, label: id, adhoc: false })
   })
 })
 
@@ -209,18 +200,30 @@ describe('launchEnv', () => {
   })
 })
 
-describe('codesignArgs', () => {
-  const devApp = path.join(ROOT, '.tmp-dist', 'electron-dev', 'Load Secrets Dev.app')
+describe('dev app signing', () => {
   const entitlements = (name: string): unknown => JSON.parse(spawnSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(ROOT, 'packaging', 'entitlements', name)], { encoding: 'utf8' }).stdout)
 
-  it('always hardens: app.plist with an identity, app-dev-adhoc.plist ad hoc (no library validation: an ad hoc Electron cannot load its framework under it)', () => {
-    const withId = codesignArgs({ id: 'ABCDEF0123456789', label: 'Apple Development: x', adhoc: false }) as string[]
-    expect(withId).toEqual(['--force', '--deep', '--options', 'runtime', '--entitlements', path.join(ROOT, 'packaging', 'entitlements', 'app.plist'),
-      '--sign', 'ABCDEF0123456789', devApp])
-    const adhoc = codesignArgs({ id: '-', label: 'ad hoc', adhoc: true }) as string[]
-    expect(adhoc).toEqual(['--force', '--deep', '--options', 'runtime', '--entitlements', path.join(ROOT, 'packaging', 'entitlements', 'app-dev-adhoc.plist'),
-      '--sign', '-', devApp])
-  })
+  it.each([['Apple Development: Test', 'app.plist'], ['-', 'app-dev-adhoc.plist']])(
+    'signs libffmpeg before sealing its framework and applies app entitlements for %s', (id, plist) => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-devsign-'))
+      try {
+        const app = path.join(tmp, 'Load Secrets Dev.app')
+        const frameworks = path.join(app, 'Contents', 'Frameworks')
+        const framework = path.join(frameworks, 'Electron Framework.framework')
+        const lib = path.join(framework, 'Versions/A/Libraries/libffmpeg.dylib')
+        fs.mkdirSync(path.dirname(lib), { recursive: true })
+        fs.writeFileSync(lib, Buffer.from('cffaedfe', 'hex')) // Thin Mach-O header.
+        const commands: string[][] = [...devSigningCommands({ id, adhoc: id === '-' }, app)]
+        const args = ['--force', '--options', 'runtime', '--sign', id]
+        const appArgs = [...args, '--entitlements', path.join(ROOT, 'packaging', 'entitlements', plist)]
+        expect(commands.slice(0, 2)).toEqual([[...args, lib], [...args, framework]])
+        expect(commands).toContainEqual([...appArgs, path.join(frameworks, 'Electron Helper (Renderer).app')])
+        expect(commands.at(-1)).toEqual([...appArgs, app])
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true })
+      }
+    },
+  )
 
   it("app-dev-adhoc.plist is exactly allow-jit and disable-library-validation, the set the dev helper's pin requires; app.plist allow-jit only", () => {
     expect(entitlements('app-dev-adhoc.plist')).toEqual({ 'com.apple.security.cs.allow-jit': true, 'com.apple.security.cs.disable-library-validation': true })

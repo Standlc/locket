@@ -1,9 +1,9 @@
 import AppKit
 import Security
 
-/// Called by Electron before it opens a token window. Only a real se-agree of this installation can
+/// Called by Electron before it opens a consent window. Only a real se-agree of this installation can
 /// start the genuine panel. The verifier checks its installation path, argv and running signature.
-enum TokenPanelLauncher {
+enum ConsentPanelLauncher {
     private static func helperRequirement(at path: String) -> SecRequirement? {
         if let team = CodeSigning.team {
             return CodeSigning.requirement(identifier: "com.load-secrets.helper", team: team)
@@ -62,8 +62,41 @@ struct TokenPanelAnswer: Decodable {
     }
 }
 
+struct RunPanelAnswer: Decodable {
+    let duration: String
+
+    func decision(for run: ApprovalModel) -> JSONValue? {
+        guard run.op == "run", duration == "once" else { return nil }
+        return Decision.once
+    }
+}
+
+private struct RunPresentation: Encodable {
+    let title: String
+    let project: String?, env: String?, command: String?, cwd: String?, detail: String?
+    let chain: String?, unverified: String?, agent: String?
+    let names: [String], missing: [String], durations: [String]
+    let maxMinutes: Int
+
+    init(_ run: ApprovalModel) {
+        title = run.title
+        project = run.project
+        env = run.env
+        names = run.names
+        missing = run.missing
+        command = run.commandLine
+        cwd = run.cwd.isEmpty ? nil : run.cwd
+        detail = run.detail
+        chain = run.chainLine
+        unverified = run.unverifiedLine
+        agent = run.agentLine
+        durations = run.durations.map(\.rawValue)
+        maxMinutes = run.maxMinutes
+    }
+}
+
 private struct TokenPresentation: Encodable {
-    let title: String, chain: String, bound: String, place: String, footer: String
+    let title: String, chain: String, bound: String, project: String, env: String, footer: String
     let rootPath: String?, cwd: String?, label: String?, noAgent: String?
     let names: [String]
     let duration: String, amount: String, unit: String
@@ -73,7 +106,8 @@ private struct TokenPresentation: Encodable {
         title = token.title
         chain = token.chainLine
         bound = token.boundLine
-        place = token.placeLine
+        project = token.project
+        env = token.env
         footer = TokenModel.footer
         rootPath = token.rootPath
         cwd = token.cwdLine
@@ -87,18 +121,32 @@ private struct TokenPresentation: Encodable {
 }
 
 @MainActor
-final class ElectronTokenPanel {
+final class ElectronConsentPanel {
     private let child = Process()
     private let input = Pipe()
     private let output = Pipe()
     private let candidate: WindowTrust.Candidate
-    private let token: TokenModel
+    private let mode: WindowTrust.PanelMode
+    private let presentation: any Encodable
+    private let readDecision: (Data) throws -> JSONValue?
     private var delivered = false
     private var identity: WindowTrust.Process?
     private var onDecision: ((Result<PanelForm.Outcome, HelperError>) -> Void)?
 
     /// A source-only CLI checkout without the Electron build can still show the AppKit panel.
-    init?(token: TokenModel) {
+    init?(model: PanelModel) {
+        switch model {
+        case .token(let token):
+            mode = .token
+            presentation = TokenPresentation(token)
+            readDecision = { try JSONDecoder().decode(TokenPanelAnswer.self, from: $0).decision(for: token) }
+        case .approval(let run) where run.op == "run":
+            mode = .run
+            presentation = RunPresentation(run)
+            readDecision = { try JSONDecoder().decode(RunPanelAnswer.self, from: $0).decision(for: run) }
+        case .approval:
+            return nil
+        }
         guard let path = PeerIdentity.path(getpid()), let real = LauncherCheck.realPath(path),
               let candidate = WindowTrust.candidates(helper: real).first else { return nil }
         if case .development(let build) = candidate.form,
@@ -106,13 +154,12 @@ final class ElectronTokenPanel {
             return nil
         }
         self.candidate = candidate
-        self.token = token
     }
 
     func show(_ callback: @escaping (Result<PanelForm.Outcome, HelperError>) -> Void) {
         onDecision = callback
         child.executableURL = URL(fileURLWithPath: candidate.executable)
-        child.arguments = WindowTrust.tokenPanelArguments(candidate.form)
+        child.arguments = mode.arguments(candidate.form)
         child.standardInput = input
         child.standardOutput = output
         child.standardError = FileHandle.nullDevice
@@ -123,7 +170,7 @@ final class ElectronTokenPanel {
         do {
             try child.run()
             identity = try WindowTrust.Process(PeerIdentity.info(child.processIdentifier))
-        } catch { failed("could not start the token window"); return }
+        } catch { failed("could not start the consent window"); return }
 
         let reader = output.fileHandleForReading
         Task.detached { [weak self] in
@@ -139,31 +186,30 @@ final class ElectronTokenPanel {
                     await self?.received(line)
                 }
             }
-            await self?.failed("the token window closed before answering")
+            await self?.failed("the consent window closed before answering")
         }
     }
 
     private func received(_ line: Data) {
         guard onDecision != nil else { return }
-        guard let identity, WindowTrust.attestsTokenPanel(identity) else {
-            finish(.failure(HelperError(.untrustedLauncher, "could not verify the token window")))
+        guard let identity, WindowTrust.attestsPanel(identity, mode: mode) else {
+            finish(.failure(HelperError(.untrustedLauncher, "could not verify the consent window")))
             return
         }
         if !delivered {
-            guard line == Data("ready".utf8), var data = try? JSONEncoder().encode(TokenPresentation(token))
-            else { failed("the token window could not receive its form"); return }
+            guard line == Data("ready".utf8), var data = try? JSONEncoder().encode(presentation)
+            else { failed("the consent window could not receive its form"); return }
             delivered = true
             data.append(10)
             let writer = input.fileHandleForWriting
             // A large list can fill a pipe. Keep the main thread free to cancel or time out.
             Task.detached { [weak self, data] in
-                do { try writer.write(contentsOf: data) } catch { await self?.failed("the token window disconnected") }
+                do { try writer.write(contentsOf: data) } catch { await self?.failed("the consent window disconnected") }
             }
             return
         }
         if line == Data("null".utf8) { finish(.success(.deny)); return }
-        guard let answer = try? JSONDecoder().decode(TokenPanelAnswer.self, from: line),
-              let decision = answer.decision(for: token) else { failed("invalid token window answer"); return }
+        guard let decision = try? readDecision(line) else { failed("invalid consent window answer"); return }
         finish(.success(.approve(decision)))
     }
 

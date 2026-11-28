@@ -193,7 +193,8 @@ textarea { resize: vertical; }
 .tab-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-radius: 12px; outline-offset: 5px; }
 
 /* Secret list. */
-.secrets-table { border: 0; border-radius: 12px; background: hsl(var(--ui-popover)); }
+.secrets-table, .run-approval .command { border-radius: 12px; }
+.secrets-table { border: 0; background: hsl(var(--ui-popover)); }
 .entry { display: grid; grid-template-columns: minmax(0, max-content) minmax(114px, 1fr) 24px; align-items: center; gap: 8px; padding: 0; }
 .entries { list-style: none; margin: 0; padding: 0 12px; }
 .entry { min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
@@ -364,6 +365,10 @@ details[open] > .settings-summary::after { transform: rotate(-90deg); }
 .hero-footnote { color: var(--muted); font-size: 11px; }
 .command-card { width: 100%; text-align: left; background: var(--field); padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
 .command { display: block; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Reserve the native window controls and keep the top edge draggable when a long request scrolls. */
+.run-approval::before { content: ""; display: block; position: sticky; top: 0; z-index: 1; height: 28px; background: hsl(var(--ui-popover)); app-region: drag; }
+.run-approval :is(.command, .secrets-table) { background-color: hsl(var(--ui-control-tint)); }
+.run-approval .entry + .entry { border-color: var(--ui-button-outline-border); }
 .empty-state { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 40px 24px; gap: 12px; }
 .empty-state h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
 .empty-state > p { color: var(--muted); font-size: 12px; line-height: 1.8; max-width: 380px; }

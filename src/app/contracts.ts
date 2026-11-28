@@ -20,6 +20,7 @@ export const APP_ORIGIN = 'lsw://app'
 export const START_URL = 'lsw://app/index.html'
 export const SHEET_URL = 'lsw://app/sheet.html'
 export const TOKEN_PANEL_URL = 'lsw://app/token.html'
+export const RUN_PANEL_URL = 'lsw://app/run.html'
 
 /** Everything from our origin only; nothing inline, no eval, no network, no frames, no forms, no workers. */
 export const APP_CSP = [
@@ -48,6 +49,8 @@ export const APP_FILES: Readonly<Record<string, string>> = {
   '/sheet.js': 'text/javascript; charset=utf-8',
   '/token.html': 'text/html; charset=utf-8',
   '/token.js': 'text/javascript; charset=utf-8',
+  '/run.html': 'text/html; charset=utf-8',
+  '/run.js': 'text/javascript; charset=utf-8',
 }
 
 /**
@@ -75,6 +78,8 @@ export function parseDevUrl(raw: string): { url: string; origin: string } | null
 export const IPC = {
   tokenAsk: 'token:ask',
   tokenDone: 'token:done',
+  runAsk: 'run:ask',
+  runDone: 'run:done',
   /** preload → main, sendSync at preload start: a fresh documentId for this page load (or null when refused). */
   hello: 'secrets:hello',
   /** preload → main, invoke: one BridgeCall with the documentId added; resolves to a BridgeReply. */

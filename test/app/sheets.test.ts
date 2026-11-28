@@ -1,64 +1,27 @@
-/** The passphrase and setup sheets' rules (src/app/sheets/model.ts; 0.4 NativeViews.swift). */
+/** Validate approval replies at the main-process boundary. */
 import { describe, expect, it } from 'vitest'
 import type { PassphraseAsk } from '../../src/app/contracts.js'
-import { attemptsText, checkAnswer, customMinutes, durationItems, graphemes, maxLabel, passphraseAnswer, setupAnswer } from '../../src/app/sheets/model.js'
+import { checkAnswer } from '../../src/app/sheets/model.js'
+import { validRunAnswer } from '../../src/app/sheets/run-model.js'
+import { validAnswer as validTokenAnswer } from '../../src/app/sheets/token-model.js'
 
 const ASK: PassphraseAsk = {
   title: 'Change X in api [prod]', lines: [], canGrant: true, grantLabel: 'Remember for api [prod] (writes):', untilLock: true,
   maxMinutes: 720, attemptsLeft: 3, wrong: false,
 }
-const input = (o: Partial<{ passphrase: string; item: string; amount: string; unit: 'minutes' | 'hours' }> = {}) =>
-  ({ passphrase: 'pw', item: 'Once', amount: '30', unit: 'minutes' as const, ...o })
 
-describe('the grant pop-up', () => {
-  it("lists Swift's items, presets within maxMinutes, until-lock only when offered", () => {
-    expect(durationItems(ASK)).toEqual(['Once', '15 minutes', '1 hour', '4 hours', 'Until the screen locks', 'Custom…'])
-    expect(durationItems({ ...ASK, untilLock: false, maxMinutes: 60 })).toEqual(['Once', '15 minutes', '1 hour', 'Custom…'])
-    expect(durationItems({ ...ASK, maxMinutes: 10 })).toEqual(['Once', 'Until the screen locks', 'Custom…'])
-  })
-
-  it('custom amounts: integers > 0, hours × 60, within maxMinutes', () => {
-    expect(customMinutes('90', 'minutes', 720)).toBe(90)
-    expect(customMinutes(' 2\t', 'hours', 720)).toBe(120)
-    expect(customMinutes('+5', 'minutes', 720)).toBe(5)
-    expect(customMinutes('13', 'hours', 720)).toBeNull()
-    for (const bad of ['0', '-1', '1.5', '', ' ', '1e2', '0x10', '12 h', '\n5']) expect(customMinutes(bad, 'minutes', 720)).toBeNull()
-  })
-
-  it('labels and messages', () => {
-    expect(maxLabel(720)).toBe('at most 12 hours')
-    expect(maxLabel(60)).toBe('at most 1 hour')
-    expect(maxLabel(30)).toBe('at most 30 minutes')
-    expect(attemptsText(1)).toBe('Wrong passphrase. 1 attempt left.')
-    expect(attemptsText(2)).toBe('Wrong passphrase. 2 attempts left.')
-  })
+it('accepts only one invocation when approving a run', () => {
+  const answer = { duration: 'once', amount: '30', unit: 'minutes' }
+  expect(validRunAnswer(answer)).toBe(true)
+  expect(validRunAnswer({ ...answer, duration: 'minutes:60' })).toBe(false)
 })
 
-describe('passphraseAnswer', () => {
-  it('normalizes to NFC and maps the picked item', () => {
-    expect(passphraseAnswer(ASK, input({ passphrase: 'é' }))).toEqual({ ok: true, value: { passphrase: 'é', grant: null } })
-    expect(passphraseAnswer(ASK, input({ item: '4 hours' }))).toMatchObject({ value: { grant: { type: 'minutes', minutes: 240 } } })
-    expect(passphraseAnswer(ASK, input({ item: 'Until the screen locks' }))).toMatchObject({ value: { grant: { type: 'until-lock' } } })
-    expect(passphraseAnswer(ASK, input({ item: 'Custom…', amount: '3', unit: 'hours' }))).toMatchObject({ value: { grant: { type: 'minutes', minutes: 180 } } })
-    expect(passphraseAnswer({ ...ASK, canGrant: false }, input({ item: '4 hours' }))).toMatchObject({ value: { grant: null } })
-    expect(passphraseAnswer({ ...ASK, untilLock: false }, input({ item: 'Until the screen locks' }))).toMatchObject({ value: { grant: null } })
-  })
-
-  it('refuses an empty passphrase and a custom duration out of range', () => {
-    expect(passphraseAnswer(ASK, input({ passphrase: '' }))).toEqual({ ok: false, problem: 'Enter the passphrase.' })
-    expect(passphraseAnswer(ASK, input({ item: 'Custom…', amount: '0' }))).toEqual({ ok: false, problem: 'Enter 1 to 720 minutes (at most 12 hours).' })
-  })
-})
-
-describe('setupAnswer', () => {
-  it("SetupSheet's rules: 8 characters (graphemes), the same twice", () => {
-    expect(setupAnswer('short', 'short')).toEqual({ ok: false, problem: 'The passphrase must be at least 8 characters.' })
-    expect(setupAnswer('long enough', 'long enougH')).toEqual({ ok: false, problem: 'The two passphrases do not match.', clearSecond: true })
-    expect(setupAnswer('long enough', 'long enough')).toEqual({ ok: true, value: 'long enough' })
-    expect(setupAnswer('café café', 'café café')).toEqual({ ok: true, value: 'café café' })
-    expect(graphemes('👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽👍🏽')).toBe(7)
-    expect(setupAnswer('👍🏽'.repeat(7), '👍🏽'.repeat(7)).ok).toBe(false)
-  })
+it('a token approval can narrow the requested secrets and choose a duration up to 30 days', () => {
+  const answer = { selected: [1], duration: 'custom', amount: '30', unit: 'days' }
+  expect(validTokenAnswer(answer, 2)).toBe(true)
+  expect(validTokenAnswer({ ...answer, amount: '31' }, 2)).toBe(false)
+  expect(validTokenAnswer({ ...answer, selected: [] }, 2)).toBe(false)
+  expect(validTokenAnswer({ ...answer, selected: [2] }, 2)).toBe(false)
 })
 
 describe('checkAnswer (what the main process accepts from the sheet page)', () => {

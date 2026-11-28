@@ -14,7 +14,7 @@ import { createAgentCore } from '../src/agent/server.js'
 import { pathsFor } from '../src/paths.js'
 import { SCRYPT_TEST } from '../src/crypto/index.js'
 import type { ApprovalPanel, ChainItem, TokenPanel, VaultFile } from '../src/types.js'
-import { DEFAULT_SETTINGS, TOKEN_RE, UNTIL_LOCK_MAX_MS, exitCodeFor } from '../src/types.js'
+import { DEFAULT_SETTINGS, TOKEN_RE, exitCodeFor } from '../src/types.js'
 import {
   FAKE_HELPER, PW, T0, V, VALUES, WRITTEN, WRONG_PW, b64, buildWorld, callerFor, cleanup, expectError, expectType, harness,
   homeWith, human, makeRunGrant, makeToken, rq, sensitive, unb64,
@@ -129,7 +129,7 @@ describe('Touch ID enrolment (setup, protector_enroll, protector_remove)', () =>
 // ---------------------------------------------------------------------------
 
 describe('the approval panel v2 (§9.2, §12.3)', () => {
-  it('a person: panel with title, names, command, cwd, chain and every duration; the reason names the command', async () => {
+  it('a person: panel with title, names, command, cwd and chain for a single run; the reason names the command', async () => {
     const h = await harness(world, { helper: true, mode: 'approve' })
     const r = expectType(await h.core.handle(run()), 'run')
     expect(r.outcome).toBe('prompt')
@@ -138,26 +138,33 @@ describe('the approval panel v2 (§9.2, §12.3)', () => {
     expect(a.request!.reason).toBe('unlock 3 secrets from api [staging] for npm test')
     expect(a.request!.timeout_s).toBe(60)
     expect(a.request!.panel).toEqual({
-      kind: 'approval', op: 'run', title: 'Run npm test with 3 secrets', project: 'api', env: 'staging',
+      kind: 'approval', op: 'run', title: 'Allow npm to use 3 secrets?', project: 'api', env: 'staging',
       names: ['API_KEY', 'DB_URL', 'STRIPE_KEY'], missing: [], command: 'npm test', cwd: '/work/api', chain: HUMAN_CHAIN,
-      verified: true, agent: null, durations: ALL_DURATIONS, maxMinutes: 720,
+      verified: true, agent: null, durations: [], maxMinutes: 720,
     })
     expect(h.audits.at(-1)).toMatchObject({ op: 'run', outcome: 'prompt' })
     expect(expectType(await h.core.handle({ type: 'status', v: V }), 'status').unlocked).toBe(false)
   })
 
-  it("the panel's choice becomes the grant (and replaces the client's): 1 hour, until the screen locks", async () => {
-    const h = await harness(world, { helper: true, mode: 'approve:minutes:60' })
-    const r = expectType(await h.core.handle(run({ grant: { type: 'minutes', minutes: 480 } })), 'run')
-    expect(r.grant).toMatchObject({ kind: 'run', until: 'time', expires_at: T0 + 3_600_000, names: 'all' })
-    expect(expectType(await h.core.handle(run()), 'run').outcome).toBe('grant')
-    const n = (await agrees(h)).length
-    expect(n).toBe(1)
-    const h2 = await harness(world, { helper: true, mode: 'approve:until-lock' })
-    const r2 = expectType(await h2.core.handle(run({ only: ['DB_URL'] })), 'run')
-    expect(r2.grant).toMatchObject({ until: 'lock', expires_at: T0 + UNTIL_LOCK_MAX_MS, names: ['DB_URL'] })
-    const h3 = await harness(world, { helper: true, mode: 'approve:once' })
-    expect(expectType(await h3.core.handle(run({ grant: { type: 'minutes', minutes: 60 } })), 'run').grant).toBeUndefined()
+  it('uses the executable name and counts only available secrets in the run title', async () => {
+    const h = await harness(world, { helper: true, mode: 'approve' })
+    const caller = human({ command: ['/opt/tools/my app', '--check'] })
+    expectType(await h.core.handle(run({ env: 'prod', only: ['DB_URL', 'STRIPE_KEY'] }, caller)), 'run')
+    expect(await lastPanel<ApprovalPanel>(h)).toMatchObject({
+      title: 'Allow my app to use 1 secret?', command: "'/opt/tools/my app' --check",
+      names: ['DB_URL'], missing: ['STRIPE_KEY'], project: 'api', env: 'prod',
+    })
+  })
+
+  it.each(['approve:minutes:60', 'approve:until-lock'])('a run panel approves once even with a legacy %s reply', async mode => {
+    const h = await harness(world, { helper: true, mode })
+    for (let i = 0; i < 2; i++) {
+      const r = expectType(await h.core.handle(run({ grant: { type: 'minutes', minutes: 480 } })), 'run')
+      expect(r.outcome).toBe('prompt')
+      expect(r.grant).toBeUndefined()
+    }
+    expect(await agrees(h)).toHaveLength(2)
+    expect(h.core.grantCount).toBe(0)
   })
 
   it('an AI agent: the panel names it and offers no duration; a duration answered anyway creates nothing', async () => {
@@ -209,7 +216,7 @@ describe('the approval panel v2 (§9.2, §12.3)', () => {
     }
   })
 
-  it('denials: request denied / authentication cancelled / no answer, audited denied with why; a timeout at a terminal falls back to the passphrase', async () => {
+  it('denials: request denied / authentication cancelled / no answer, audited denied with why; a run timeout at a terminal is also final', async () => {
     const h = await harness(world, { helper: true, mode: 'deny:user' })
     expect(expectError(await h.core.handle(run()), 'denied', 'request denied')).not.toHaveProperty('cancelled')
     expect(exitCodeFor('denied')).toBe(4)
@@ -217,8 +224,9 @@ describe('the approval panel v2 (§9.2, §12.3)', () => {
     expect(expectError(await h.core.handle(run()), 'denied', 'authentication cancelled')).toHaveProperty('cancelled', true)
     await mode(h, 'deny:timeout')
     expect(expectError(await h.core.handle(run({}, human({ tty: false }))), 'denied', 'no answer within 60 s')).not.toHaveProperty('cancelled')
-    expect(expectType(await h.core.handle(run()), 'needs_unlock').canGrant).toBe(true)
-    expect(h.audits.map(a => [a.outcome, a.detail])).toEqual([['denied', 'user'], ['denied', 'cancelled'], ['denied', 'timeout']])
+    expectError(await h.core.handle(run()), 'denied', 'no answer within 60 s')
+    expect(h.audits.map(a => a.detail)).toEqual(['user', 'cancelled', 'timeout', 'timeout'])
+    expect(h.audits.every(a => a.outcome === 'denied')).toBe(true)
     expect(h.core.grantCount).toBe(0)
   })
 
@@ -245,7 +253,7 @@ describe('the approval panel v2 (§9.2, §12.3)', () => {
 
   it('until lock is offered only while the lock watch is ready; an until-lock answered anyway grants nothing', async () => {
     const h = await harness(world, { helper: true, mode: 'approve:until-lock', extraEnv: { FAKE_HELPER_OVERRIDES: JSON.stringify({ watch: 'hang' }) }, agent: { watchReadyMs: 100 } })
-    const r = expectType(await h.core.handle(run()), 'run')
+    const r = expectType(await h.core.handle(rq('set', { name: 'NEW_KEY', value: b64(WRITTEN.NEW_VALUE) }, human())), 'project')
     expect(r.grant).toBeUndefined()
     expect((await lastPanel<ApprovalPanel>(h)).durations).toEqual(['once', 'minutes:15', 'minutes:60', 'minutes:240', 'custom'])
   })
@@ -628,8 +636,7 @@ describe('session roots and lock events through the helper\'s watch (§8.2, §9.
       for (const ev of ['screen_locked', 'session_resigned', 'will_sleep']) {
         const h = await harness(world, { helper: true, extraEnv: { FAKE_HELPER_EVENTS: events } })
         const token = await makeToken(h, 'claude', { minutes: 'session' })
-        await mode(h, 'approve:minutes:60')
-        await h.core.handle(run())
+        await makeRunGrant(h.core)
         expect(h.core.grantCount).toBe(1)
         await waitFor(async () => expectType(await h.core.handle({ type: 'status', v: V }), 'status').watch === 'ready', 'the watch')
         await fs.appendFile(events, 'screen_unlocked\ndid_wake\n')

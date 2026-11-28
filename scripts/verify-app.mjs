@@ -102,8 +102,8 @@ export const EXPECTED_FUSES = Object.freeze({
 
 /** What app.asar holds (scripts/build-app-code.mjs), as @electron/asar lists it. */
 export const ASAR_FILES = Object.freeze([
-  '/main', '/main/main.mjs', '/package.json', '/preload', '/preload/bridge.cjs', '/preload/sheet.cjs', '/preload/token.cjs',
-  '/web', '/web/app.css', '/web/app.js', '/web/index.html', '/web/sheet.html', '/web/sheet.js', '/web/token.html', '/web/token.js',
+  '/main', '/main/main.mjs', '/package.json', '/preload', '/preload/bridge.cjs', '/preload/run.cjs', '/preload/sheet.cjs', '/preload/token.cjs',
+  '/web', '/web/app.css', '/web/app.js', '/web/index.html', '/web/run.html', '/web/run.js', '/web/sheet.html', '/web/sheet.js', '/web/token.html', '/web/token.js',
 ])
 
 /** Info.plist's LSEnvironment (packaging/Info.plist): Electron's MallocNanoZone=0, and no compile cache in main. */
@@ -150,6 +150,25 @@ export function walk(dir) {
   }
   visit('')
   return out
+}
+
+/** Nested signing targets inside out. Signing a bundle also signs its main executable. */
+export function* electronSigningTargets(app, helperName) {
+  const frameworks = path.join(app, 'Contents', 'Frameworks')
+  for (const name of fs.readdirSync(frameworks).filter(name => name.endsWith('.framework')).sort()) {
+    const file = path.join(frameworks, name)
+    const main = `Versions/A/${path.basename(name, '.framework')}`
+    const inner = walk(file).filter(e => e.kind === 'file' && e.rel !== main && isMachO(e.abs))
+    for (const e of inner.sort((a, b) => b.rel.split('/').length - a.rel.split('/').length)) {
+      yield { file: e.abs, executable: e.abs }
+    }
+    yield { file, executable: path.join(file, main) }
+  }
+  for (const suffix of HELPER_APPS) {
+    const name = helperName + suffix
+    const file = path.join(frameworks, name + '.app')
+    yield { file, executable: path.join(file, 'Contents', 'MacOS', name) }
+  }
 }
 
 /** The signature of `file` as codesign reports it: identifier, flags, team, ad hoc, entitlements (an object). */

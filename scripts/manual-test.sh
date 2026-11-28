@@ -266,27 +266,26 @@ if part 2 "the approval panel from the terminal"; then
   setup_vault
   cd "$REPO" || exit 1
   show secrets lock
-  step "run: the approval panel and its Duration pop-up"
-  todo "look at the panel, then click the Duration pop-up, pick 1 hour, Approve, authenticate"
-  expect "panel: \"Run sh with 1 secret\", manual-api [prod], DEMO_TOKEN, the command in a box, the chain secrets ← zsh ← <terminal>" \
-         "Duration is a pop-up MENU: Once, 15 minutes, 1 hour, 4 hours, Until the screen locks, Custom…" \
-         "after approval: child sees DEMO_TOKEN=demo-token-value-0123456789, then \"remembered until HH:MM for manual-api [prod] (runs)\""
+  step "approve one run"
+  todo "check the command, directory and secret name in the approval window, then approve and authenticate"
+  expect "Allow sh to use 1 secret? and Requested secrets from manual-api (prod), with DEMO_TOKEN listed" \
+         "after approval the child prints child sees DEMO_TOKEN=demo-token-value-0123456789"
   pause "Run?"
   show secrets run --env prod -- sh -c 'echo "child sees DEMO_TOKEN=$DEMO_TOKEN"'
-  verdict "approval panel, duration pop-up, remembered grant"
+  verdict "single-run approval"
 
-  step "the grant covers the next run; masking into a pipe"
-  expect "no panel; the piped output reads child sees DEMO_TOKEN=[DEMO_TOKEN]"
+  step "approve the next run and check masking into a pipe"
+  expect "the approval window opens again, then the piped output reads child sees DEMO_TOKEN=[DEMO_TOKEN]"
   pause "Run?"
   show secrets run --env prod -- sh -c 'echo "child sees DEMO_TOKEN=$DEMO_TOKEN"' | cat
-  verdict "grant covers; output masked in a pipe"
+  verdict "second approval and masked output"
 
-  step "Custom… and Until the screen locks"
+  step "custom duration for a write"
   show secrets lock
   todo "pick Custom…, type 13 with unit hours (Approve greyed), then 2 hours, Approve" "afterwards: secrets grants ls"
   expect "Custom… shows a number field and a minutes/hours pop-up on the same row; 13 hours is refused; 2 hours works"
   pause "Run?"
-  show secrets run --env staging -- true
+  printf 'demo-staging-value-0123456789' | show secrets edit DEMO_TOKEN --env staging
   show secrets grants ls
   verdict "Custom… duration limits"
 
@@ -302,14 +301,14 @@ if part 2 "the approval panel from the terminal"; then
   show secrets get DEMO_TOKEN --env prod --copy
   verdict "copy and clear"
 
-  step "deny, and the timeout falls back to the passphrase"
+  step "denial and timeout both end the run"
   show secrets lock
-  todo "first run: press Escape on the panel" "second run: leave the panel alone for 60 s, then type your passphrase in this terminal"
-  expect "Escape: error denied, exit 4" "timeout: the panel closes, this terminal asks for the passphrase, the run works"
+  todo "press Escape in the first window" "leave the second window alone for 60 s"
+  expect "both runs exit 4 without printing CHILD_STARTED or asking for input in the terminal"
   pause "Run?"
-  show secrets run --env prod -- true
-  show secrets run --env prod -- true
-  verdict "deny exit 4; timeout falls back to the passphrase"
+  show secrets run --env prod -- echo CHILD_STARTED
+  show secrets run --env prod -- echo CHILD_STARTED
+  verdict "denial and timeout both stop the child from starting"
 fi
 
 # =================================================================================================================
@@ -490,14 +489,14 @@ console.log(Buffer.concat([d.update(ct.subarray(0, 32)), d.final()]).equals(b(w.
     verdict "$1"
   }
   say "Compare with native/helper/snapshots/*.png (light) and *-dark.png."
-  a A1 approval-run "do not click anything" "centred, in front, keyboard focus; 'Run npm test with 3 secrets', api [staging], the names, SENTRY_DSN greyed as missing, npm test in a box, the chain, Duration: Once"
+  a A1 approval-run "do not click anything" "Allow npm to use 3 secrets? and Requested secrets from api (staging), SENTRY_DSN shown as missing, npm test in a box"
   a A2 approval-run "press Return, authenticate" "decision approval/once, unwrap OK"
-  a A3 approval-run "open the Duration pop-up, pick 1 hour, Approve" "a pop-up MENU (Once, 15 minutes, 1 hour, 4 hours, Until the screen locks, Custom…); choice minutes 60"
-  a A4 approval-run "pick Until the screen locks, Approve" "choice until-lock"
-  a A6 approval-run "Custom…, 13 hours (Approve greyed, Return does nothing), then 12 hours, Return" "minutes 720"
-  a A7 approval-run "Custom…, type 1.5, then empty, then 0" "Approve greyed each time; then Escape"
+  a A3 approval-write-custom "open the Duration pop-up, pick 1 hour, Approve" "a pop-up MENU (Once, 15 minutes, 1 hour, 4 hours, Until the screen locks, Custom…); choice minutes 60"
+  a A4 approval-write-custom "pick Until the screen locks, Approve" "choice until-lock"
+  a A6 approval-write-custom "Custom…, 13 hours (Approve greyed, Return does nothing), then 12 hours, Return" "minutes 720"
+  a A7 approval-write-custom "Custom…, type 1.5, then empty, then 0" "Approve greyed each time; then Escape"
   a A8 approval-run "press Escape" "denied/user, no sheet"
-  a A9 approval-run "Custom…, click into the field, Escape" "denied/user"
+  a A9 approval-write-custom "Custom…, click into the field, Escape" "denied/user"
   a A11 approval-run "hold Return as the panel appears, for 3 s; release; press Return again" "nothing approved while held (0.35 s guard, auto-repeat ignored); the later Return approves"
   a A13 approval-run "Return, then Cancel in the sheet" "denied/cancelled"
   a A14 approval-run "do nothing for 10 s" "the panel closes, denied/timeout" 10
@@ -505,7 +504,7 @@ console.log(Buffer.concat([d.update(ct.subarray(0, 32)), d.final()]).equals(b(w.
   a A17 approval-agent "look" "chain through claude (4242); orange 'Requested by an AI agent (claude (4242)). This approval covers this request only.'; no pop-up"
   a A20 approval-setup "look" "Confirm Touch ID; no project, names or pop-up"
   a A21 approval-run "Return, then lock the screen while the sheet is up; unlock" "error auth_failed (the system closed the sheet), not denied"
-  a A22 approval-run "VoiceOver on (Cmd-F5), Custom…; VoiceOver off" "the field is announced 'Custom duration, 1 minute to 12 hours'"
+  a A22 approval-write-custom "VoiceOver on (Cmd-F5), Custom…; VoiceOver off" "the field is announced 'Custom duration, 1 minute to 12 hours'"
   a B1 token-agent "look" "'claude (4242) asks for a token'; the label as its own claim; Bound to claude (4242) …; two ticked boxes; Duration: 1 hour; focus without a click"
   a B3 token-agent "untick STRIPE_KEY, Allow" "names [PSQL_URL]"
   a B4 token-agent "untick both (Allow greyed, Return does nothing), tick one, Allow" "that one name"
@@ -533,7 +532,7 @@ if part 7 "the launcher check from a real agent (MANUAL-v2 D)"; then
   step "D3: an agent started with NODE_OPTIONS gets no panel"
   show secrets agent stop
   todo "this starts the agent by hand with NODE_OPTIONS=--no-warnings, then runs secrets run"
-  expect "no panel: this terminal asks for the passphrase (the helper refused untrusted_launcher; the agent fell back)"
+  expect "the helper refuses the untrusted launcher and the run exits 5 without prompting"
   pause "Run?"
   env -i PATH="$PATH" HOME="$HOME" LOAD_SECRETS_HOME="$TEST_HOME" NODE_OPTIONS=--no-warnings \
     node --import "file://$ROOT/node_modules/tsx/dist/loader.mjs" "$ROOT/src/agent/main.ts" >>"$TEST_HOME/agent.log" 2>&1 &
@@ -541,10 +540,10 @@ if part 7 "the launcher check from a real agent (MANUAL-v2 D)"; then
   show secrets lock
   show secrets run --env prod -- true
   show secrets agent stop
-  verdict "D3 NODE_OPTIONS → passphrase fallback"
+  verdict "D3 untrusted launcher stops the run"
   step "D5: inside tmux"
   todo "in another terminal: tmux new; then  PATH='$BIN':\$PATH LOAD_SECRETS_HOME='$TEST_HOME' secrets run --env prod -- true  in '$REPO'; then secrets doctor"
-  expect "an approval panel whose chain goes through the tmux server, with the Duration pop-up (verified); doctor shows the same chain"
+  expect "a single-run approval window; doctor shows the verified chain through the tmux server"
   pause "Done?"
   verdict "D5 tmux chain verified"
   step "the agent ignores the debugger signal (review-v2 F1)"
@@ -565,10 +564,10 @@ if part 8 "over SSH, and the key after a helper rebuild"; then
   todo "enable Remote Login if needed; in another terminal: ssh localhost, then:" \
        "  cd '$REPO' && export PATH='$BIN':\$PATH LOAD_SECRETS_HOME='$TEST_HOME'" \
        "  secrets            # the summary" "  secrets window     # no_gui" "  secrets request --env prod --only DEMO_TOKEN; echo \$?" \
-       "  secrets run --env prod -- true   # the passphrase prompt, no panel"
+       "  secrets run --env prod -- true   # requires the Mac's approval window"
   expect "secrets prints \"the load-secrets window needs this Mac's screen; over SSH, use the CLI:\" and the summary, exit 0" \
          "secrets window: error no_gui, exit 5; secrets request: no_gui ('the token panel needs this Mac's screen'), exit 5" \
-         "run asks for the passphrase in the SSH session; nothing appears on the Mac's screen"
+         "a run needing approval exits 5 without prompting in the SSH session"
   pause "Done?"
   verdict "SSH text and no_gui"
   step "optional: the Secure Enclave key after a helper rebuild"
@@ -576,7 +575,7 @@ if part 8 "over SSH, and the key after a helper rebuild"; then
   if [ "$answer" = y ] || [ "$answer" = Y ]; then
     (cd "$ROOT" && show bash native/helper/build.sh)
     (cd "$REPO" && show secrets agent stop && show secrets run --env prod -- true)
-    expect "the panel and Touch ID still work (the key survived), or the passphrase fallback (then: secrets enroll-touch-id)"
+    expect "the panel and Touch ID still work if the key survived. If approval is unavailable, the run exits 5"
     verdict "key after a helper rebuild"
   else
     RESULTS+=("SKIP  $STEP. key after a helper rebuild")
@@ -722,11 +721,11 @@ if part 10 "the Electron window (docs/electron-app.md §7.4, §10.5)"; then
   expect "only the Vite connection to 127.0.0.1 (dev app); on a release build (part 9): no line at all"
   pause "Ready?"
   verdict "no network socket"
-  step "light and dark snapshots"
-  todo "after npm run test:app, open .tmp-dist/snapshots/ (36 PNGs: window states and both sheets, light and dark)"
-  expect "every state renders as in 0.4: no clipped text, no unstyled control, readable in both appearances"
+  step "light and dark appearances"
+  todo "switch macOS Appearance between Light and Dark with the dev window and approval sheet open"
+  expect "the window and sheet are readable in both appearances and the controls fit"
   pause "Done?"
-  verdict "snapshots reviewed"
+  verdict "light and dark appearances reviewed"
   step "pasting a file is refused"
   todo "copy a .env file in Finder; in the window press Cmd-V in the Import field, then in the passphrase sheet (Lock, Unlock with the passphrase); then copy some text and press Cmd-V again"
   expect "with the file: nothing is pasted and the npm run dev output logs paste_refused (reason files); with text: it pastes"

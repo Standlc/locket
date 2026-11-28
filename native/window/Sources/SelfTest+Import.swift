@@ -81,7 +81,7 @@ extension SelfTest {
         canned.beforeImportChoice = nil
         check("import.navigation-during-picker-discards-draft", J.bool(stalePreview["cancelled"]) == true && stalePreview["importFile"] == nil)
         _ = await ww.load()
-        _ = await ww.waitFor("!!document.querySelector('[data-testid=project-pane]')")
+        _ = await call(["call": "ready"])
         let staleCall = await js("return await window.webkit.messageHandlers.secrets.postMessage({call:'import_values',documentId:'old-page',projectId:p,env:'prod',entries:[{name:'X',value:'draft'}]})", ["p": Self.billing]) as? [String: Any]
         check("import.rejects-stale-document-before-write", J.bool(staleCall?["ok"]) == false && logged("import").count == beforeImports)
 

@@ -116,15 +116,20 @@ enum WindowTrust {
     /// after dynamic validation, and again after authentication, so exec/pid reuse cannot carry an approval over.
     static func attests(_ process: Process) -> Bool { attest(process, audit: nil) }
 
-    /// A helper-owned token panel has its own argv and can never attest as a vault window.
-    static func attestsTokenPanel(_ process: Process) -> Bool { attest(process, audit: nil, tokenPanel: true) }
+    /// Each helper-owned panel has its own exact argv, distinct from the vault window.
+    enum PanelMode: String {
+        case run = "--run-panel"
+        case token = "--token-panel"
 
-    static func tokenPanelArguments(_ form: Form) -> [String] {
-        switch form {
-        case .release: return ["--token-panel"]
-        case .development(let build): return [build, "--token-panel"]
+        func arguments(_ form: Form) -> [String] {
+            switch form {
+            case .release: return [rawValue]
+            case .development(let build): return [build, rawValue]
+            }
         }
     }
+
+    static func attestsPanel(_ process: Process, mode: PanelMode) -> Bool { attest(process, audit: nil, panel: mode) }
 
     /// Only complete kernel argv, and only the arguments the app is launched with (see the header).
     static func permittedArguments(_ args: PeerIdentity.ProcArgs, form: Form) -> Bool {
@@ -176,7 +181,7 @@ enum WindowTrust {
         return (1...65535).contains(n)
     }
 
-    private static func attest(_ process: Process, audit: Data?, tokenPanel: Bool = false) -> Bool {
+    private static func attest(_ process: Process, audit: Data?, panel: PanelMode? = nil) -> Bool {
         var scan = EnvironmentRules.Scan(.window)
         guard mayAttest, let before = try? PeerIdentity.info(process.pid), process.matches(before),
               let helperPath = PeerIdentity.path(getpid()), let helper = LauncherCheck.realPath(helperPath),
@@ -186,9 +191,9 @@ enum WindowTrust {
               arguments.envCount > 0, scan.problem == nil,
               let candidate = candidates(helper: helper).first(where: {
                   guard LauncherCheck.realPath($0.executable) == executable else { return false }
-                  if tokenPanel {
+                  if let panel {
                       return arguments.complete && arguments.argc == arguments.argv.count
-                          && Array(arguments.argv.dropFirst()) == tokenPanelArguments($0.form)
+                          && Array(arguments.argv.dropFirst()) == panel.arguments($0.form)
                   }
                   return permittedArguments(arguments, form: $0.form)
               }),

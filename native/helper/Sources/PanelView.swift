@@ -4,10 +4,12 @@ import AppKit
 final class RoundedBox: NSView {
     private let fill: NSColor
     private let radius: CGFloat
+    private let drawsBorder: Bool
 
-    init(fill: NSColor, radius: CGFloat) {
+    init(fill: NSColor, radius: CGFloat, drawsBorder: Bool = true) {
         self.fill = fill
         self.radius = radius
+        self.drawsBorder = drawsBorder
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
     }
@@ -17,8 +19,10 @@ final class RoundedBox: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         fill.setFill()
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+        let rect = drawsBorder ? bounds.insetBy(dx: 0.5, dy: 0.5) : bounds
+        let shape = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
         shape.fill()
+        guard drawsBorder else { return }
         NSColor.separatorColor.setStroke()
         shape.lineWidth = 1
         shape.stroke()
@@ -50,6 +54,7 @@ final class PanelForm: NSObject, NSTextFieldDelegate {
     }
 
     static let width: CGFloat = 500
+    private static let runBoxRadius: CGFloat = 12
     static let margin: CGFloat = 20
     static let buttonSpacing: CGFloat = 8
     static let minButtonWidth: CGFloat = 76
@@ -104,32 +109,38 @@ final class PanelForm: NSObject, NSTextFieldDelegate {
         let w = PanelForm.contentWidth
         switch model {
         case .approval(let a):
-            add(Self.heading(a.title, symbol: "lock.shield", width: w), after: 12)
+            let isRun = a.op == "run"
+            let sectionGap: CGFloat = 16
+            let labelGap: CGFloat = 8
+            add(Self.heading(a.title, symbol: "lock.shield", width: w, fontSize: isRun ? 16 : 15), after: isRun ? sectionGap : 12)
             if let place = a.placeLine {
-                add(Self.label(place, font: .systemFont(ofSize: 13, weight: .semibold), color: .labelColor), after: 10)
+                add(Self.label(place, font: .systemFont(ofSize: isRun ? 12 : 13, weight: .semibold), color: .labelColor), after: isRun ? labelGap : 10)
             }
-            if let names = a.namesLine {
+            if isRun && !a.names.isEmpty {
+                add(Self.requestedSecrets(a.names, width: w), after: sectionGap)
+            } else if let names = a.namesLine {
                 add(Self.wrapping(names, font: .monospacedSystemFont(ofSize: 12, weight: .regular), color: .labelColor, width: w, lines: 6), after: 4)
             }
             if let missing = a.missingLine {
                 add(Self.wrapping(missing, font: .systemFont(ofSize: 12), color: .secondaryLabelColor, width: w, lines: 3), after: 4)
             }
-            stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
-            if let command = a.commandLine { add(Self.commandBox(command, width: w), after: 6) }
+            stack.setCustomSpacing(isRun ? sectionGap : 10, after: stack.arrangedSubviews.last!)
+            if !isRun, let command = a.commandLine { add(Self.commandBox(command, width: w, fontSize: 13), after: 6) }
             if let cwd = a.cwdLine {
                 let l = Self.label(cwd, font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
                 l.lineBreakMode = .byTruncatingMiddle
-                add(l, after: 10)
+                add(l, after: isRun ? (a.commandLine == nil ? sectionGap : labelGap) : 10)
             }
+            if isRun, let command = a.commandLine { add(Self.commandBox(command, width: w, fontSize: 12, radius: Self.runBoxRadius), after: sectionGap) }
             if let detail = a.detail {
-                add(Self.wrapping(detail, font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor, width: w, lines: 3), after: 10)
+                add(Self.wrapping(detail, font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor, width: w, lines: 3), after: isRun ? sectionGap : 10)
             }
             if let chain = a.chainLine {
                 add(Self.separator(), after: 12)
-                add(Self.chainLabel(chain, width: w), after: 8)
+                add(Self.chainLabel(chain, width: w), after: isRun ? sectionGap : 8)
             }
             if let unverified = a.unverifiedLine {
-                add(Self.wrapping(unverified, font: .systemFont(ofSize: 12, weight: .medium), color: Self.warningTextColor, width: w, lines: 4), after: 6)
+                add(Self.wrapping(unverified, font: .systemFont(ofSize: 12, weight: .medium), color: Self.warningTextColor, width: w, lines: 4), after: isRun ? labelGap : 6)
             }
             if let agent = a.agentLine {
                 add(Self.wrapping(agent, font: .systemFont(ofSize: 12, weight: .medium), color: Self.warningTextColor, width: w, lines: 3), after: 6)
@@ -138,8 +149,11 @@ final class PanelForm: NSObject, NSTextFieldDelegate {
             if !a.durations.isEmpty {
                 add(durationRow(titles: a.durations.map { ($0.title, $0.rawValue) }, selected: state.approval.rawValue), after: 14)
             }
-            add(Self.separator(), after: 16)
+            if !isRun { add(Self.separator(), after: 16) }
             add(buttonRow(approveTitle: "Approve"))
+            if isRun {
+                for button in [denyButton, approveButton] { button.font = .systemFont(ofSize: 12, weight: .medium) }
+            }
 
         case .token(let t):
             add(Self.heading(t.title, symbol: "key.horizontal", width: w), after: 12)
@@ -382,13 +396,13 @@ final class PanelForm: NSObject, NSTextFieldDelegate {
     // MARK: pieces
 
     /// A quiet visual anchor; the full request title remains the accessible heading.
-    static func heading(_ text: String, symbol: String, width: CGFloat) -> NSView {
+    static func heading(_ text: String, symbol: String, width: CGFloat, fontSize: CGFloat = 15) -> NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 19, weight: .regular)
         icon.contentTintColor = .secondaryLabelColor
         icon.setAccessibilityElement(false)
         icon.translatesAutoresizingMaskIntoConstraints = false
-        let title = wrapping(text, font: .systemFont(ofSize: 15, weight: .semibold), color: .labelColor,
+        let title = wrapping(text, font: .systemFont(ofSize: fontSize, weight: .semibold), color: .labelColor,
                              width: width - 34, lines: 3)
         let row = NSStackView(views: [icon, title])
         row.orientation = .horizontal
@@ -440,10 +454,34 @@ final class PanelForm: NSObject, NSTextFieldDelegate {
         wrapping(text, font: .systemFont(ofSize: 12), color: .secondaryLabelColor, width: width, lines: 3)
     }
 
+    private static func requestedSecrets(_ names: [String], width: CGFloat) -> NSView {
+        let box = RoundedBox(fill: .controlBackgroundColor, radius: runBoxRadius, drawsBorder: false)
+        let rows = NSStackView()
+        rows.orientation = .vertical
+        rows.alignment = .width
+        rows.spacing = 6
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        var visible = Array(names.prefix(PanelLimits.shownNames))
+        if names.count > visible.count { visible.append("and \(names.count - visible.count) more") }
+        for (i, name) in visible.enumerated() {
+            if i > 0 { rows.addArrangedSubview(separator()) }
+            rows.addArrangedSubview(wrapping(name, font: .monospacedSystemFont(ofSize: 12, weight: .medium),
+                                             color: .labelColor, width: width - 24, lines: 2, breakMode: .byCharWrapping))
+        }
+        box.addSubview(rows)
+        NSLayoutConstraint.activate([
+            rows.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            rows.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
+            rows.topAnchor.constraint(equalTo: box.topAnchor, constant: 8),
+            rows.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
+        ])
+        return box
+    }
+
     /// The command, monospaced, in a subtle box.
-    static func commandBox(_ text: String, width: CGFloat) -> NSView {
-        let box = RoundedBox(fill: .controlBackgroundColor, radius: 6)
-        let command = wrapping(text, font: .monospacedSystemFont(ofSize: 13, weight: .regular), color: .labelColor,
+    static func commandBox(_ text: String, width: CGFloat, fontSize: CGFloat, radius: CGFloat = 6) -> NSView {
+        let box = RoundedBox(fill: .controlBackgroundColor, radius: radius)
+        let command = wrapping(text, font: .monospacedSystemFont(ofSize: fontSize, weight: .regular), color: .labelColor,
                                width: width - 24, lines: 4, breakMode: .byCharWrapping)
         box.addSubview(command)
         NSLayoutConstraint.activate([

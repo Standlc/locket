@@ -14,9 +14,8 @@
 //   background when native/helper/Sources changes; the next call uses it.
 // - The dev app (§8.2) is made once per Electron version at .tmp-dist/electron-dev/Load Secrets Dev.app: a copy of
 //   node_modules/electron's Electron.app named "Load Secrets Dev" (com.load-secrets.app.dev) with our icon, the
-//   RunAsNode, NODE_OPTIONS and inspect fuses off, signed with the hardened runtime by CODESIGN_IDENTITY or the first
-//   Apple Development / Developer ID Application identity (the helper verifies the window by that Team ID), else ad
-//   hoc (the dev helper verifies it by its CDHash instead: a dev-only fallback, see codesignArgs). It runs the app code
+//   RunAsNode, NODE_OPTIONS and inspect fuses off, signed ad hoc with the hardened runtime. The helper verifies the
+//   window by its CDHash. Setting CODESIGN_IDENTITY to a certificate opts into Team ID verification. It runs the app code
 //   built in dev mode into .tmp-dist/electron-dev/build, launched with `open -n -a` so its parent is launchd:
 //   `<dev app> --args <build> --home H --dev-url http://127.0.0.1:PORT/dev.html`.
 // - --offscreen (integration checks) never opens or activates a window: it runs the plain Electron binary with a
@@ -29,17 +28,19 @@
 //   app's disable-library-validation lets the ad hoc addon load) and rebuilt at start when their sources changed or
 //   their marker (.tmp-dist/electron-dev/native-builds.json: the identity, the binary's mtime and, for the helper, the
 //   dev app's CDHash) does not match, so a change of identity, a remade or re-signed dev app, or a build made
-//   elsewhere is rebuilt. Ad hoc, the script says what that means once per run.
+//   elsewhere is rebuilt.
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn, spawnSync, execFileSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { DEFAULT_DEV_HOME, PROJECT_ROOT as ROOT } from './dev-paths.mjs'
+import { electronSigningTargets } from './verify-app.mjs'
 
 // src/bundle.ts DEV_APP_REL, DEV_BUILD_REL, DEV_APP_BUNDLE_ID, DEV_APP_EXECUTABLE.
 export const DEV_DIR = path.join(ROOT, '.tmp-dist', 'electron-dev')
@@ -59,6 +60,7 @@ const HELPER = path.join(ROOT, 'native', 'helper', 'bin', 'load-secrets-helper')
 const ARCH = process.arch === 'arm64' ? 'arm64' : 'x86_64'
 const ADDON = path.join(ROOT, 'native', 'app-addon', 'bin', `activation-${ARCH}.node`)
 const MAX_SOCKET = 103
+const execFileAsync = promisify(execFile)
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -241,25 +243,18 @@ async function needsBuild(component, executable, identity, devApp = null) {
  * Builds native/<component> (the helper: no flavour flag, its dev build) with `identity`, then records it; `devApp`
  * is the dev app's CDHash the helper's build.sh reads (devAppCDHash, after ensureDevApp).
  */
-async function buildNative(component, executable, identity, extra = {}, devApp = null) {
-  await command('bash', [`native/${component}/build.sh`], { env: nativeEnv(identity), ...extra })
+async function buildNative(component, executable, identity, devApp = null) {
+  await command('bash', [`native/${component}/build.sh`], { env: nativeEnv(identity), stdio: ['ignore', 'ignore', 'inherit'] })
   const marker = nativeMarker()
   marker[component] = markerEntry(component, identity, (await fsp.stat(executable)).mtimeMs, devApp)
   fs.mkdirSync(DEV_DIR, { recursive: true })
   fs.writeFileSync(NATIVE_MARKER, JSON.stringify(marker) + '\n')
 }
 
-/** CODESIGN_IDENTITY, else the first Apple Development or Developer ID Application identity, else ad hoc ('-'). */
-export function signingIdentity(list = () => execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], { encoding: 'utf8' })) {
-  const env = process.env['CODESIGN_IDENTITY']
-  if (env) return { id: env, label: env, adhoc: env === '-' }
-  let out = ''
-  try { out = list() } catch {}
-  for (const line of out.split('\n')) {
-    const m = line.match(/^\s*\d+\)\s+([0-9A-F]{40})\s+"((?:Apple Development|Developer ID Application): [^"]+)"/)
-    if (m) return { id: m[1], label: m[2], adhoc: false }
-  }
-  return { id: '-', label: 'ad hoc', adhoc: true }
+/** Dev builds use a signing certificate only when CODESIGN_IDENTITY selects one. */
+export function signingIdentity(env = process.env) {
+  const id = env.CODESIGN_IDENTITY || '-'
+  return { id, label: id === '-' ? 'ad hoc' : id, adhoc: id === '-' }
 }
 
 function electronVersion() {
@@ -267,7 +262,7 @@ function electronVersion() {
 }
 
 /** Bumped when the signing below changes, so an existing dev app is signed again. */
-const SIGNING_SCHEME = 3
+const SIGNING_SCHEME = 4
 
 /**
  * The dev app's codesign arguments, always with the hardened runtime (§8.2). With an identity: exactly app.plist's
@@ -277,9 +272,13 @@ const SIGNING_SCHEME = 3
  * injection; only library validation is off, for the dev app only. The dev helper built without TEAM attests this app
  * by its CDHash and exactly these two entitlements (WindowTrust.swift).
  */
-export function codesignArgs(identity) {
-  const entitlements = identity.adhoc ? ENTITLEMENTS_ADHOC : ENTITLEMENTS
-  return ['--force', '--deep', '--options', 'runtime', '--entitlements', entitlements, '--sign', identity.id, DEV_APP]
+export function* devSigningCommands(identity, app) {
+  const args = ['--force', '--options', 'runtime', '--sign', identity.id]
+  const appArgs = [...args, '--entitlements', identity.adhoc ? ENTITLEMENTS_ADHOC : ENTITLEMENTS]
+  for (const { file } of electronSigningTargets(app, 'Electron Helper')) {
+    yield [...(file.endsWith('.app') ? appArgs : args), file]
+  }
+  yield [...appArgs, app]
 }
 
 /**
@@ -310,7 +309,9 @@ export async function ensureDevApp({ identity, log = console.log }) {
     [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
     [FuseV1Options.EnableNodeCliInspectArguments]: false,
   })
-  await command('/usr/bin/codesign', codesignArgs(identity))
+  // codesign reports each replaced signature on stderr. execFile includes that output in the error if signing fails.
+  for (const args of devSigningCommands(identity, DEV_APP)) await execFileAsync('/usr/bin/codesign', args)
+  await command('/usr/bin/codesign', ['--verify', '--strict', '--deep', DEV_APP])
   fs.writeFileSync(MARKER, JSON.stringify({ electron: version, identity: identity.id, signing: SIGNING_SCHEME }) + '\n')
   return { rebuilt: true }
 }
@@ -427,19 +428,11 @@ async function main() {
     }
     const identity = signingIdentity()
     // The dev app first: an ad hoc helper pins its CDHash, so the helper is built against the app as signed now.
-    if (!offscreen) {
-      await ensureDevApp({ identity })
-      if (identity.adhoc) {
-        console.log('No signing identity: the dev app is signed ad hoc, so the dev helper verifies the window by its code hash')
-        console.log('(dev only, and weaker than a Team ID: no library validation, a per-machine pin); edit sessions work.')
-        console.log('Releases need a Developer ID. An Apple Development certificate (security find-identity -v -p codesigning must')
-        console.log('list it), or CODESIGN_IDENTITY, makes npm run dev re-sign the app and helper with it and use the release path (Team ID).')
-      }
-    }
+    if (!offscreen) await ensureDevApp({ identity })
     const devApp = devAppCDHash()
     if (await needsBuild('helper', HELPER, identity, devApp)) {
       console.log('Building the native authentication helper…')
-      await buildNative('helper', HELPER, identity, {}, devApp)
+      await buildNative('helper', HELPER, identity, devApp)
     }
     if (!offscreen && await needsBuild('app-addon', ADDON, identity)) {
       console.log('Building the activation addon…')
@@ -448,7 +441,7 @@ async function main() {
     await writeAgentCommand(home)
 
     const { createServer } = await import('vite')
-    server = await createServer({ configFile: path.join(ROOT, 'vite.config.mjs'), server: { port } })
+    server = await createServer({ configFile: path.join(ROOT, 'vite.config.mjs'), server: { port }, logLevel: 'warn' })
     await server.listen()
 
     const { watchAppCode } = await import('./build-app-code.mjs')
@@ -477,10 +470,8 @@ async function main() {
     })
 
     await launch()
-    console.log(`Vite: ${url}`)
-    console.log(`Dev vault: ${home}`)
-    console.log('React Fast Refresh and CSS updates are live; preload and sheet changes reload the window; main-process changes restart the app.')
-    console.log('Ctrl-C or closing the window stops the dev session. Set up this separate vault once in the window.')
+    const signing = !offscreen && identity.adhoc ? ' (ad hoc signing)' : ''
+    console.log(`${DEV_NAME} ready${signing} · ${url} · vault ${home}`)
 
     if (o.watchAgent) {
       watchers.push(watch([
@@ -496,7 +487,7 @@ async function main() {
       let again = false
       const rebuild = async () => {
         if (building) { again = true; return }
-        building = buildNative('helper', HELPER, identity, { stdio: ['ignore', 'ignore', 'inherit'] }, devAppCDHash())
+        building = buildNative('helper', HELPER, identity, devAppCDHash())
           .then(() => console.log('Helper rebuilt; the next call uses it.'), error => console.error(`helper: ${error.message}`))
         await building
         building = null

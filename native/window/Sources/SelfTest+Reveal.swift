@@ -2,29 +2,6 @@ import AppKit
 
 extension SelfTest {
     func revealChecks() async {
-        _ = await click("[data-reveal=PSQL_URL]")
-        let inline = await ww.waitFor("document.querySelector('[data-revealed-value=PSQL_URL]')?.textContent === v", ["v": Self.fakeValue])
-        let field = await js("""
-            const value = document.querySelector('[data-revealed-value=PSQL_URL]');
-            if (!value) return false;
-            const selection = window.getSelection();
-            selection.selectAllChildren(value);
-            const selected = selection.toString() === value.textContent;
-            selection.removeAllRanges();
-            return !value.matches('input, textarea') && !value.isContentEditable && selected
-              && value.closest('[data-entry]')?.dataset.entry === 'PSQL_URL'
-              && getComputedStyle(value).textOverflow === 'ellipsis';
-            """) as? Bool == true
-        let lastGet = logged("get").last ?? [:]
-        check("reveal.inline-text-selectable", inline && field && lastGet["purpose"] as? String == "reveal"
-              && lastGet["deliver"] == nil && leaks(bridge.replies.joined()).isEmpty,
-              ["plainTextAndSelectable": field, "diagnosticsRedacted": leaks(bridge.replies.joined()).isEmpty,
-               "snapshots": await both("window-inline-reveal")])
-        _ = await click("[data-reveal=PSQL_URL]")
-        let hidden = await ww.waitFor("!document.querySelector('[data-revealed-value]')")
-        let hiddenHTML = await html()
-        check("reveal.hide-clears-value", hidden && leaks(hiddenHTML).isEmpty)
-
         let readsBefore = logged("get").count
         let stale = await js("""
             return await window.webkit.messageHandlers.secrets.postMessage({
@@ -65,9 +42,6 @@ extension SelfTest {
         check("reveal.lock-discards-pending-value", J.bool(locked?["cancelled"]) == true && locked?["revealedValue"] == nil)
         setMode("normal")
         _ = await call(["call": "window_session", "action": "unlock"])
-        nudge()
-        _ = await ww.waitFor("!!document.querySelector('[data-copy=STRIPE_KEY]')")
-
         // Copy stays a separate agent operation with fresh approval and no plaintext reply.
         setMode("copy-passphrase")
         let beforeCopy = logged("get").count

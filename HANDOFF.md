@@ -288,7 +288,7 @@ v2 replaces the v1 terminal UI with a native window and reorganizes the vault by
 | Swift helper 0.4.0, protocol 2: approval and token panels (duration pop-ups, Custom…), Secure Enclave, kernel peer identity, exit watches, launcher check | `native/helper/` (snapshots in `native/helper/snapshots/`) |
 | `Load Secrets.app` (Swift host + React page in a hardened WKWebView; values and the passphrase only in native controls) | `native/window/` (Swift), `src/window/ui/` (React), `src/window/launch.ts`, `scripts/build-window.mjs`; snapshots in `native/window/snapshots/` |
 | npm packages `@load-secrets/darwin-arm64` / `-x64` (`bin/load-secrets-helper` + `app/Load Secrets.app`), **not published** | `packages/` (hashes in `src/native/helper-hashes.ts`, `src/native/window-hashes.ts`) |
-| Tests (vitest): authz matrix (1296 rows), daemon, tokens, detection, masking property tests, CLI goldens, e2e through the real CLI and daemon, the token e2e, window launch and UI (jsdom) | `test/` |
+| Tests (Vitest) cover authorization, daemon and token operations, detection, masking, CLI behavior, window launch and host IPC | `test/` |
 | The guided checks for a person at the Mac, partially tried; no complete result recorded | `scripts/manual-test.sh` |
 | v1 history (marked as such at the top) | `docs/implementation-notes-m1-*.md`, `docs/review-m1.md`, `docs/m2-design.md`, `native/spike/` |
 | Spike references (measurements, pitfalls) | `native/spike-peer/`, `native/spike-window/` |
@@ -308,9 +308,8 @@ bash native/helper/build.sh                   # helper, both arches → native/h
 bash native/helper/test.sh                    # 347 checks, no UI, ~25 s
 bash native/window/build.sh                   # page (esbuild) + app, both arches + dev bundle → packages/darwin-*/app,
                                               #   native/window/bin, src/native/window-hashes.ts
-bash native/window/test.sh [--no-build]       # 159 checks (158 with --no-build), offscreen only, ~1-5 min
+bash native/window/test.sh [--no-build]       # native host, transport and authorization checks
 npm run build:window                          # only the page
-npm run test:dev                              # Vite + native WebKit HMR and lifecycle, offscreen, temporary homes
 ```
 
 Compiled smoke test without touching `dist/`: `npx tsc -p tsconfig.json --outDir .tmp-dist/smoke`, then

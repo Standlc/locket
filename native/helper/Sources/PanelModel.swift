@@ -337,7 +337,7 @@ enum PanelModel {
         guard r.maxMinutes == PanelLimits.approvalMaxMinutes else {
             throw HelperError(.badRequest, "`panel.maxMinutes` must be \(PanelLimits.approvalMaxMinutes)")
         }
-        let restricted = !r.verified || agent != nil
+        let restricted = r.op == "run" || !r.verified || agent != nil
         let detail = r.detail.map { shown($0.trimmingCharacters(in: .whitespacesAndNewlines), 300) } ?? ""
         let why = r.whyUnverified.map { shown($0, 240) } ?? ""
         return ApprovalModel(
@@ -431,7 +431,12 @@ enum PanelText {
 }
 
 extension ApprovalModel {
-    var placeLine: String? { PanelText.place(project: project, env: env) }
+    var placeLine: String? {
+        if op == "run" {
+            return "Requested secrets" + (project.map { " from \($0)" } ?? "") + (env.map { " (\($0))" } ?? "")
+        }
+        return PanelText.place(project: project, env: env)
+    }
     var namesLine: String? { names.isEmpty ? nil : PanelText.list(names) }
     var missingLine: String? {
         missing.isEmpty ? nil : "no entry in \(env ?? "this environment"): " + PanelText.list(missing)
@@ -647,6 +652,7 @@ enum DebugDecision {
         let panel: PanelRequest
         let state: PanelStateRequest?
         let tokenAnswer: TokenPanelAnswer?
+        let runAnswer: RunPanelAnswer?
     }
 
     static func run(_ input: RequestInput) throws -> JSONValue {
@@ -654,10 +660,15 @@ enum DebugDecision {
         let model = try PanelModel(validating: req.panel)
         let decision: JSONValue?
         if let answer = req.tokenAnswer {
-            guard case .token(let token) = model, req.state == nil else {
+            guard case .token(let token) = model, req.state == nil, req.runAnswer == nil else {
                 throw HelperError(.badRequest, "tokenAnswer requires a token panel without state")
             }
             decision = answer.decision(for: token)
+        } else if let answer = req.runAnswer {
+            guard case .approval(let run) = model, run.op == "run", req.state == nil else {
+                throw HelperError(.badRequest, "runAnswer requires a run panel without state")
+            }
+            decision = answer.decision(for: run)
         } else {
             decision = model.decision(try model.state(applying: req.state))
         }

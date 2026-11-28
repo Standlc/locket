@@ -36,7 +36,7 @@ const HAS_REAL_HELPER = process.platform === 'darwin' && fs.existsSync(REAL_HELP
 const APPROVAL: ApprovalPanel = {
   kind: 'approval',
   op: 'run',
-  title: 'Run npm test with 2 secrets',
+  title: 'Allow npm to use 2 secrets?',
   project: 'api',
   env: 'staging',
   names: ['DATABASE_URL', 'STRIPE_KEY'],
@@ -1276,7 +1276,7 @@ describe.skipIf(!HAS_REAL_HELPER)('Helper × real helper', () => {
   }
 
   it('every duration the approval panel offers comes back through parseDecision unchanged (Custom… in minutes and hours)', async () => {
-    const sent = panelForWire(APPROVAL) as ApprovalPanel
+    const sent = panelForWire({ ...APPROVAL, op: 'set' }) as ApprovalPanel
     const states: Array<[Record<string, unknown>, GrantChoiceLike]> = [
       [{ duration: 'minutes:15' }, { type: 'minutes', minutes: 15 }],
       [{ duration: 'minutes:60' }, { type: 'minutes', minutes: 60 }],

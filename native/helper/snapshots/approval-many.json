@@ -2,7 +2,7 @@
   "panel": {
     "kind": "approval",
     "op": "run",
-    "title": "Run npm run dev with 12 secrets",
+    "title": "Allow npm to use 12 secrets?",
     "project": "api",
     "env": "dev",
     "names": [
@@ -47,14 +47,7 @@
     ],
     "verified": true,
     "agent": null,
-    "durations": [
-      "once",
-      "minutes:15",
-      "minutes:60",
-      "minutes:240",
-      "until-lock",
-      "custom"
-    ],
+    "durations": [],
     "maxMinutes": 720
   }
 }

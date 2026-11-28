@@ -99,7 +99,7 @@ import { appendAudit } from './audit.js'
 import { ProjectDirectories } from './project-directories.js'
 import type { DenialReason, HelperAvailability, HelperOptions, HelperWatch, ReasonParts, WatchEvent } from '../native/helper.js'
 import {
-  HELPER_PROTOCOL, Helper, SE_AGREE_DEFAULT_TIMEOUT_S, TOKEN_DURATION_OPTIONS, buildReason, findHelper, tokenPreselect,
+  HELPER_PROTOCOL, Helper, SE_AGREE_DEFAULT_TIMEOUT_S, TOKEN_DURATION_OPTIONS, buildReason, findHelper, tokenPreselect, truncateReason,
 } from '../native/helper.js'
 import { defaultPeerIdentityProvider, helperExitWatcher, unverifiedIdentity } from '../native/peer.js'
 import type { HelperExitWatcher } from '../native/peer.js'
@@ -1379,7 +1379,8 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       return { outcome: 'grant', via: need.covered, choice: undefined }
     }
     const nu = needsUnlock(req, st, need, canGrant)
-    const viaPanel = await panelAuth(req, st, need, nu, canGrant, src)
+    // The run approval window authorizes a single invocation.
+    const viaPanel = await panelAuth(req, st, need, nu, canGrant && req.type !== 'run', src)
     if (viaPanel !== null) {
       st.authorized = true
       return viaPanel
@@ -1439,7 +1440,8 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
    * §9.2 step 3: the approval panel (se protector, caller.gui, helper `se && gui`, not queued > 45 s). `shared` →
    * tryShared → adopt K (MAC); the decision's choice replaces the client's grant (validated; ignored without
    * canGrant; an until-lock the panel did not offer → approved once). `denied` → error denied, except a timeout for a
-   * caller with a terminal (→ needs_unlock). Any helper error or a shared secret that opens nothing → needs_unlock.
+   * caller with a terminal on operations that allow terminal fallback. A run timeout is always a denial.
+   * Any helper error or a shared secret that opens nothing → needs_unlock.
    */
   async function panelAuth(req: AuthedRequest, st: ReqState, need: Need, nu: NeedsUnlock, canGrant: boolean, src: KeySource): Promise<Authorization | null> {
     const protector = src.seProtector()
@@ -1470,7 +1472,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       throw clientGone()
     }
     if (r.type === 'denied') {
-      if (r.why === 'timeout' && req.caller.tty === true) {
+      if (r.why === 'timeout' && req.type !== 'run' && req.caller.tty === true) {
         void log('helper se-agree timeout, passphrase on the terminal')
         return null
       }
@@ -1856,9 +1858,10 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const ids = res.chosen.map(e => e.id)
     const covered = st.eligible ? grants.coveringRun(project.id, env, ids, now()) : null
     const command = shellJoin(req.caller.command)
+    const program = truncateReason(path.basename(req.caller.command[0] ?? '')) || 'this command'
     const authz = await authorize(req, st, {
       reason: 'run', project: label(project), env, names: st.names, missing: res.missing, grantKind: 'run', covered,
-      title: `Run ${command !== '' ? command : 'secrets run'} with ${plural(st.names.length)}`,
+      title: `Allow ${program} to use ${plural(st.names.length)}?`,
       reason120: buildReason({ op: 'run', project: project.name, env, count: st.names.length, command }),
     })
     checkClient(st)

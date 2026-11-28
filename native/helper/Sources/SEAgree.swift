@@ -144,7 +144,7 @@ private final class AgreeSession: NSObject, NSApplicationDelegate {
     private var phase = Phase.idle
     private var timedOut = false
     private var panel: ConsentPanel?
-    private var tokenPanel: ElectronTokenPanel?
+    private var electronPanel: ElectronConsentPanel?
     private var signalSources: [any DispatchSourceSignal] = []
 
     init(_ prepared: SEAgree.Prepared) {
@@ -183,10 +183,10 @@ private final class AgreeSession: NSObject, NSApplicationDelegate {
             return
         }
         phase = .panel
-        if case .token(let token) = panelModel, let panel = ElectronTokenPanel(token: token) {
-            tokenPanel = panel
+        if let panel = ElectronConsentPanel(model: panelModel) {
+            electronPanel = panel
             panel.show { [weak self] result in
-                self?.tokenPanel = nil
+                self?.electronPanel = nil
                 switch result {
                 case .failure(let error): self?.finish(Response.error(error))
                 case .success(let outcome):
@@ -254,7 +254,7 @@ private final class AgreeSession: NSObject, NSApplicationDelegate {
         case .done:
             return
         case .idle, .panel:
-            tokenPanel?.dismiss()
+            electronPanel?.dismiss()
             panel?.dismiss()
             panel = nil
         case .agreement:
@@ -268,7 +268,7 @@ private final class AgreeSession: NSObject, NSApplicationDelegate {
         case .idle, .done:
             return
         case .panel:
-            tokenPanel?.dismiss()
+            electronPanel?.dismiss()
             panel?.dismiss()
             panel = nil
             finish(Response.denied(.timeout))
