@@ -20,7 +20,7 @@
  * 6. Closing the window ends the edit session (bridge.shutdown) and quits; any quit awaits that shutdown once, bounded.
  *    The screen locking, the Mac sleeping, the session resigning or the displays sleeping end the edit session too
  *    (0.4 Host.swift observeLocks); display sleep comes from the activation addon, since Electron has no event for it
- *    and the helper's `watch` does not report it.
+ *    and the helper's `watch` does not report it. A minute away locks the window and prompts once on return.
  * 7. copy_name writes Electron's clipboard, except in test builds: the test hooks' list (never the user's pasteboard).
  */
 import fs from 'node:fs'
@@ -182,12 +182,18 @@ function start(): void {
       paths, build, devOrigin: devUrl?.origin ?? null, presenter: sheets, approvalUi: main.approvalUi, agent, state, log,
       writeText: __LS_BUILD__ === 'test' && testHooks !== null ? text => { testHooks.clipboard.push(text) } : text => clipboard.writeText(text),
       onAuthenticate: () => main.bringForward('authenticate', true),
+      isWindowFocused: () => app.isActive() && !main.win.isDestroyed() && main.win.isFocused(),
     })
     bridge.attach(ipcMain, main.win.webContents)
+    const stopWatchingIdle = main.watchIdle(
+      () => bridge.endWindowSession('idle'),
+      () => { void bridge.unlockOnReturn().catch(() => log.event('idle_unlock_failed')) },
+    )
 
     let host: HostServer | null = null
     let updates: Updates | null = null
     stopping = async () => {
+      stopWatchingIdle()
       sheets.closeAll()
       await bridge.shutdown()
       await updates?.beforeQuit()

@@ -21,7 +21,7 @@
  *   drafts only from the file the user picked; never a passphrase or a token. Values and passphrases are never logged
  *   or put in an error, and nothing keeps them after the call.
  * - Edits use the agent's app edit session only (never an approval); a `denied` write or a lock latches the session
- *   until the explicit Unlock. One value write, import or picker at a time, and none while an approval waits.
+ *   until fresh authentication. One value write, import or picker at a time, and none while an approval waits.
  * - Events go out only while a trusted page that said `ready` is loaded, to its main frame only. A page that says
  *   `ready` while an approval waits gets `approval: waiting` again (the old document had the first one).
  */
@@ -60,6 +60,8 @@ export interface BridgeDeps {
   writeText(text: string): void
   /** Before the Unlock approval: show the window so the system authentication has something to attach to (0.4). */
   onAuthenticate?(): void
+  /** Recheck focus after asynchronous revocation, before starting an idle unlock. */
+  isWindowFocused?(): boolean
 }
 
 /** How long an inline reveal stays visible (the page hides it). */
@@ -85,6 +87,7 @@ const NEED_READY: ReadonlySet<string> = new Set([
 
 type Reply = Json
 type IpcEvent = IpcMainEvent | IpcMainInvokeEvent
+type SessionLock = 'locked' | 'idle'
 
 const okReply = (extra: Reply = {}): Reply => ({ ...extra, ok: true })
 const errorReply = (code: string, message: string, hints: string[] = []): Reply => ({ ok: false, error: { code, message, hints: [...hints] } })
@@ -127,7 +130,7 @@ export class Bridge implements BridgeApi {
   private savingValue = false
   private choosingImportFile = false
   private sessionLockEpoch = 0
-  private sessionLatched = false
+  private editSession: 'unknown' | 'unlocked' | SessionLock = 'unknown'
   private endingSession: Promise<void> = Promise.resolve()
   private agentState: 'up' | 'down' | null = null
   private readonly devOrigin: string | null
@@ -167,13 +170,17 @@ export class Bridge implements BridgeApi {
     this.push({ event: 'select', selection: this.resolvedSelection() })
   }
 
-  /** The screen locked, the Mac sleeps or the session resigned: end this app's edit session (0.4 endWindowSession). */
-  endWindowSession(): void {
-    if (this.closed) return
-    this.sessionLocked()
+  /** An idle lock prompts on return only if this window had an open edit session. */
+  endWindowSession(reason: SessionLock = 'locked'): void {
+    if (this.closed || (reason === 'idle' && this.editSession !== 'unlocked')) return
+    this.sessionLocked(reason)
     this.endingSession = this.endingSession
       .then(() => this.deps.agent.send({ type: 'window_session_end' }, POLL_TIMEOUT_MS, { start: false }))
       .then(() => undefined, () => undefined)
+  }
+
+  async unlockOnReturn(): Promise<void> {
+    if (this.editSession === 'idle') await this.windowSession('unlock', true)
   }
 
   /** The window is closing: end the edit session, stop events and calls. Never throws. */
@@ -182,7 +189,7 @@ export class Bridge implements BridgeApi {
     this.closed = true
     this.pageReady = false
     this.sessionLockEpoch++
-    this.sessionLatched = true
+    this.editSession = 'locked'
     try {
       this.offAgent()
       if (this.ipc !== null) {
@@ -357,11 +364,22 @@ export class Bridge implements BridgeApi {
 
   // ---------------------------------------------------------------------------------------------- the edit session
 
-  private async windowSession(action: 'status' | 'unlock'): Promise<Reply> {
+  private get sessionLatched(): boolean {
+    return this.editSession === 'locked' || this.editSession === 'idle'
+  }
+
+  private async windowSession(action: 'status' | 'unlock', onReturn = false): Promise<Reply> {
     const epoch = this.sessionLockEpoch
     let outcome: Outcome
     if (action === 'unlock') {
       await this.endingSession
+      if (this.closed || epoch !== this.sessionLockEpoch) return cancelledReply()
+      if (onReturn && this.editSession !== 'idle') return cancelledReply()
+      if (this.editSession === 'idle') {
+        // A reload can also request an unlock. Keep the pending prompt until the window actually has focus.
+        if (this.deps.isWindowFocused?.() === false) return cancelledReply()
+        this.editSession = 'locked'
+      }
       try {
         this.deps.onAuthenticate?.()
       } catch {
@@ -375,19 +393,23 @@ export class Bridge implements BridgeApi {
     const session = outcome.kind === 'response' ? sessionMetadata(outcome.response) : null
     if (session === null) return this.outcomeReply(outcome)
     this.sessionAvailable = session.available
-    if (action === 'unlock' && epoch === this.sessionLockEpoch && session.unlocked) this.sessionLatched = false
-    if (this.sessionLatched || epoch !== this.sessionLockEpoch) {
+    if (action === 'unlock' && epoch === this.sessionLockEpoch && session.unlocked) {
+      this.sessionLockEpoch++ // A status poll started before this authentication can still be in flight.
+      this.editSession = 'unlocked'
+    } else if (this.sessionLatched || epoch !== this.sessionLockEpoch) {
       session.unlocked = false
       session.expiresAt = null
+    } else {
+      this.editSession = session.unlocked ? 'unlocked' : 'unknown'
     }
     // Status replies are consumed by their own poll; an event would invalidate that same poll in the UI.
     if (action === 'unlock') this.push({ event: 'window_session', session: { ...session } })
     return okReply({ session })
   }
 
-  private sessionLocked(): void {
+  private sessionLocked(reason: SessionLock = 'locked'): void {
     this.sessionLockEpoch++
-    this.sessionLatched = true
+    this.editSession = reason
     this.push({ event: 'window_session', session: { unlocked: false, available: this.sessionAvailable, expiresAt: null } })
   }
 

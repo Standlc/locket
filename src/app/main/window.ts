@@ -24,6 +24,7 @@ import { START_URL } from '../contracts.js'
 import { HELPER_ID } from '../../bundle.js'
 import type { Activation } from './activation.js'
 import { hardenContents, hardenedWebPreferences } from './hardening.js'
+import { watchWindowIdle } from './idle-lock.js'
 
 export const MAIN_PARTITION = 'lsw'
 export const CONTENT_WIDTH = 980
@@ -61,6 +62,7 @@ export class MainWindow {
   private crashes = 0
   private subframeEnds = 0
   private shown = false
+  private idleWatch?: ReturnType<typeof watchWindowIdle>
 
   constructor(private readonly o: MainWindowOptions) {
     this.live = !o.offscreen
@@ -105,6 +107,7 @@ export class MainWindow {
     this.approvalUi = {
       begin: () => {
         this.blocking = true
+        this.idleWatch?.checkFocus()
         const called = this.live && o.activation.yieldActivation(HELPER_ID)
         o.log.event('yield_activation', { to: HELPER_ID, called })
         if (this.live && !this.sheetOpen && !win.isDestroyed()) win.setFocusable(false)
@@ -118,6 +121,7 @@ export class MainWindow {
           o.activation.activate()
           win.focus()
         }
+        this.idleWatch?.checkFocus()
         o.log.event('activate', { called: needed, reason: 'approval' })
       },
     }
@@ -125,6 +129,16 @@ export class MainWindow {
 
   load(): void {
     this.win.loadURL(this.startUrl).catch(() => undefined)
+  }
+
+  watchIdle(onIdle: () => void, onReturn: () => void): () => void {
+    if (!this.live) return () => undefined
+    const watch = watchWindowIdle(app, this.win, () => this.blocking && !this.sheetOpen, onIdle, onReturn)
+    this.idleWatch = watch
+    return () => {
+      this.idleWatch = undefined
+      watch.stop()
+    }
   }
 
   private firstShow(): void {

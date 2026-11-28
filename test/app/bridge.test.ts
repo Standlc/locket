@@ -292,6 +292,103 @@ describe('the edit session', () => {
   })
 })
 
+describe('idle window authentication', () => {
+  const unlock = { call: 'window_session', action: 'unlock' }
+  const write = { call: 'request', body: { type: 'remove', project: { id: API }, env: 'prod', name: 'A' } }
+
+  it('locks immediately and runs one fresh approval when focus returns', async () => {
+    const t = make()
+    await t.load()
+    await t.call(unlock)
+    t.bridge.endWindowSession('idle')
+    expect(t.events().at(-1)).toMatchObject({ event: 'window_session', session: { unlocked: false } })
+    expect(errorOf(await t.call(write)).code).toBe('denied')
+    expect(t.agent.types()).toEqual(['window_session', 'window_session_end'])
+
+    await Promise.all([t.bridge.unlockOnReturn(), t.bridge.unlockOnReturn()])
+    expect(t.agent.types()).toEqual(['window_session', 'window_session_end', 'window_session'])
+    expect(t.events().at(-1)).toMatchObject({ event: 'window_session', session: { unlocked: true } })
+    expect(await t.call(write)).toMatchObject({ ok: true })
+  })
+
+  it('keeps the window locked after cancellation until the user explicitly unlocks', async () => {
+    const t = make()
+    await t.load()
+    await t.call(unlock)
+    const normalReply = t.agent.handler
+    t.agent.handler = req => req['type'] === 'window_session'
+      ? ok({ type: 'error', code: 'denied', cancelled: true })
+      : normalReply(req)
+    t.bridge.endWindowSession('idle')
+    await t.bridge.unlockOnReturn()
+    t.bridge.endWindowSession('idle')
+    await t.bridge.unlockOnReturn()
+    expect(t.agent.types().filter(type => type === 'window_session')).toHaveLength(2)
+    expect(errorOf(await t.call(write)).code).toBe('denied')
+    t.agent.handler = normalReply
+    expect(await t.call(unlock)).toMatchObject({ ok: true, session: { unlocked: true } })
+  })
+
+  it('still revokes a fresh unlock when a poll from before authentication replies late', async () => {
+    const t = make()
+    await t.load()
+    let finishPoll!: () => void
+    const pending = new Promise<void>(resolve => { finishPoll = resolve })
+    const normalReply = t.agent.handler
+    t.agent.handler = req => req['type'] === 'window_session_status' ? pending.then(() => ok(session(false))) : normalReply(req)
+    const poll = t.call({ call: 'window_session', action: 'status' })
+    await t.call(unlock)
+    finishPoll()
+    await poll
+    t.bridge.endWindowSession('idle')
+    expect(errorOf(await t.call(write)).code).toBe('denied')
+    expect(t.agent.types()).toContain('window_session_end')
+  })
+
+  it('does not prompt for an already locked session or after a system lock supersedes idle', async () => {
+    const t = make()
+    await t.load()
+    t.bridge.endWindowSession('idle')
+    await t.bridge.unlockOnReturn()
+    expect(t.agent.types()).not.toContain('window_session')
+
+    await t.call(unlock)
+    t.bridge.endWindowSession('idle')
+    t.bridge.endWindowSession()
+    await t.bridge.unlockOnReturn()
+    expect(t.agent.types().filter(type => type === 'window_session')).toHaveLength(1)
+    expect(errorOf(await t.call(write)).code).toBe('denied')
+  })
+
+  it('defers the prompt if focus moves away again while revocation is pending', async () => {
+    let focused = true
+    const t = make({ isWindowFocused: () => focused })
+    await t.load()
+    await t.call(unlock)
+    let finishEnd!: () => void
+    const ending = new Promise<void>(resolve => { finishEnd = resolve })
+    const normalReply = t.agent.handler
+    t.agent.handler = async req => {
+      if (req['type'] === 'window_session_end') await ending
+      return normalReply(req)
+    }
+    t.bridge.endWindowSession('idle')
+    const returning = t.bridge.unlockOnReturn()
+    focused = false
+    finishEnd()
+    await returning
+    // A reloaded page also attempts to unlock on startup while the app is still in the background.
+    await t.load()
+    expect(await t.call(unlock)).toEqual({ ok: false, cancelled: true })
+    expect(t.agent.types()).toEqual(['window_session', 'window_session_end'])
+
+    focused = true
+    await t.bridge.unlockOnReturn()
+    expect(t.agent.types()).toEqual(['window_session', 'window_session_end', 'window_session'])
+    expect(await t.call(write)).toMatchObject({ ok: true })
+  })
+})
+
 describe('values', () => {
   it('set_value: one session write with the exact bytes, no approval (set_value.session-write-without-approval)', async () => {
     const t = make()

@@ -1322,7 +1322,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     await authorize(req, st, {
       reason: 'admin', project: null, env: null, names: [], missing: [], grantKind: null, covered: null,
       title: 'Unlock Locket', reason120: 'Unlock Locket to edit your vault',
-      detail: 'Allow edits in this app until it closes or the Mac locks or sleeps. Revealing or copying a secret still requires fresh authentication.',
+      detail: 'Allow edits until the app has been out of focus for one minute, the app closes, or your Mac locks or sleeps. Revealing or copying a secret requires fresh authentication.',
     })
     checkClient(st)
     if (windowPeer(st) === null) throw new SecretsError('denied', 'The native app identity could not be verified after authentication.')
