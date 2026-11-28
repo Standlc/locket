@@ -1,22 +1,23 @@
 #!/usr/bin/env node
 /**
- * CLI entrypoint (`secrets`). Owner: CLI. Wires the commander commands of ./commands/*.ts (ARCHITECTURE §16).
+ * CLI entrypoint (`locket`). Owner: CLI. Wires the commander commands of ./commands/*.ts (ARCHITECTURE §16).
  *
  * Every command builds its CallerContext through cliContext() (AgentClient.connect auto-starts the agent), sends
- * through cli/unlock.ts send() (approval loop, SECRETS_TOKEN for `run`), and ends via exitCodeFor on SecretsError
+ * through cli/unlock.ts send() (approval loop, LOCKET_TOKEN for `run`), and ends via exitCodeFor on SecretsError
  * (printed with ui.error), 130 silently on `cancelled`, 2 on commander usage errors.
  *
- * Bare `secrets`: on a terminal (stdout is a TTY) it opens the window, or prints the CLI summary over SSH or when no
+ * Bare `locket`: on a terminal (stdout is a TTY) it opens the window, or prints the CLI summary over SSH or when no
  * window is available (commands/window.ts); without a terminal it prints the help, whose first line is `open the
- * window: secrets window`. Values never appear on argv: `add`/`edit` refuse positional values.
+ * window: locket window`. Values never appear on argv: `add`/`edit` refuse positional values.
  *
  * `run(argv)` returns the exit code instead of exiting, so tests drive the whole program in-process. Commands reach
  * the outside world only through `CliDeps`, which tests replace with fakes. The real entry at the bottom runs only
  * when this file is the main module (dist, or tsx), takes the launcher's NODE_* hand-over out of process.env
  * (run/spawn.ts takeLauncherEnv), flushes stdout/stderr and exits. A reader that goes away
- * (`secrets log | head -1`) ends the program quietly with exit 0 (EPIPE), except while `run` supervises a child,
+ * (`locket log | head -1`) ends the program quietly with exit 0 (EPIPE), except while `run` supervises a child,
  * whose exit code is still mirrored.
  */
+import { nativePartsDisabled } from '../bundle.js'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -64,7 +65,7 @@ export interface CliDeps {
   hasTty: () => boolean
   /** process.stdin is a terminal (otherwise `add` reads the value from stdin). */
   stdinIsTty: () => boolean
-  /** process.stdout is a terminal (bare `secrets` opens the window only then; `get --reveal` appends a newline). */
+  /** process.stdout is a terminal (bare `locket` opens the window only then; `get --reveal` appends a newline). */
   stdoutIsTty: () => boolean
   copyToClipboard: (value: Buffer, clearAfterSeconds: number) => Promise<ClipboardMethod | void>
   runWithSecrets: typeof runWithSecrets
@@ -77,14 +78,14 @@ export interface CliDeps {
   /** stdout sink: data only (tables, request's KEY=value lines, export, plans). Messages go through ui.* (stderr). */
   out: (text: string) => void
   now: () => number
-  /** The state directory (LOAD_SECRETS_HOME or the default), without contacting the agent. */
+  /** The state directory (LOCKET_HOME or the default), without contacting the agent. */
   home: () => string
   /** caller.gui for this process: false over SSH (guiSession()). */
   gui: () => boolean
   /** AgentClient.isRunning: never starts an agent. */
   isRunning: (home: string) => Promise<boolean>
   connect: (opts: ClientOptions) => Promise<AgentClient>
-  /** The helper this CLI would use (findHelper), for `doctor`; `disabled` when LOAD_SECRETS_HELPER=none. */
+  /** The helper this CLI would use (findHelper), for `doctor`; `disabled` when LOCKET_HELPER=none. */
   locateHelper: () => { helper: Helper | null; disabled: boolean }
   windowAvailable: typeof windowAvailable
   launchWindow: typeof launchWindow
@@ -124,7 +125,7 @@ function supervised<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (..
 
 /** findHelper() as a Helper, or why there is none. */
 export function locateHelper(env: NodeJS.ProcessEnv = process.env): { helper: Helper | null; disabled: boolean } {
-  if (env['LOAD_SECRETS_HELPER'] === 'none') return { helper: null, disabled: true }
+  if (nativePartsDisabled(env)) return { helper: null, disabled: true }
   const found = findHelper(env)
   return { helper: found === null ? null : new Helper(found), disabled: false }
 }
@@ -162,7 +163,7 @@ function defaultDeps(tail: string[] | null): CliDeps {
 }
 
 /**
- * `secrets run [flags] -- cmd args…`: everything after the first `--` is the child command and must never be
+ * `locket run [flags] -- cmd args…`: everything after the first `--` is the child command and must never be
  * parsed by commander (the child's own `--env` or `-q` belong to the child). Returns commander's argv and the tail.
  */
 export function splitRunArgv(argv: string[]): { head: string[]; tail: string[] | null } {
@@ -175,7 +176,7 @@ export function splitRunArgv(argv: string[]): { head: string[]; tail: string[] |
 export function createProgram(deps: CliDeps): Command {
   const program = new Command()
   program
-    .name('secrets')
+    .name('locket')
     .description('Development secrets in a locally encrypted vault, per project and environment, injected into one process. Values never travel on argv.')
     .version(readVersion(), '-V, --version', 'print the version')
     .exitOverride()
@@ -270,8 +271,8 @@ function flush(stream: NodeJS.WriteStream): Promise<void> {
 }
 
 if (isEntry()) {
-  // The app's launcher moved the user's NODE_* variables to LOAD_SECRETS_CHILD_*: out of this process's environment,
-  // back only in the commands `secrets run` starts (run/spawn.ts).
+  // The app's launcher moved the user's NODE_* variables to LOCKET_CHILD_*: out of this process's environment,
+  // back only in the commands `locket run` starts (run/spawn.ts).
   takeLauncherEnv()
   // Nothing more can be shown to a reader that is gone; while `run` supervises a child, keep going so the
   // child's exit code is still mirrored (the child gets its own EPIPE/SIGPIPE).

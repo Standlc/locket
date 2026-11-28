@@ -49,6 +49,7 @@
  * Nothing logs, throws, audits or answers a value, a passphrase or a token string (except the `token` response that
  * issues it, once). The agent log has one line per request (`ts type outcome [code]`).
  */
+import { nativePartsDisabled } from '../bundle.js'
 import fs from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
@@ -67,7 +68,7 @@ import type {
 } from '../types.js'
 import {
   DEFAULT_SETTINGS, MAX_GRANT_MINUTES, MAX_TOKEN_MINUTES, MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX,
-  SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
+  LEGACY_TOKEN_ENV, SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
 } from '../types.js'
 import { requestSchema } from '../schemas.js'
 import { ensureHome, pathsFor } from '../paths.js'
@@ -115,7 +116,7 @@ export interface AgentOptions {
   scrypt?: ScryptParams
   /**
    * The native helper binary: an absolute path (tests: test/fixtures/fake-helper), or null to disable the panels,
-   * lock notifications and peer identity. Default findHelper() (`LOAD_SECRETS_HELPER=none` → null). Never taken
+   * lock notifications and peer identity. Default findHelper() (`LOCKET_HELPER=none` → null). Never taken
    * from a request.
    */
   helper?: string | null
@@ -124,7 +125,7 @@ export interface AgentOptions {
   /** Extra (tests): `se-agree` timeout_s, default PANEL_TIMEOUT_S. */
   seAgreeTimeoutS?: number
   /**
-   * Which session started this agent (status.startedFrom). Default: LOAD_SECRETS_AGENT_ORIGIN (`ssh` or `gui`), else
+   * Which session started this agent (status.startedFrom). Default: LOCKET_AGENT_ORIGIN (`ssh` or `gui`), else
    * `unknown`. An `ssh` agent closes SSH_LINGER_MS after its last request once no grant or token is live.
    */
   startedFrom?: AgentOrigin
@@ -211,7 +212,7 @@ const WATCH_READY_MS = 3_000
 const SSH_LINGER_MS = 2_000
 /** Client deadline (120 s) minus the longest a panel can take (60 s + the 10 s backstop) minus a margin. */
 const QUEUED_PANEL_LIMIT_MS = 45_000
-const AGENT_ORIGIN_VAR = 'LOAD_SECRETS_AGENT_ORIGIN'
+const AGENT_ORIGIN_VAR = 'LOCKET_AGENT_ORIGIN'
 /** Watch events that end every grant and token: screen lock and user switching always, sleep with lock_on_sleep. */
 const LOCK_EVENTS: ReadonlySet<WatchEvent> = new Set(['screen_locked', 'session_resigned', 'will_sleep'])
 /** §9.1: the approval panel's duration set (without until-lock when it is unavailable, §9.4). */
@@ -351,11 +352,11 @@ function originFromEnv(): AgentOrigin {
 }
 
 function noVault(): SecretsError {
-  return new SecretsError('no_vault', 'no vault; run `secrets setup`', ['secrets setup'])
+  return new SecretsError('no_vault', 'no vault; run `locket setup`', ['locket setup'])
 }
 
 function vaultExistsError(): SecretsError {
-  return new SecretsError('vault_exists', 'a vault already exists', ['secrets agent status', 'secrets passphrase  # change the passphrase'])
+  return new SecretsError('vault_exists', 'a vault already exists', ['locket agent status', 'locket passphrase  # change the passphrase'])
 }
 
 function tamperedError(what: string): SecretsError {
@@ -385,7 +386,7 @@ function invalidEnvName(name: string): SecretsError {
 }
 
 function checkInjectAs(v: string): void {
-  if (!isValidEntryName(v) || v === TOKEN_ENV) {
+  if (!isValidEntryName(v) || v === TOKEN_ENV || v === LEGACY_TOKEN_ENV) {
     throw new SecretsError(
       'invalid_request',
       `invalid inject_as variable ${JSON.stringify(v)}\nvariables match [A-Za-z_][A-Za-z0-9_]*, may not start with ${RESERVED_NAME_PREFIX} and may not be ${TOKEN_ENV}`,
@@ -420,7 +421,7 @@ function label(p: { id: string; name: string }): ProjectLabel {
 /** `NAME has no ENV entry in PROJECT (has: …)` when another environment has it, else `no entry named NAME in PROJECT`. */
 function entryNotFound(p: Project, env: string, name: string, flag: string): SecretsError {
   const has = p.environments.map(e => e.name).filter(e => e !== env && p.entries.some(x => x.env === e && x.name === name))
-  const hint = `secrets ls${flag}`
+  const hint = `locket ls${flag}`
   if (has.length > 0) return new SecretsError('not_found', `${name} has no ${env} entry in ${p.name} (has: ${has.join(', ')})`, [hint])
   return new SecretsError('not_found', `no entry named ${name} in ${p.name}`, [hint])
 }
@@ -432,7 +433,7 @@ function missingError(p: Project, env: string, missing: MissingEntry[], flag: st
   return new SecretsError(
     'missing',
     `${where(p.name, env)} is missing ${names.join(', ')}\n${lines.join('\n')}`,
-    names.map(n => `secrets add ${n} --env ${env}${flag}`),
+    names.map(n => `locket add ${n} --env ${env}${flag}`),
   )
 }
 
@@ -502,12 +503,12 @@ function listDiff(before: readonly string[], after: readonly string[]): string {
   return all.length > 0 ? all.join(' ') : 'reordered'
 }
 
-/** The panel's command line: the client's command, else `secrets <op>` (the window: `Load Secrets window`). */
+/** The panel's command line: the client's command, else `locket <op>` (the window: `Locket window`). */
 function commandText(req: { type: string; caller: CallerContext }, replace = false): string {
   if (req.caller.command.length > 0) return shellJoin(req.caller.command)
-  if (req.caller.client === 'window') return 'Load Secrets window'
+  if (req.caller.client === 'window') return 'Locket window'
   const words = req.type === 'set' && replace ? 'edit' : (CLI_WORDS[req.type] ?? req.type)
-  return `secrets ${words}`
+  return `locket ${words}`
 }
 
 // ---------------------------------------------------------------------------
@@ -556,8 +557,8 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   const queuedPanelLimitMs = opts.queuedPanelLimitMs ?? QUEUED_PANEL_LIMIT_MS
   const watchReadyMs = opts.watchReadyMs ?? WATCH_READY_MS
   /** Why there is no helper object (setup/enrolment `unavailable` detail, status.peerWhy). */
-  const noHelperWhy = opts.helper === undefined && process.env['LOAD_SECRETS_HELPER'] === 'none'
-    ? 'helper disabled by LOAD_SECRETS_HELPER=none'
+  const noHelperWhy = opts.helper === undefined && nativePartsDisabled(process.env)
+    ? 'helper disabled by LOCKET_HELPER=none'
     : 'helper not installed'
 
   // ---- mutex ----
@@ -597,7 +598,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     ?? ((value: Buffer, seconds: number) => copyToClipboard(value, seconds, { gui: true, helper: helperPath, helperOptions: opts.helperOptions ?? {} }))
 
   function peerWhy(): string {
-    if (helper === null) return noHelperWhy === 'helper not installed' ? 'the native helper is not installed' : 'the native helper is disabled (LOAD_SECRETS_HELPER=none)'
+    if (helper === null) return noHelperWhy === 'helper not installed' ? 'the native helper is not installed' : 'the native helper is disabled (LOCKET_HELPER=none)'
     return 'this build of the agent reads no kernel process identity'
   }
 
@@ -1089,7 +1090,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   }
 
   function untilLockRefused(why: string): SecretsError {
-    return new SecretsError('invalid_request', `until lock is unavailable: ${why}; choose a duration`, ['secrets doctor'])
+    return new SecretsError('invalid_request', `until lock is unavailable: ${why}; choose a duration`, ['locket doctor'])
   }
 
   /** Run `watch` while K is held (called at the end of every request and after timer-driven changes). */
@@ -1309,18 +1310,18 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const session = activeWindowSession(st)
     return {
       available, unlocked: session !== null, expiresAt: session?.expiresAt ?? null,
-      ...(!available ? { reason: 'The native app identity could not be verified. Install or rebuild the matching Load Secrets app and helper.' } : {}),
+      ...(!available ? { reason: 'The native app identity could not be verified. Install or rebuild the matching Locket app and helper.' } : {}),
     }
   }
 
   async function opWindowSession(req: Req<'window_session'>, st: ReqState): Promise<Response> {
     requireVault()
     const peer = windowPeer(st)
-    if (peer === null) throw new SecretsError('denied', 'Only the verified native Load Secrets app can open an edit session.')
+    if (peer === null) throw new SecretsError('denied', 'Only the verified native Locket app can open an edit session.')
     // Explicit unlock always authenticates: a native lock notification may have raced its revocation request.
     await authorize(req, st, {
       reason: 'admin', project: null, env: null, names: [], missing: [], grantKind: null, covered: null,
-      title: 'Unlock Load Secrets', reason120: 'Unlock Load Secrets to edit your vault',
+      title: 'Unlock Locket', reason120: 'Unlock Locket to edit your vault',
       detail: 'Allow edits in this app until it closes or the Mac locks or sleeps. Revealing or copying a secret still requires fresh authentication.',
     })
     checkClient(st)
@@ -1339,7 +1340,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
 
   async function opWindowSessionEnd(st: ReqState): Promise<Response> {
     const peer = windowPeer(st)
-    if (peer === null) throw new SecretsError('denied', 'Only the verified native Load Secrets app can end its edit session.')
+    if (peer === null) throw new SecretsError('denied', 'Only the verified native Locket app can end its edit session.')
     windowSessions.delete(windowSessionKey(peer))
     syncLockState()
     await record(st, 'window_session_end', 'none', { detail: 'native_app_locked' })
@@ -1355,7 +1356,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const canGrant = need.grantKind !== null && st.eligible
     if (canGrant) validateGrantChoice(req.grant)
     if (WINDOW_EDIT_REQUESTS.has(req.type) && windowPeer(st) !== null && activeWindowSession(st) === null) {
-      throw new SecretsError('denied', 'Unlock Load Secrets before making changes in this app.')
+      throw new SecretsError('denied', 'Unlock Locket before making changes in this app.')
     }
     if (req.auth !== undefined) {
       if (canGrant && req.grant?.type === 'until-lock') {
@@ -1564,7 +1565,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       const clash = file.projects.find(x => sameProjectName(x.name, name))
       if (clash !== undefined) {
         if (req.auth !== undefined) throw new SecretsError('exists', `project ${clash.name} was created meanwhile; run the command again`)
-        throw new SecretsError('exists', `project ${clash.name} already exists`, ['secrets project ls'])
+        throw new SecretsError('exists', `project ${clash.name} already exists`, ['locket project ls'])
       }
       const scopes = checkNewScopes(cp.scopes, file, sctx)
       return { project: null, create: { name, scopes }, holder: newHolder(name), name, flag: projectFlag(name), warnings: [] }
@@ -1597,7 +1598,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       const owner = ruleOwner(file.projects, r) ?? (matchesScope(r, sctx)
         ? file.projects.find(p => p.scopes.some(existing => matchesScope(existing, sctx))) ?? null
         : null)
-      if (owner !== null) throw new SecretsError('exists', `this repository already belongs to project ${owner.name}`, ['secrets project ls'])
+      if (owner !== null) throw new SecretsError('exists', `this repository already belongs to project ${owner.name}`, ['locket project ls'])
       out.push(r)
     }
     return out
@@ -1942,7 +1943,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const flag = req.project !== undefined ? projectFlag(project.name) : ''
     const purposeFlag = req.purpose === 'copy' ? '--copy' : '--reveal'
     const env = selectEnvironment(project, req.env, {
-      onceHint: e => `secrets get ${shellJoin([req.name])} --env ${e}${flag} ${purposeFlag}`, projectFlag: flag,
+      onceHint: e => `locket get ${shellJoin([req.name])} --env ${e}${flag} ${purposeFlag}`, projectFlag: flag,
     })
     st.env = env
     st.names = [req.name]
@@ -1982,7 +1983,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const project = selectProject(v.file.projects, sctxOf(st), req.project)
     st.project = project.name
     const flag = req.project !== undefined ? projectFlag(project.name) : ''
-    const env = selectEnvironment(project, req.env, { onceHint: e => `secrets export --env ${e}${flag} --i-know`, projectFlag: flag })
+    const env = selectEnvironment(project, req.env, { onceHint: e => `locket export --env ${e}${flag} --i-know`, projectFlag: flag })
     st.env = env
     const chosen = project.entries.filter(e => e.env === env).sort(byName)
     st.names = chosen.map(e => e.name)
@@ -2014,15 +2015,15 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       const t = writeTarget(req, st, file)
       st.project = t.name
       const verb = req.replace === true ? 'edit' : 'add'
-      const { env, create: createEnv } = writeEnv(t, req.env, req.create?.env, e => `secrets ${verb} ${shellJoin([req.name])} --env ${e}${t.flag}`)
+      const { env, create: createEnv } = writeEnv(t, req.env, req.create?.env, e => `locket ${verb} ${shellJoin([req.name])} --env ${e}${t.flag}`)
       st.env = env
       const existing = t.project !== null && !createEnv ? t.project.entries.find(e => e.env === env && e.name === req.name) : undefined
       if (req.replace !== true && existing !== undefined) {
-        throw new SecretsError('exists', `${req.name} already has a ${env} entry in ${t.name}`, [`secrets edit ${shellJoin([req.name])} --env ${env}${t.flag}`])
+        throw new SecretsError('exists', `${req.name} already has a ${env} entry in ${t.name}`, [`locket edit ${shellJoin([req.name])} --env ${env}${t.flag}`])
       }
       if (req.replace === true && existing === undefined) {
         const base = t.project !== null ? entryNotFound(t.project, env, req.name, t.flag).message : `no entry named ${req.name} in ${t.name}`
-        throw new SecretsError('not_found', base, [`secrets add ${shellJoin([req.name])} --env ${env}${t.flag}`])
+        throw new SecretsError('not_found', base, [`locket add ${shellJoin([req.name])} --env ${env}${t.flag}`])
       }
       const creating = t.create !== null || createEnv
       const covered = !creating && st.eligible && t.project !== null ? grants.coveringWrite(t.project.id, env, now()) : null
@@ -2071,7 +2072,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       st.names = plan.map(x => x.name)
       const t = writeTarget(req, st, file)
       st.project = t.name
-      const { env, create: createEnv } = writeEnv(t, req.env, req.create?.env, e => `secrets import FILE --env ${e}${t.flag}`)
+      const { env, create: createEnv } = writeEnv(t, req.env, req.create?.env, e => `locket import FILE --env ${e}${t.flag}`)
       st.env = env
       const creating = t.create !== null || createEnv
       const covered = !creating && st.eligible && t.project !== null ? grants.coveringWrite(t.project.id, env, now()) : null
@@ -2178,7 +2179,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const project = selectProject(file.projects, sctxOf(st), req.project)
     st.project = project.name
     const flag = req.project !== undefined ? projectFlag(project.name) : ''
-    const env = selectEnvironment(project, req.env, { onceHint: e => `secrets rm ${shellJoin([req.name])} --env ${e}${flag}`, projectFlag: flag })
+    const env = selectEnvironment(project, req.env, { onceHint: e => `locket rm ${shellJoin([req.name])} --env ${e}${flag}`, projectFlag: flag })
     st.env = env
     st.names = [req.name]
     if (!project.entries.some(e => e.env === env && e.name === req.name)) throw entryNotFound(project, env, req.name, flag)
@@ -2192,14 +2193,14 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     st.project = project.name
     const flag = req.project !== undefined ? projectFlag(project.name) : ''
     const env = selectEnvironment(project, req.env, {
-      onceHint: e => `secrets mv ${shellJoin([req.from])} ${shellJoin([req.to])} --env ${e}${flag}`, projectFlag: flag,
+      onceHint: e => `locket mv ${shellJoin([req.from])} ${shellJoin([req.to])} --env ${e}${flag}`, projectFlag: flag,
     })
     st.env = env
     st.names = req.from === req.to ? [req.from] : [req.from, req.to]
     if (!isValidEntryName(req.to)) throw invalidNames([req.to])
     if (!project.entries.some(e => e.env === env && e.name === req.from)) throw entryNotFound(project, env, req.from, flag)
     if (project.entries.some(e => e.env === env && e.name === req.to)) {
-      throw new SecretsError('exists', `${req.to} already has a ${env} entry in ${project.name}`, [`secrets ls${flag}`])
+      throw new SecretsError('exists', `${req.to} already has a ${env} entry in ${project.name}`, [`locket ls${flag}`])
     }
     return entryWrite(req, st, project, env, st.names, `Rename ${req.from} to ${req.to}`, undefined,
       v => { v.renameEntry(project.id, env, req.from, req.to) })
@@ -2242,7 +2243,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       throw new SecretsError(
         'exists',
         `${req.name} already has a ${to} entry in ${target.name}`,
-        [`secrets cp ${shellJoin([req.name])} --from ${from} --to ${to}${flag}${toFlag} --replace`],
+        [`locket cp ${shellJoin([req.name])} --from ${from} --to ${to}${flag}${toFlag} --replace`],
       )
     }
     const detail = `copies ${req.name} from ${where(source.name, from)} to ${where(target.name, to)}`
@@ -2259,7 +2260,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     if (!isValidProjectName(req.name)) throw invalidProjectName(req.name)
     st.project = req.name
     const clash = file.projects.find(x => sameProjectName(x.name, req.name))
-    if (clash !== undefined) throw new SecretsError('exists', `project ${clash.name} already exists`, ['secrets project ls'])
+    if (clash !== undefined) throw new SecretsError('exists', `project ${clash.name} already exists`, ['locket project ls'])
     const scopes = checkNewScopes(req.scopes ?? [projectRuleFor(sctx)], file, sctx)
     const detail = `creates project ${req.name} (${scopes.map(ruleText).join(', ')})`
     let createdId = ''
@@ -2276,7 +2277,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     if (!isValidProjectName(req.to)) throw invalidProjectName(req.to)
     if (req.to === project.name) throw new SecretsError('invalid_request', `${project.name} is already called ${req.to}`)
     const clash = file.projects.find(x => x.id !== project.id && sameProjectName(x.name, req.to))
-    if (clash !== undefined) throw new SecretsError('exists', `project ${clash.name} already exists`, ['secrets project ls'])
+    if (clash !== undefined) throw new SecretsError('exists', `project ${clash.name} already exists`, ['locket project ls'])
     const v = await adminWrite(req, st, {
       project: label(project), env: null, names: [], detail: `renames ${project.name} to ${req.to}`, title: `Change ${project.name}`,
     }, vv => { vv.renameProject(project.id, req.to) })
@@ -2291,7 +2292,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     st.names = [...new Set(project.entries.map(e => e.name))].sort()
     if (n > 0 && req.deleteEntries !== true) {
       throw new SecretsError('invalid_request', `${project.name} still has ${entriesText(n)}`,
-        [`secrets project rm ${shellJoin([project.name])} --yes  # deletes them too`])
+        [`locket project rm ${shellJoin([project.name])} --yes  # deletes them too`])
     }
     await adminWrite(req, st, {
       project: label(project), env: null, names: st.names, detail: `removes project ${project.name} and its ${entriesText(n)}`,
@@ -2318,7 +2319,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     st.project = t.name
     st.env = req.name
     if (t.holder.environments.some(e => e.name === req.name)) {
-      throw new SecretsError('exists', `environment ${req.name} already exists in ${t.name}`, [`secrets env ls${t.flag}`])
+      throw new SecretsError('exists', `environment ${req.name} already exists in ${t.name}`, [`locket env ls${t.flag}`])
     }
     const injectAs = req.inject_as !== undefined && req.inject_as !== '' ? req.inject_as : undefined
     if (injectAs !== undefined) checkInjectAs(injectAs)
@@ -2368,7 +2369,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     st.names = doomed.map(e => e.name).sort()
     if (doomed.length > 0 && req.deleteEntries !== true) {
       throw new SecretsError('invalid_request', `${env} still has ${entriesText(doomed.length)} in ${project.name}`,
-        [`secrets env rm ${env}${flag} --yes  # deletes them too`])
+        [`locket env rm ${env}${flag} --yes  # deletes them too`])
     }
     const detail = `removes environment ${env} from ${project.name}${doomed.length > 0 ? ` and its ${entriesText(doomed.length)}` : ''}`
     const v = await adminWrite(req, st, { project: label(project), env, names: st.names, detail, title: `Change ${project.name}` },
@@ -2387,7 +2388,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     if (!isValidEnvName(req.to)) throw invalidEnvName(req.to)
     if (req.to === from) throw new SecretsError('invalid_request', `environment ${from} is already called ${req.to}`)
     if (project.environments.some(e => e.name === req.to)) {
-      throw new SecretsError('exists', `environment ${req.to} already exists in ${project.name}`, [`secrets env ls${flag}`])
+      throw new SecretsError('exists', `environment ${req.to} already exists in ${project.name}`, [`locket env ls${flag}`])
     }
     st.names = project.entries.filter(e => e.env === from).map(e => e.name).sort()
     await authorize(req, st, {
@@ -2442,7 +2443,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     if (agentsChange) parts.push(`agents: ${listDiff(cur.agent_executables, patch.agent_executables!)}`)
     if (markersChange) parts.push(`agent markers: ${listDiff(cur.agent_env_markers, patch.agent_env_markers!)}`)
     const detail = `settings: ${parts.length > 0 ? parts.join(', ') : 'no change'}`
-    await adminWrite(req, st, { project: null, env: null, names: [], detail, title: 'Change load-secrets settings' },
+    await adminWrite(req, st, { project: null, env: null, names: [], detail, title: 'Change locket settings' },
       vv => {
         // review-v2 F2: the approval verified the file; the agent-list rule is decided with the verified lists.
         if ((agentsChange || markersChange) && !stillEligible(st)) {
@@ -2520,7 +2521,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       throw new SecretsError(
         'invalid_request',
         `the agent lists in the vault file give this request another session root than the panel showed (${binding.root.name} (${binding.root.pid})${again !== null ? ` → ${again.root.name} (${again.root.pid})` : ''}); no token was issued`,
-        [`secrets request --env ${shellJoin([env])}${flag} --only ${shellJoin([parts.names.join(',')])}  # again: the panel now shows the verified root`],
+        [`locket request --env ${shellJoin([env])}${flag} --only ${shellJoin([parts.names.join(',')])}  # again: the panel now shows the verified root`],
       )
     }
     const approved = checkTokenDecision(r.decision, parts.names)
@@ -2554,7 +2555,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     } else {
       count = grants.revoke(req.id)
       if (count === 0) count = tokens.revoke(req.id, 'revoked', now())
-      if (count === 0) throw new SecretsError('not_found', `no grant or token with id ${req.id}`, ['secrets grants ls'])
+      if (count === 0) throw new SecretsError('not_found', `no grant or token with id ${req.id}`, ['locket grants ls'])
       syncRootWatches()
     }
     syncLockState()

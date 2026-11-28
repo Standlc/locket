@@ -1,15 +1,15 @@
 #!/bin/bash
-# Build load-secrets-helper (helper protocol 2) for arm64 and x86_64 (macOS 13+), sign each with the hardened runtime,
+# Build locket-helper (helper protocol 2) for arm64 and x86_64 (macOS 13+), sign each with the hardened runtime,
 # and install:
 #
 #   native/helper/build.sh                        the dev flavour:
 #     native/helper/Sources/SigningTeam.swift         TEAM, the signing identity's Team ID, and without TEAM the dev
 #                                                     app's CDHash (generated, gitignored)
-#     native/helper/.build/<arch>/load-secrets-helper per-arch build output
-#     native/helper/bin/load-secrets-helper           host arch (dev builds; found by the agent)
+#     native/helper/.build/<arch>/locket-helper per-arch build output
+#     native/helper/bin/locket-helper           host arch (dev builds; found by the agent)
 #   native/helper/build.sh --release --out DIR    the release flavour (scripts/build-app.mjs), only into DIR:
-#     DIR/SigningTeam.swift, DIR/<arch>/load-secrets-helper (build-app copies it into
-#     Load Secrets.app/Contents/Helpers and re-signs it there); native/helper/bin and .build are not touched
+#     DIR/SigningTeam.swift, DIR/<arch>/locket-helper (build-app copies it into
+#     Locket.app/Contents/Helpers and re-signs it there); native/helper/bin and .build are not touched
 #
 # The release flavour is compiled with `-D LS_RELEASE`: it knows only the release layout (Installation.swift), so a
 # copy of the bundled helper placed in some `<x>/native/helper/bin/` is no installation and trusts no agent.
@@ -19,7 +19,7 @@
 # It is read from the identity itself (a scratch binary signed with it: codesign's TeamIdentifier) and must be 10
 # uppercase alphanumerics. An ad hoc build has no TEAM: its release launcher check refuses, and it attests no window,
 # but for one dev-only exception (docs/electron-app.md §8.2): the dev flavour without TEAM pins the ad hoc dev app
-# found at <repo>/.tmp-dist/electron-dev/Load Secrets Dev.app (made by scripts/dev-app.mjs, which makes or re-signs it
+# found at <repo>/.tmp-dist/electron-dev/Locket Dev.app (made by scripts/dev-app.mjs, which makes or re-signs it
 # before building the helper) by its CDHash for the host arch (the slice that runs, so the running process's dynamic
 # CDHash), and attests that window by it (WindowTrust.swift). No app, or no valid CDHash: no pin. The release flavour
 # never has one. <repo> is derived from this script's own path, never from the environment.
@@ -56,8 +56,8 @@ if [ -n "$OUT" ]; then mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"; fi
 BUILD_DIR="${OUT:-$HERE/.build}"
 IDENTITY="${CODESIGN_IDENTITY:--}"
 ARCHS="${ARCHS:-arm64 x86_64}"
-NAME="load-secrets-helper"
-BUNDLE_ID="com.load-secrets.helper"
+NAME="locket-helper"
+BUNDLE_ID="com.locket.helper"
 MIN_MACOS="13.0"
 
 # One version everywhere: the Swift constant, the embedded Info.plist and the root package must agree, or the agent
@@ -91,7 +91,7 @@ fi
 # The dev app's CDHash: the dev flavour without TEAM only (see the header).
 DEV_PIN=""
 if [ "$FLAVOR" = development ] && [ -z "$TEAM" ]; then
-  dev_app="$ROOT/.tmp-dist/electron-dev/Load Secrets Dev.app"
+  dev_app="$ROOT/.tmp-dist/electron-dev/Locket Dev.app"
   if [ -d "$dev_app" ]; then
     DEV_PIN="$(codesign -dvvv --arch "$(uname -m)" "$dev_app" 2>&1 | sed -n 's/^CDHash=//p')" || DEV_PIN=""
     if ! [[ "$DEV_PIN" =~ ^[0-9a-f]{40}$ ]]; then
@@ -144,7 +144,7 @@ for arch in $ARCHS; do
   swiftc -O -wmo \
     -swift-version 6 \
     -target "$arch-apple-macos$MIN_MACOS" \
-    -module-name LoadSecretsHelper \
+    -module-name LocketHelper \
     -module-cache-path "$out_dir/module-cache" \
     ${FLAGS[@]+"${FLAGS[@]}"} \
     -Xlinker -dead_strip \

@@ -58,7 +58,7 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDel
         window = NSWindow(contentRect: NSRect(origin: .zero, size: Self.contentSize),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "Load Secrets"
+        window.title = "Locket"
         window.isReleasedWhenClosed = false
         window.isRestorable = false                   // no Saved Application State
         window.tabbingMode = .disallowed

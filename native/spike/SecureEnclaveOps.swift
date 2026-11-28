@@ -14,7 +14,7 @@ import Security
 ///   [16 bytes GCM tag]
 enum SE {
     static let plaintext = "vault-key-test-32-bytes-xxxxxxxx"
-    static let hkdfSalt = Data("load-secrets-spike-v0".utf8)
+    static let hkdfSalt = Data("locket-spike-v0".utf8)
 
     static func available() {
         out("SecureEnclave.isAvailable = \(SecureEnclave.isAvailable)")
@@ -108,7 +108,7 @@ enum SE {
         let ct = try readFile(ctPath)
 
         let ctx = LAContext()
-        ctx.localizedReason = "load-secrets wants to unlock the vault"
+        ctx.localizedReason = "locket wants to unlock the vault"
         let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: blob, authenticationContext: ctx)
         out("loaded blob with LAContext; performing key agreement (expect system auth sheet) ...")
         let t0 = Date()

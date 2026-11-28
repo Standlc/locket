@@ -18,7 +18,7 @@ enum RequestReader {
     static let maxBytes = 1 << 20
 
     static func read() throws -> RequestInput {
-        // A human running `load-secrets-helper version` in a terminal should
+        // A human running `locket-helper version` in a terminal should
         // not have to type `{}` and Ctrl-D.
         if isatty(STDIN_FILENO) == 1 {
             return RequestInput(body: Data("{}".utf8), reachedEOF: false)

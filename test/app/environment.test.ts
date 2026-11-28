@@ -7,7 +7,7 @@ describe('windowEnvironmentRefusals', () => {
     expect(windowEnvironmentRefusals({})).toEqual([])
     expect(windowEnvironmentRefusals({
       PATH: '/usr/bin:/bin', HOME: '/Users/me', TMPDIR: '/var/folders/x/T/', MallocNanoZone: '0', NODE_DISABLE_COMPILE_CACHE: '1',
-      __CFBundleIdentifier: 'com.load-secrets.app', XPC_SERVICE_NAME: '0', NODE_EXTRA_CA_CERTS: '/Library/corp.pem', node_options: 'x',
+      __CFBundleIdentifier: 'com.locket.app', XPC_SERVICE_NAME: '0', NODE_EXTRA_CA_CERTS: '/Library/corp.pem', node_options: 'x',
     })).toEqual([])
   })
 

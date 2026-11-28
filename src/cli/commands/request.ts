@@ -1,19 +1,19 @@
 /**
- * `secrets request --env E --only A,B [--project P] [--for DURATION] [--as LABEL]` (ARCHITECTURE §9.5, §16). Owner: CLI.
+ * `locket request --env E --only A,B [--project P] [--for DURATION] [--as LABEL]` (ARCHITECTURE §9.5, §16). Owner: CLI.
  *
  * Blocks until the user decides in the token panel, then prints on stdout exactly, in this order and nothing else:
  *
- *   SECRETS_TOKEN=lst_…
- *   SECRETS_TOKEN_ID=<uuid>
- *   SECRETS_TOKEN_PROJECT=<project name>
- *   SECRETS_TOKEN_ENV=<env>
- *   SECRETS_TOKEN_NAMES=<granted names, comma-separated>
- *   SECRETS_TOKEN_NOT_GRANTED=<requested names the user unticked, comma-separated; may be empty>
- *   SECRETS_TOKEN_UNTIL=time|session
- *   SECRETS_TOKEN_EXPIRES=<ISO 8601, empty for session>
+ *   LOCKET_TOKEN=lst_…
+ *   LOCKET_TOKEN_ID=<uuid>
+ *   LOCKET_TOKEN_PROJECT=<project name>
+ *   LOCKET_TOKEN_ENV=<env>
+ *   LOCKET_TOKEN_NAMES=<granted names, comma-separated>
+ *   LOCKET_TOKEN_NOT_GRANTED=<requested names the user unticked, comma-separated; may be empty>
+ *   LOCKET_TOKEN_UNTIL=time|session
+ *   LOCKET_TOKEN_EXPIRES=<ISO 8601, empty for session>
  *
  * and on stderr `granted N secrets from PROJECT [ENV] until HH:MM` (`until MMM D HH:MM` when not today, `until NAME
- * (PID) exits` for a session token), then `use it: SECRETS_TOKEN=<token> secrets run -- <command>` (the literal
+ * (PID) exits` for a session token), then `use it: LOCKET_TOKEN=<token> locket run -- <command>` (the literal
  * `<token>`: the token is printed once, on stdout).
  *
  * `--for`: `15m`, `1h`, `4h`, `session`, `<N>m` (1..43200), `<N>h` (1..720) or `<N>d` (1..30); default 1h. Anything
@@ -53,14 +53,14 @@ export function parseDuration(text: string | undefined): TokenDuration {
 export function tokenLines(token: string, view: TokenView): string {
   const notGranted = view.requested.filter(n => !view.names.includes(n))
   return [
-    `SECRETS_TOKEN=${token}`,
-    `SECRETS_TOKEN_ID=${view.id}`,
-    `SECRETS_TOKEN_PROJECT=${view.project.name}`,
-    `SECRETS_TOKEN_ENV=${view.env}`,
-    `SECRETS_TOKEN_NAMES=${view.names.join(',')}`,
-    `SECRETS_TOKEN_NOT_GRANTED=${notGranted.join(',')}`,
-    `SECRETS_TOKEN_UNTIL=${view.until}`,
-    `SECRETS_TOKEN_EXPIRES=${view.until === 'time' && view.expires_at !== null ? new Date(view.expires_at).toISOString() : ''}`,
+    `LOCKET_TOKEN=${token}`,
+    `LOCKET_TOKEN_ID=${view.id}`,
+    `LOCKET_TOKEN_PROJECT=${view.project.name}`,
+    `LOCKET_TOKEN_ENV=${view.env}`,
+    `LOCKET_TOKEN_NAMES=${view.names.join(',')}`,
+    `LOCKET_TOKEN_NOT_GRANTED=${notGranted.join(',')}`,
+    `LOCKET_TOKEN_UNTIL=${view.until}`,
+    `LOCKET_TOKEN_EXPIRES=${view.until === 'time' && view.expires_at !== null ? new Date(view.expires_at).toISOString() : ''}`,
   ].join('\n') + '\n'
 }
 
@@ -73,7 +73,7 @@ export function tokenUntil(view: TokenView, now: number): string {
 export function register(program: Command, deps: CliDeps): void {
   program
     .command('request')
-    .description('ask the user, in the token panel, for an agent token that lets `secrets run` use these secrets')
+    .description('ask the user, in the token panel, for an agent token that lets `locket run` use these secrets')
     .requiredOption('--env <name>', 'the environment the token covers')
     .requiredOption('--only <names>', 'the secrets the token covers (comma-separated, repeatable)', namesCollector, [])
     .option('--project <name>', 'project (default: the one this directory belongs to)')
@@ -92,6 +92,6 @@ export function register(program: Command, deps: CliDeps): void {
       const res = deps.expect(await deps.send(ctx.client, req), 'token')
       deps.out(tokenLines(res.token, res.view))
       ui.info(`granted ${count(res.view.names.length, 'secret')} from ${placeText(res.view.project.name, res.view.env)} ${tokenUntil(res.view, deps.now())}`)
-      ui.info('use it: SECRETS_TOKEN=<token> secrets run -- <command>')
+      ui.info('use it: LOCKET_TOKEN=<token> locket run -- <command>')
     })
 }

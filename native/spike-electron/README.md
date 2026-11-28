@@ -13,15 +13,15 @@ attesting it by Team ID; and the focus hand-off and clicks during approval of §
 ## (a) Node under the hardened runtime
 
 The official `node-v24.22.3-darwin-arm64.tar.gz` (SHA-256 checked against SHASUMS256.txt and the value pinned in
-scripts/build-app.mjs), re-signed `--options runtime --identifier com.load-secrets.node --entitlements
+scripts/build-app.mjs), re-signed `--options runtime --identifier com.locket.node --entitlements
 packaging/entitlements/node.plist` as `Contents/Helpers/node` of the packaged app:
 
-- `Contents/Resources/bin/secrets --version` → `0.4.0`, through the launcher, with `NODE_OPTIONS=--require …` set and
+- `Contents/Resources/bin/locket --version` → `0.4.0`, through the launcher, with `NODE_OPTIONS=--require …` set and
   dropped (verify-app.mjs).
-- `secrets doctor` with `LOAD_SECRETS_HOME=$(mktemp -d /tmp/lsXXXX)` and `LOAD_SECRETS_HELPER=none` started the agent:
-  `ps` shows exactly `…/Load Secrets.app/Contents/Helpers/node …/Load Secrets.app/Contents/Resources/cli/dist/agent/main.js`
-  (parent launchd, detached), the command line §5.1 accepts; `codesign -dv <pid>`: `Identifier=com.load-secrets.node`,
-  `flags=0x10002(adhoc,runtime)`, entitlements `{"com.apple.security.cs.allow-jit":true}`. `secrets agent stop`
+- `locket doctor` with `LOCKET_HOME=$(mktemp -d /tmp/lsXXXX)` and `LOCKET_HELPER=none` started the agent:
+  `ps` shows exactly `…/Locket.app/Contents/Helpers/node …/Locket.app/Contents/Resources/cli/dist/agent/main.js`
+  (parent launchd, detached), the command line §5.1 accepts; `codesign -dv <pid>`: `Identifier=com.locket.node`,
+  `flags=0x10002(adhoc,runtime)`, entitlements `{"com.apple.security.cs.allow-jit":true}`. `locket agent stop`
   stopped it; no process was left.
 - Without `allow-jit` V8 aborts at start (`Failed to reserve virtual memory for CodeRange`, the orchestrator's check),
   so **`allow-jit` is the one entitlement the arm64 Node needs**. No native module is loaded (Resources/cli is
@@ -117,7 +117,7 @@ code is not done per request.
 
 `node scripts/build-app.mjs --allow-ad-hoc --arch both` (about 50 s per arch with the caches warm; `--allow-ad-hoc`
 lets an uncommitted tree through, recorded as dirty) →
-`.tmp-dist/app-release/{arm64,x64}/` (`Load Secrets.app`, the zip, the UDZO dmg), then `scripts/verify-app.mjs` on
+`.tmp-dist/app-release/{arm64,x64}/` (`Locket.app`, the zip, the UDZO dmg), then `scripts/verify-app.mjs` on
 each (the x64 node and app run under Rosetta): all checks pass (codesign --verify --strict
 --deep; the 17 Mach-O with their identifiers and entitlements, the activation addon rebuilt for the arch included;
 the six fuses of §7.2; the Info.plist keys, without Electron's `NSAllowsArbitraryLoads` and privacy usage strings,
@@ -125,9 +125,9 @@ which the build removes, and with LSEnvironment `MallocNanoZone=0`, `NODE_DISABL
 ElectronAsarIntegrity equal to the asar header's hash; app.asar holding exactly the app's files; the layout of §3; the
 launcher; no native module in the CLI; one TEAM, null, for the bundled helper (`debug-trust`), the app and the CLI;
 the bundled helper the release flavour (`build.sh --release`, no dev layout) deriving this bundle from its path; the
-bundled node and `secrets --version`; the app inside the dmg, attached `-nobrowse -readonly -noautoopen`, and inside
-the zip passing the strict deep validation with the app's CDHash; each archive's top level exactly `Load Secrets.app`,
-a real directory, plus the dmg's `Applications` link: codesign and the CDHash follow a `Load Secrets.app` link to the
+bundled node and `locket --version`; the app inside the dmg, attached `-nobrowse -readonly -noautoopen`, and inside
+the zip passing the strict deep validation with the app's CDHash; each archive's top level exactly `Locket.app`,
+a real directory, plus the dmg's `Applications` link: codesign and the CDHash follow a `Locket.app` link to the
 build machine's copy, so an archive holding only a link passed before). Also:
 
 - **The source**: build-app builds from a staged copy outside the repository: the files git sees under the build's
@@ -140,7 +140,7 @@ build machine's copy, so an archive holding only a link passed before). Also:
   lockfile's SHA-256, the signer, the app's CDHash and the archives' SHA-256. The staged app code was byte-identical
   to a build from the repository's own node_modules on this Mac.
 
-- `verify-app.mjs --run-as-node`, both arches: `ELECTRON_RUN_AS_NODE=1 "…/MacOS/Load Secrets" -e 'console.log(1)'
+- `verify-app.mjs --run-as-node`, both arches: `ELECTRON_RUN_AS_NODE=1 "…/MacOS/Locket" -e 'console.log(1)'
   --refused-switch` exits 64 without printing `1` (RunAsNode off; the release argv check refuses `-e` before any
   window). The first x64 run under Rosetta took over 15 s (translation), hence verify-app's 60 s bound.
 - Asar integrity at run time, on a copy (`--refused-switch` as the only argument): a flipped byte in main.mjs →
@@ -164,14 +164,14 @@ build machine's copy, so an archive holding only a link passed before). Also:
 
 All in scripts/manual-test.sh (parts 9 and 10) and native/helper/MANUAL-v2.md (F):
 
-1. **Developer ID signing and Team ID trust.** `LOAD_SECRETS_NOTARY_PROFILE=NAME node scripts/build-app.mjs --identity
+1. **Developer ID signing and Team ID trust.** `LOCKET_NOTARY_PROFILE=NAME node scripts/build-app.mjs --identity
    "Developer ID Application: … (TEAM)"` from a committed tree (or with `--allow-dirty`); build-app logs TEAM; the app starts (with `allow-jit` alone, no
    library-validation exception); `node scripts/verify-app.mjs "$APP" --run-as-node` passes including spctl, stapler,
    spctl on the dmg and the bundle's static validation (and its failure for a changed copy);
-   `printf '{}' | "$APP/Contents/Helpers/load-secrets-helper" debug-trust` names TEAM.
+   `printf '{}' | "$APP/Contents/Helpers/locket-helper" debug-trust` names TEAM.
 2. **The helper attests the app by Team ID** and never with a switch or NODE_COMPILE_CACHE: `node
    scripts/verify-app.mjs "$APP" --live`.
-3. **The release launcher check**: `"$APP/Contents/Resources/bin/secrets" setup` on a throwaway home shows the panels;
+3. **The release launcher check**: `"$APP/Contents/Resources/bin/locket" setup` on a throwaway home shows the panels;
    an agent started on another node, with NODE_COMPILE_CACHE, or from a changed copy of the bundle gets none
    (MANUAL-v2 F2-F4c).
 4. **Notarization and Gatekeeper**: the dmg downloaded (quarantined) on a clean Mac opens with one Gatekeeper dialog;
@@ -179,6 +179,6 @@ All in scripts/manual-test.sh (parts 9 and 10) and native/helper/MANUAL-v2.md (F
 5. **§7.4 focus hand-off and clicks during approval, secure input in the passphrase sheet, the Touch ID panel over the
    window**: manual-test.sh part 10.
 6. **Updates** (Squirrel.Mac, feed still open, §12.1): manual-test.sh part 9, last step.
-7. **Install `secrets` Command…**: manual-test.sh part 9.
-8. **x64 on an Intel Mac**: the x64 build's `Contents/Resources/bin/secrets --version`, an agent start, and the app's
+7. **Install `locket` Command…**: manual-test.sh part 9.
+8. **x64 on an Intel Mac**: the x64 build's `Contents/Resources/bin/locket --version`, an agent start, and the app's
    launch; this Mac checked x64 only under Rosetta.

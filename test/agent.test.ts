@@ -170,13 +170,13 @@ describe('identity capture (§8.1)', () => {
       h.peer.queue.push(h.peer.identities.get(pid) ?? null)
       return expectType(await h.core.handle({ type: 'status', v: V, whoami: true }), 'status').requester
     }
-    expect(await ask(callerFor('human').pid)).toEqual({ verified: true, chain: 'secrets ← zsh (5100) ← login ← iTerm2', agent: null, tokenRoot: 'zsh (5100)' })
-    expect(await ask(callerFor('claude').pid)).toEqual({ verified: true, chain: 'secrets ← zsh ← claude (4242) ← zsh ← login ← iTerm2', agent: 'claude (4242)', tokenRoot: 'claude (4242)' })
+    expect(await ask(callerFor('human').pid)).toEqual({ verified: true, chain: 'locket ← zsh (5100) ← login ← iTerm2', agent: null, tokenRoot: 'zsh (5100)' })
+    expect(await ask(callerFor('claude').pid)).toEqual({ verified: true, chain: 'locket ← zsh ← claude (4242) ← zsh ← login ← iTerm2', agent: 'claude (4242)', tokenRoot: 'claude (4242)' })
     const marker = await ask(callerFor('marker').pid)
     expect(marker).toMatchObject({ verified: true, agent: 'an AI agent (CURSOR_AGENT=1)', tokenRoot: null })
     expect(marker?.tokenRefused).toMatch(/^this command runs under an AI agent \(marker CURSOR_AGENT=1\) that has no process of its own/)
     const win = await ask(callerFor('window').pid)
-    expect(win).toMatchObject({ verified: true, chain: 'Load Secrets', agent: null, tokenRoot: null, tokenRefused: 'secrets request must run inside a session (its parent is launchd)' })
+    expect(win).toMatchObject({ verified: true, chain: 'Locket', agent: null, tokenRoot: null, tokenRefused: 'locket request must run inside a session (its parent is launchd)' })
     h.peer.queue.push(unverified('pid_reused'))
     const un = expectType(await h.core.handle({ type: 'status', v: V, whoami: true }), 'status').requester
     expect(un).toMatchObject({ verified: false, whyUnverified: 'the calling process changed while it was being read', chain: '', agent: null, tokenRoot: null })
@@ -205,7 +205,7 @@ describe('run (§9.1, §10)', () => {
     expect(nu.missing).toEqual([{ name: 'STRIPE_KEY', has: ['staging'] }])
     const e = expectError(await h.core.handle(run({ env: 'prod', strict: true, auth: { passphrase: PW } })), 'missing',
       'api [prod] is missing STRIPE_KEY\nSTRIPE_KEY has no prod entry (has: staging)')
-    expect(e.hints).toEqual(['secrets add STRIPE_KEY --env prod'])
+    expect(e.hints).toEqual(['locket add STRIPE_KEY --env prod'])
     expect(exitCodeFor('missing')).toBe(6)
     expect(h.audits.map(a => [a.op, a.outcome, a.detail])).toEqual([['run', 'missing', 'missing: STRIPE_KEY']])
     expect(h.core.grantCount).toBe(0)
@@ -215,7 +215,7 @@ describe('run (§9.1, §10)', () => {
     const h = await harness(world)
     const e = expectError(await h.core.handle(run({}, human({ cwd: '/work/scratch', repo: { identity: 'dir:/work/scratch/.git', commonDir: '/work/scratch/.git', root: '/work/scratch' } }))), 'no_env',
       'no environment selected for scratch\nenvironments: prod, dev')
-    expect(e.hints).toEqual(['secrets run --env dev -- npm test  # once', 'secrets env default dev  # remember for scratch'])
+    expect(e.hints).toEqual(['locket run --env dev -- npm test  # once', 'locket env default dev  # remember for scratch'])
     expect(exitCodeFor('no_env')).toBe(3)
   })
 
@@ -241,7 +241,7 @@ describe('run (§9.1, §10)', () => {
     const nu = expectType(await h.core.handle(run({ project: { name: 'api' } }, elsewhere)), 'needs_unlock')
     expect(nu.project).toEqual({ id: world.ids.api, name: 'api' })
     const e = expectError(await h.core.handle(run({ project: { name: 'scratch' } }, elsewhere)), 'no_env')
-    expect(e.hints).toEqual(['secrets run --env dev --project scratch -- npm test  # once', 'secrets env default dev --project scratch  # remember for scratch'])
+    expect(e.hints).toEqual(['locket run --env dev --project scratch -- npm test  # once', 'locket env default dev --project scratch  # remember for scratch'])
     expectError(await h.core.handle(run({ project: { name: 'nope' } }, elsewhere)), 'not_found', 'no project named nope\nprojects: api, global, other, scratch')
   })
 
@@ -271,12 +271,12 @@ describe('run (§9.1, §10)', () => {
     const r = expectType(await h.core.handle(run({ auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 60 } })), 'run')
     expect(r.outcome).toBe('prompt')
     expect(Object.fromEntries(r.values.map(x => [x.name, unb64(x.value)]))).toEqual(VALUES.api.staging)
-    expect(r.grant).toMatchObject({ kind: 'run', project: { id: world.ids.api, name: 'api' }, env: 'staging', names: 'all', until: 'time', expires_at: T0 + 3_600_000, requester: 'secrets ← zsh (5100) ← login ← iTerm2' })
+    expect(r.grant).toMatchObject({ kind: 'run', project: { id: world.ids.api, name: 'api' }, env: 'staging', names: 'all', until: 'time', expires_at: T0 + 3_600_000, requester: 'locket ← zsh (5100) ← login ← iTerm2' })
     const again = expectType(await h.core.handle(run()), 'run')
     expect(again.outcome).toBe('grant')
     expect(again.grant).toBeUndefined()
     expect(h.audits.map(a => [a.op, a.outcome, a.grant_id])).toEqual([['run', 'prompt', r.grant!.id], ['run', 'grant', r.grant!.id]])
-    expect(h.audits[1]).toMatchObject({ project: 'api', env: 'staging', names: ['API_KEY', 'DB_URL', 'STRIPE_KEY'], verified: true, chain: 'secrets ← zsh (5100) ← login ← iTerm2', pid: 5101 })
+    expect(h.audits[1]).toMatchObject({ project: 'api', env: 'staging', names: ['API_KEY', 'DB_URL', 'STRIPE_KEY'], verified: true, chain: 'locket ← zsh (5100) ← login ← iTerm2', pid: 5101 })
     expect(expectType(await h.core.handle({ type: 'status', v: V }), 'status').unlocked).toBe(true)
   })
 
@@ -296,7 +296,7 @@ describe('run (§9.1, §10)', () => {
     expectError(await h.core.handle(run({ auth: { passphrase: WRONG_PW }, grant: { type: 'minutes', minutes: 721 } })), 'invalid_request')
     const e = expectError(await h.core.handle(run({ auth: { passphrase: WRONG_PW }, grant: { type: 'until-lock' } })), 'invalid_request',
       'until lock is unavailable: lock notifications are not running (helper not installed); choose a duration')
-    expect(e.hints).toEqual(['secrets doctor'])
+    expect(e.hints).toEqual(['locket doctor'])
     // Where no grant can be created (get), the choice is ignored without validation.
     expectError(await h.core.handle(rq('get', { name: 'DB_URL', purpose: 'reveal', auth: { passphrase: WRONG_PW }, grant: { type: 'minutes', minutes: 0 } }, human())), 'bad_passphrase')
   })
@@ -369,7 +369,7 @@ describe('run (§9.1, §10)', () => {
     // The run response tells the CLI to mask even a terminal when an agent is in the chain.
     expect(expectType(await h.core.handle(run({ auth: { passphrase: PW } }, callerFor('claude'))), 'run').agent).toBe('claude (4242)')
     // The audit says who: the verified pid, the chain, the agent; an unverified caller's reason.
-    expect(h.audits.find(a => a.agent === 'claude (4242)')).toMatchObject({ pid: 6102, verified: true, chain: 'secrets ← zsh ← claude (4242) ← zsh ← login ← iTerm2' })
+    expect(h.audits.find(a => a.agent === 'claude (4242)')).toMatchObject({ pid: 6102, verified: true, chain: 'locket ← zsh ← claude (4242) ← zsh ← login ← iTerm2' })
     expect(h.audits.find(a => a.verified === false)).toMatchObject({ pid: callerFor('helper_failed').pid, detail: 'unverified: helper_failed' })
   })
 })
@@ -394,7 +394,7 @@ describe('get and export (§10): a fresh approval every time', () => {
     expectError(await h.core.handle(get({ name: 'STRIPE_KEY', env: 'prod' })), 'not_found', 'STRIPE_KEY has no prod entry in api (has: staging)')
     expectError(await h.core.handle(get({ name: 'NOPE' })), 'not_found', 'no entry named NOPE in api')
     const e = expectError(await h.core.handle(get({ name: 'SCRATCH_KEY', purpose: 'copy' }, human({ cwd: '/work/scratch', repo: { identity: 'dir:/work/scratch/.git', commonDir: '/work/scratch/.git', root: '/work/scratch' } }))), 'no_env')
-    expect(e.hints).toEqual(['secrets get SCRATCH_KEY --env dev --copy  # once', 'secrets env default dev  # remember for scratch'])
+    expect(e.hints).toEqual(['locket get SCRATCH_KEY --env dev --copy  # once', 'locket env default dev  # remember for scratch'])
   })
 
   it("deliver 'clipboard': the agent writes the pasteboard (injected copier) and answers copied; the value never comes back", async () => {
@@ -437,7 +437,7 @@ describe('get and export (§10): a fresh approval every time', () => {
     const empty = expectType(await h.core.handle(rq('export', { project: { name: 'scratch' }, env: 'prod' }, human())), 'export')
     expect(empty.entries).toEqual([])
     const e = expectError(await h.core.handle(rq('export', {}, human({ cwd: '/work/scratch', repo: { identity: 'dir:/work/scratch/.git', commonDir: '/work/scratch/.git', root: '/work/scratch' } }))), 'no_env')
-    expect(e.hints?.[0]).toBe('secrets export --env dev --i-know  # once')
+    expect(e.hints?.[0]).toBe('locket export --env dev --i-know  # once')
   })
 })
 
@@ -470,11 +470,11 @@ describe('entry writes (§9.1: a write grant covers them in its project and envi
     expectError(await h.core.handle(set({ name: '__LOAD_SECRETS_X' })), 'invalid_name')
     expectError(await h.core.handle(set({ value: Buffer.alloc(1024 * 1024 + 1).toString('base64') })), 'invalid_request', 'value for NEW_KEY is larger than 1048576 bytes')
     const ex = expectError(await h.core.handle(set({ name: 'DB_URL' })), 'exists', 'DB_URL already has a staging entry in api')
-    expect(ex.hints).toEqual(['secrets edit DB_URL --env staging'])
+    expect(ex.hints).toEqual(['locket edit DB_URL --env staging'])
     const nf = expectError(await h.core.handle(set({ name: 'STRIPE_KEY', env: 'prod', replace: true })), 'not_found', 'STRIPE_KEY has no prod entry in api (has: staging)')
-    expect(nf.hints).toEqual(['secrets add STRIPE_KEY --env prod'])
+    expect(nf.hints).toEqual(['locket add STRIPE_KEY --env prod'])
     const named = expectError(await h.core.handle(set({ name: 'DB_URL', project: { name: 'api' } })), 'exists')
-    expect(named.hints).toEqual(['secrets edit DB_URL --env staging --project api'])
+    expect(named.hints).toEqual(['locket edit DB_URL --env staging --project api'])
     expect(h.audits.every(a => a.outcome === 'error')).toBe(true)
   })
 
@@ -528,7 +528,7 @@ describe('entry writes (§9.1: a write grant covers them in its project and envi
     expectError(await h.core.handle(rq('rename', { from: 'NOPE', to: 'X' }, human())), 'not_found', 'no entry named NOPE in api')
     expectError(await h.core.handle(rq('rename', { from: 'DB_URL', to: 'API_KEY' }, human())), 'exists', 'API_KEY already has a staging entry in api')
     const e = expectError(await h.core.handle(rq('remove', { name: 'SCRATCH_KEY' }, human({ cwd: '/work/scratch', repo: { identity: 'dir:/work/scratch/.git', commonDir: '/work/scratch/.git', root: '/work/scratch' } }))), 'no_env')
-    expect(e.hints?.[0]).toBe('secrets rm SCRATCH_KEY --env dev  # once')
+    expect(e.hints?.[0]).toBe('locket rm SCRATCH_KEY --env dev  # once')
     for (const r of [rq('update_entry', { name: 'DB_URL', notes: 'n' }, human()), rq('remove', { name: 'DB_URL' }, human()), rq('rename', { from: 'DB_URL', to: 'DB2' }, human())]) {
       expect(expectType(await h.core.handle(r), 'needs_unlock')).toMatchObject({ reason: 'write', canGrant: true, grantKind: 'write', env: 'staging' })
     }
@@ -600,7 +600,7 @@ describe('auto-creation (§5.3)', () => {
   it('create.env: a missing environment is unknown_env without it (pinned hints), created with it under the same approval', async () => {
     const h = await harness(world)
     const e = expectError(await h.core.handle(add({ env: 'qa' }, human())), 'unknown_env', '"qa" doesn\'t exist in api yet\nenvironments: prod, staging, dev')
-    expect(e.hints).toEqual(['secrets env add qa', 'secrets env ls'])
+    expect(e.hints).toEqual(['locket env add qa', 'locket env ls'])
     expectError(await h.core.handle(add({ env: 'Bad Env', create: { env: true } }, human())), 'invalid_request',
       'invalid environment name "Bad Env"\nenvironment names are lowercase [a-z0-9][a-z0-9_-]{0,31} and never all')
     await makeWriteGrant(h.core)
@@ -695,7 +695,7 @@ describe('projects, scopes, environments, settings (§10): a fresh approval, nev
     expect(expectType(await h.core.handle(rq('project_rename', { project: { name: 'other' }, to: 'other2' }, human())), 'needs_unlock').detail).toBe('renames other to other2')
     expect(expectType(await h.core.handle(rq('project_rename', { project: { name: 'other' }, to: 'Other2', auth: { passphrase: PW } }, human())), 'project').project.name).toBe('Other2')
     const rmE = expectError(await h.core.handle(rq('project_remove', { project: { name: 'api' } }, human())), 'invalid_request', 'api still has 6 entries')
-    expect(rmE.hints).toEqual(['secrets project rm api --yes  # deletes them too'])
+    expect(rmE.hints).toEqual(['locket project rm api --yes  # deletes them too'])
     await makeRunGrant(h.core)
     expect(h.core.grantCount).toBe(1)
     expect(expectType(await h.core.handle(rq('project_remove', { project: { name: 'api' }, deleteEntries: true }, human())), 'needs_unlock').detail).toBe('removes project api and its 6 entries')
@@ -719,7 +719,7 @@ describe('projects, scopes, environments, settings (§10): a fresh approval, nev
     const h = await harness(world)
     expectError(await h.core.handle(rq('env_add', { name: 'all' }, human())), 'invalid_request')
     expectError(await h.core.handle(rq('env_add', { name: 'dev' }, human())), 'exists', 'environment dev already exists in api')
-    expectError(await h.core.handle(rq('env_add', { name: 'qa', inject_as: 'SECRETS_TOKEN' }, human())), 'invalid_request')
+    expectError(await h.core.handle(rq('env_add', { name: 'qa', inject_as: 'LOCKET_TOKEN' }, human())), 'invalid_request')
     expectError(await h.core.handle(rq('env_add', { name: 'qa', inject_as: '__LOAD_SECRETS_RUN_ENV' }, human())), 'invalid_request')
     expect(expectType(await h.core.handle(rq('env_add', { name: 'qa', inject_as: 'APP_ENV' }, human())), 'needs_unlock')).toMatchObject({ reason: 'admin', canGrant: false, env: 'qa', detail: 'adds environment qa to api (APP_ENV=qa)' })
     expectError(await h.core.handle(rq('env_update', { name: 'qa', inject_as: 'X' }, human())), 'unknown_env')
@@ -735,7 +735,7 @@ describe('projects, scopes, environments, settings (§10): a fresh approval, nev
   it('env_remove: refused with entries unless deleteEntries; clears the default; revokes that environment\'s grants and tokens', async () => {
     const h = await harness(world)
     const e = expectError(await h.core.handle(rq('env_remove', { name: 'staging' }, human())), 'invalid_request', 'staging still has 3 entries in api')
-    expect(e.hints).toEqual(['secrets env rm staging --yes  # deletes them too'])
+    expect(e.hints).toEqual(['locket env rm staging --yes  # deletes them too'])
     await makeRunGrant(h.core)
     expect(expectType(await h.core.handle(rq('env_remove', { name: 'staging', deleteEntries: true }, human())), 'needs_unlock').detail).toBe('removes environment staging from api and its 3 entries')
     const out = expectType(await h.core.handle(rq('env_remove', { name: 'staging', deleteEntries: true, auth: { passphrase: PW } }, human())), 'project')
@@ -768,7 +768,7 @@ describe('projects, scopes, environments, settings (§10): a fresh approval, nev
     expectError(await h.core.handle(cp({ name: 'NOPE' })), 'not_found', 'no entry named NOPE in api')
     expectError(await h.core.handle(cp({ to: 'staging' })), 'invalid_request', 'cannot copy API_KEY from api [staging] to itself')
     const ex = expectError(await h.core.handle(cp({ name: 'DB_URL' })), 'exists', 'DB_URL already has a dev entry in api')
-    expect(ex.hints).toEqual(['secrets cp DB_URL --from staging --to dev --replace'])
+    expect(ex.hints).toEqual(['locket cp DB_URL --from staging --to dev --replace'])
     await makeWriteGrant(h.core)
     const nu = expectType(await h.core.handle(cp({})), 'needs_unlock')
     expect(nu).toMatchObject({ reason: 'admin', canGrant: false, project: { id: world.ids.api }, env: 'staging', detail: 'copies API_KEY from api [staging] to api [dev]' })
@@ -986,7 +986,7 @@ describe('vault key lifetime and idle exit (§9.6)', () => {
 
         await fs.appendFile(events, 'screen_locked\n')
         await until(() => h.core.tokenCount === 0, 'the lock event')
-        const e = expectError(await h.core.handle(withToken), 'token_invalid', 'SECRETS_TOKEN ended when the vault locked')
+        const e = expectError(await h.core.handle(withToken), 'token_invalid', 'LOCKET_TOKEN ended when the vault locked')
         expect(exitCodeFor(e.code)).toBe(7)
         expect(h.audits.some(a => a.op === 'lock' && a.outcome === 'none' && a.detail === 'screen_locked')).toBe(true)
 
@@ -1077,7 +1077,7 @@ describe('tampering, rollback and failed saves (§10, §11)', () => {
     expectError(await h.core.handle(rq('list', {}, human())), 'io', 'not a vault file')
     expectType(await h.core.handle({ type: 'status', v: V }), 'status')
     await fs.rm(pathsFor(h.home).vault)
-    expectError(await h.core.handle(rq('list', {}, human())), 'no_vault', 'no vault; run `secrets setup`')
+    expectError(await h.core.handle(rq('list', {}, human())), 'no_vault', 'no vault; run `locket setup`')
   })
 
   it('a write whose save fails changes nothing: io, and the agent serves the file on disk again', async () => {

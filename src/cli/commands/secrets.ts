@@ -1,5 +1,5 @@
 /**
- * `secrets add | edit | rm | mv | cp | ls | get`. Owner: CLI.
+ * `locket add | edit | rm | mv | cp | ls | get`. Owner: CLI.
  *
  * Values never travel on argv: `add`/`edit` take them from stdin when it is not a terminal, or from a masked
  * /dev/tty prompt `Value for NAME [PROJECT/ENV]:`. The only outputs that carry a value are `get --reveal` (stdout) and `get --copy` (clipboard).
@@ -54,14 +54,14 @@ function rejectPositionalValue(cmd: Command, verb: string, name: string, env: st
   if (cmd.args.length <= 1) return
   const e = env ?? 'ENV'
   throw usage('values are never passed on the command line', [
-    `secrets ${verb} ${name} --env ${e}  # prompts for the value`,
-    `pbpaste | secrets ${verb} ${name} --env ${e}`,
+    `locket ${verb} ${name} --env ${e}  # prompts for the value`,
+    `pbpaste | locket ${verb} ${name} --env ${e}`,
   ])
 }
 
 /** The command as typed with `--env E` (value source aside): the `# once` hint of no_env. */
 function setArgv(verb: 'add' | 'edit', name: string, t: Target, env: string): string {
-  return shellJoin(['secrets', verb, name, '--env', env, ...projectArgs(t)])
+  return shellJoin(['locket', verb, name, '--env', env, ...projectArgs(t)])
 }
 
 async function setValue(deps: CliDeps, cmd: Command, verb: 'add' | 'edit', name: string, opts: SetOptions): Promise<void> {
@@ -76,19 +76,19 @@ async function setValue(deps: CliDeps, cmd: Command, verb: 'add' | 'edit', name:
   const existing = entryIn(t.project, env, name)
   if (!replace && existing !== undefined) {
     throw new SecretsError('exists', `${name} already has a ${env} entry in ${t.name}`, [
-      `${shellJoin(['secrets', 'edit', name, '--env', env, ...projectArgs(t)])}  # replace it`,
+      `${shellJoin(['locket', 'edit', name, '--env', env, ...projectArgs(t)])}  # replace it`,
     ])
   }
   if (replace && existing === undefined && t.project !== null) {
-    throw noEntryError(t.project, env, name, [shellJoin(['secrets', 'add', name, '--env', env, ...projectArgs(t)])])
+    throw noEntryError(t.project, env, name, [shellJoin(['locket', 'add', name, '--env', env, ...projectArgs(t)])])
   }
 
   const value = await readValue(deps, `Value for ${name} [${t.name}/${env}]`)
   try {
     if (value.length === 0) {
       throw usage(`empty value for ${name}`, [
-        `secrets ${verb} ${name} --env ${env}  # prompts for the value`,
-        `pbpaste | secrets ${verb} ${name} --env ${env}`,
+        `locket ${verb} ${name} --env ${env}  # prompts for the value`,
+        `pbpaste | locket ${verb} ${name} --env ${env}`,
       ])
     }
     const req = {
@@ -187,7 +187,7 @@ function printProject(deps: CliDeps, p: ProjectSummary, onlyEnv: string | null, 
     const env = onlyEnv ?? suggestedEnv(p)
     ui.info(onlyEnv !== null
       ? `no ${onlyEnv} entries in ${p.name}`
-      : `no secrets in ${p.name} yet  (${shellJoin(['secrets', 'add', 'NAME', '--env', env, ...flag])})`)
+      : `no secrets in ${p.name} yet  (${shellJoin(['locket', 'add', 'NAME', '--env', env, ...flag])})`)
   }
 }
 
@@ -195,7 +195,7 @@ export function register(program: Command, deps: CliDeps): void {
   program
     .command('add')
     .description('store a value (masked prompt or stdin; never on the command line); refuses to overwrite')
-    .argument('<name>', 'the variable name `secrets run` injects')
+    .argument('<name>', 'the variable name `locket run` injects')
     .option('--env <name>', 'environment (default: the project\'s default environment)')
     .option('--project <name>', 'project (default: the one this directory belongs to; in a repo without one, it is created)')
     .allowExcessArguments(true)
@@ -222,9 +222,9 @@ export function register(program: Command, deps: CliDeps): void {
       const list = await fetchList(deps, ctx)
       const t = resolveTarget(list, sctxOf(ctx.caller), opts.project)
       const p = requireProject(t)
-      const once = (e: string): string => shellJoin(['secrets', 'rm', name, '--env', e, ...projectArgs(t)])
+      const once = (e: string): string => shellJoin(['locket', 'rm', name, '--env', e, ...projectArgs(t)])
       const check = (env: string): void => {
-        if (entryIn(p, env, name) === undefined) throw noEntryError(p, env, name, [shellJoin(['secrets', 'ls', ...projectArgs(t)])])
+        if (entryIn(p, env, name) === undefined) throw noEntryError(p, env, name, [shellJoin(['locket', 'ls', ...projectArgs(t)])])
       }
       // An entry that does not exist is reported before the confirmation, never after.
       if (opts.env === undefined && p.default_env !== null) check(p.default_env)
@@ -248,10 +248,10 @@ export function register(program: Command, deps: CliDeps): void {
       const list = await fetchList(deps, ctx)
       const t = resolveTarget(list, sctxOf(ctx.caller), opts.project)
       const p = requireProject(t)
-      const once = (e: string): string => shellJoin(['secrets', 'mv', from, to, '--env', e, ...projectArgs(t)])
+      const once = (e: string): string => shellJoin(['locket', 'mv', from, to, '--env', e, ...projectArgs(t)])
       const check = (env: string): void => {
-        if (entryIn(p, env, from) === undefined) throw noEntryError(p, env, from, [shellJoin(['secrets', 'ls', ...projectArgs(t)])])
-        if (entryIn(p, env, to) !== undefined) throw new SecretsError('exists', `${to} already has a ${env} entry in ${p.name}`, [shellJoin(['secrets', 'ls', ...projectArgs(t)])])
+        if (entryIn(p, env, from) === undefined) throw noEntryError(p, env, from, [shellJoin(['locket', 'ls', ...projectArgs(t)])])
+        if (entryIn(p, env, to) !== undefined) throw new SecretsError('exists', `${to} already has a ${env} entry in ${p.name}`, [shellJoin(['locket', 'ls', ...projectArgs(t)])])
       }
       if (opts.env === undefined && p.default_env !== null) check(p.default_env)
       const env = await defaultEnvConfirmed(deps, t, opts.env, false, once,
@@ -281,9 +281,9 @@ export function register(program: Command, deps: CliDeps): void {
       await chooseEnv(deps, src, opts.from)
       await chooseEnv(deps, dst, opts.to)
       if (sp.id === dp.id && opts.from === opts.to) throw usage('--from and --to name the same environment of the same project')
-      if (entryIn(sp, opts.from, name) === undefined) throw noEntryError(sp, opts.from, name, [shellJoin(['secrets', 'ls', ...projectArgs(src)])])
+      if (entryIn(sp, opts.from, name) === undefined) throw noEntryError(sp, opts.from, name, [shellJoin(['locket', 'ls', ...projectArgs(src)])])
       if (opts.replace !== true && entryIn(dp, opts.to, name) !== undefined) {
-        const again = ['secrets', 'cp', name, '--from', opts.from, '--to', opts.to, ...projectArgs(src),
+        const again = ['locket', 'cp', name, '--from', opts.from, '--to', opts.to, ...projectArgs(src),
           ...(opts.toProject !== undefined ? ['--to-project', opts.toProject] : []), '--replace']
         throw new SecretsError('exists', `${name} already has a ${opts.to} entry in ${dp.name}`, [`${shellJoin(again)}  # replace it`])
       }
@@ -303,13 +303,13 @@ export function register(program: Command, deps: CliDeps): void {
     .option('--project <name>', 'project (default: the one this directory belongs to)')
     .option('--all', 'every project')
     .action(async (opts: { env?: string; project?: string; all?: boolean }) => {
-      if (opts.all === true && opts.project !== undefined) throw usage('--all and --project are exclusive', ['secrets ls --all'])
+      if (opts.all === true && opts.project !== undefined) throw usage('--all and --project are exclusive', ['locket ls --all'])
       const ctx = await deps.cliContext()
       const list = await fetchList(deps, ctx)
       if (opts.all === true) {
         const projects = opts.env !== undefined ? list.projects.filter(p => p.environments.some(e => e.name === opts.env)) : list.projects
         if (projects.length === 0) {
-          ui.info(list.projects.length === 0 ? 'no projects yet  (cd into a repository and run: secrets add NAME --env ENV)' : `no project has a ${opts.env} environment`)
+          ui.info(list.projects.length === 0 ? 'no projects yet  (cd into a repository and run: locket add NAME --env ENV)' : `no project has a ${opts.env} environment`)
           return
         }
         projects.forEach((p, i) => {
@@ -336,7 +336,7 @@ export function register(program: Command, deps: CliDeps): void {
       const reveal = opts.reveal === true
       const copy = opts.copy === true
       const typed = (env: string | undefined): string[] => [
-        'secrets', 'get', name,
+        'locket', 'get', name,
         ...(env !== undefined ? ['--env', env] : []),
         ...(opts.project !== undefined ? ['--project', opts.project] : []),
       ]
@@ -357,7 +357,7 @@ export function register(program: Command, deps: CliDeps): void {
       const p = requireProject(t)
       const purposeFlag = reveal ? '--reveal' : '--copy'
       const { env } = await chooseEnv(deps, t, opts.env, { onceHint: e => shellJoin([...typed(e), purposeFlag]) })
-      if (entryIn(p, env, name) === undefined) throw noEntryError(p, env, name, [shellJoin(['secrets', 'ls', ...projectArgs(t)])])
+      if (entryIn(p, env, name) === undefined) throw noEntryError(p, env, name, [shellJoin(['locket', 'ls', ...projectArgs(t)])])
       const seconds = copy ? (await ctx.status()).settings.clipboard_clear_seconds : 0
       const req = { type: 'get' as const, ...base(ctx), ...targetFields(t), name, env, purpose: copy ? 'copy' as const : 'reveal' as const }
       const res = deps.expect(await deps.send(ctx.client, req), 'value')

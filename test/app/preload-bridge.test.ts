@@ -1,7 +1,7 @@
 /**
  * The main page's preload against fake contextBridge / ipcRenderer: one hello at start, only {documentId, call,
  * subscribe} exposed (frozen), the documentId added to every call, events queued until the first subscriber
- * (0.4's __secretsBridge semantics), non-events dropped.
+ * (0.4's __locketBridge semantics), non-events dropped.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -43,10 +43,10 @@ async function load(): Promise<Host> {
   fake.invokes.length = 0
   fake.listeners.clear()
   await import('../../src/app/preload/bridge.js')
-  return fake.exposed.get('secretsHost') as Host
+  return fake.exposed.get('locketHost') as Host
 }
 
-const emit = (payload: unknown): void => fake.listeners.get('secrets:event')?.({}, payload)
+const emit = (payload: unknown): void => fake.listeners.get('locket:event')?.({}, payload)
 
 beforeEach(() => {
   fake.helloAnswer = 'c0ffee00-0000-4000-8000-000000000001'
@@ -56,18 +56,18 @@ describe('the bridge preload', () => {
   it('says hello once and exposes only documentId, call and subscribe, frozen', async () => {
     const host = await load()
     expect(fake.guards).toEqual(['dragenter', 'dragover', 'drop', 'dragstart', 'main-world'])
-    expect(fake.syncCalls).toEqual([['secrets:hello']])
-    expect([...fake.exposed.keys()]).toEqual(['secretsHost'])
+    expect(fake.syncCalls).toEqual([['locket:hello']])
+    expect([...fake.exposed.keys()]).toEqual(['locketHost'])
     expect(Object.keys(host).sort()).toEqual(['call', 'documentId', 'subscribe'])
     expect(Object.isFrozen(host)).toBe(true)
     expect(host.documentId).toBe('c0ffee00-0000-4000-8000-000000000001')
-    expect([...fake.listeners.keys()]).toEqual(['secrets:event'])
+    expect([...fake.listeners.keys()]).toEqual(['locket:event'])
   })
 
   it('adds the documentId to every call (the page cannot choose one) and refuses non-objects locally', async () => {
     const host = await load()
     await host.call({ call: 'ready', documentId: 'chosen-by-the-page' })
-    expect(fake.invokes).toEqual([['secrets:call', { call: 'ready', documentId: 'c0ffee00-0000-4000-8000-000000000001' }]])
+    expect(fake.invokes).toEqual([['locket:call', { call: 'ready', documentId: 'c0ffee00-0000-4000-8000-000000000001' }]])
     for (const bad of [null, 'ready', 42, [{ call: 'ready' }], undefined]) await expect(host.call(bad)).rejects.toThrow('a bridge call is an object')
     expect(fake.invokes).toHaveLength(1)
   })

@@ -131,7 +131,7 @@ export interface EnvChoice {
  * may create it (`create`) on a TTY, `"E" doesn't exist in PROJECT yet. Create it? [y/N]` (y → createEnv, n →
  * `cancelled`); without a TTY (or for other commands) the `unknown_env` error. Without `explicit`: the default, else
  * `no_env` with the one-off hint (`onceHint`, or the run form for `command`). For a project that does not exist yet
- * the `secrets env ls` hint is dropped (it would list another project).
+ * the `locket env ls` hint is dropped (it would list another project).
  */
 export async function chooseEnv(
   deps: CliDeps, t: Target, explicit: string | undefined,
@@ -146,7 +146,7 @@ export async function chooseEnv(
     try {
       selectEnvironment(t.holder, explicit, sel)
     } catch (e) {
-      if (t.project === null && e instanceof SecretsError) throw new SecretsError(e.code, e.message, e.hints.filter(h => !h.startsWith('secrets env ls')))
+      if (t.project === null && e instanceof SecretsError) throw new SecretsError(e.code, e.message, e.hints.filter(h => !h.startsWith('locket env ls')))
       throw e
     }
   }

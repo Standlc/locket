@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Checks a packaged Load Secrets.app (docs/electron-app.md §10.3) and fails on the first class of problem it finds:
+// Checks a packaged Locket.app (docs/electron-app.md §10.3) and fails on the first class of problem it finds:
 //
 //   node scripts/verify-app.mjs [APP] [--no-addon] [--dmg DMG] [--zip ZIP] [--run-as-node] [--live]
 //
-// APP defaults to .tmp-dist/app-release/<host arch>/Load Secrets.app; DMG and ZIP to the build's archives next to it
-// (`Load Secrets-<version>-<arch>.{dmg,zip}`, skipped loudly when absent). Headless checks (never a window, a prompt or
+// APP defaults to .tmp-dist/app-release/<host arch>/Locket.app; DMG and ZIP to the build's archives next to it
+// (`Locket-<version>-<arch>.{dmg,zip}`, skipped loudly when absent). Headless checks (never a window, a prompt or
 // focus; nothing is opened, the dmg is attached -nobrowse -noautoopen at a temporary mount point):
 //   - codesign --verify --strict --deep; every Mach-O in the bundle is one of expectedCode's places with exactly its
 //     identifier, entitlements and the hardened runtime (Electron's code ad hoc excepted: build-app.mjs signs it without
@@ -13,22 +13,22 @@
 //   - the fuses of §7.2 (@electron/fuses); Info.plist's ElectronAsarIntegrity equals the hash of app.asar's header
 //     (@electron/asar), and app.asar holds exactly the app's files;
 //   - the layout of §3 and the Info.plist keys (LSEnvironment exactly MallocNanoZone=0 and NODE_DISABLE_COMPILE_CACHE=1);
-//     the activation addon Resources/addon/activation.node (com.load-secrets.app.activation) unless --no-addon;
-//     Resources/bin/secrets is packaging/bin/secrets, mode 0755; the CLI under Resources/cli holds no native module, no
+//     the activation addon Resources/addon/activation.node (com.locket.app.activation) unless --no-addon;
+//     Resources/bin/locket is packaging/bin/locket, mode 0755; the CLI under Resources/cli holds no native module, no
 //     Mach-O and no link;
 //   - TEAM: the bundled helper's (its `debug-trust`), the app's Team ID and the CLI's signing.js are one value (all
 //     null ad hoc); the helper is the release flavour (no dev layout) and derives this bundle from its own path; with a
 //     real identity, its launcher check's static validation passes for the bundle and fails for a clone whose
 //     Resources/cli was changed;
-//   - the bundled node runs under the hardened runtime, and `secrets --version` answers (a temporary home,
-//     LOAD_SECRETS_HELPER=none), with NODE_OPTIONS set, and with NODE_COMPILE_CACHE set without node writing a cache
+//   - the bundled node runs under the hardened runtime, and `locket --version` answers (a temporary home,
+//     LOCKET_HELPER=none), with NODE_OPTIONS set, and with NODE_COMPILE_CACHE set without node writing a cache
 //     there (the launcher keeps every NODE_* from the bundled node);
-//   - the archives: the dmg's top level is exactly Load Secrets.app and the Applications link, the zip's exactly
-//     Load Secrets.app, always a real directory (a link would carry codesign to the build's own copy); the app in each
+//   - the archives: the dmg's top level is exactly Locket.app and the Applications link, the zip's exactly
+//     Locket.app, always a real directory (a link would carry codesign to the build's own copy); the app in each
 //     is this build (same CDHash) and passes codesign --verify --strict --deep; with a real identity, spctl -a -t open
 //     --context context:primary-signature on the dmg;
 //   - with a real identity: spctl --assess --type execute and xcrun stapler validate (skipped, loudly, when ad hoc);
-//   - --run-as-node: ELECTRON_RUN_AS_NODE=1 "<app>/Contents/MacOS/Load Secrets" -e 'console.log(1)' --refused-switch
+//   - --run-as-node: ELECTRON_RUN_AS_NODE=1 "<app>/Contents/MacOS/Locket" -e 'console.log(1)' --refused-switch
 //     must not print 1 and must exit 64: with RunAsNode off it starts the app, whose release argv check refuses the
 //     switches before any window (src/app/main/args.ts). Killed after 60 s (Rosetta's first translation of an x64 build is slow).
 // --live (manual, scripts/manual-test.sh; it opens the app, so an agent never runs it): the app opened normally is
@@ -46,12 +46,12 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-export const APP_NAME = 'Load Secrets.app'
-export const APP_ID = 'com.load-secrets.app'
-export const HELPER_APP_ID = 'com.load-secrets.app.helper'
-export const NODE_ID = 'com.load-secrets.node'
-export const HELPER_ID = 'com.load-secrets.helper'
-export const ADDON_ID = 'com.load-secrets.app.activation'
+export const APP_NAME = 'Locket.app'
+export const APP_ID = 'com.locket.app'
+export const HELPER_APP_ID = 'com.locket.app.helper'
+export const NODE_ID = 'com.locket.node'
+export const HELPER_ID = 'com.locket.helper'
+export const ADDON_ID = 'com.locket.app.activation'
 export const NODE_VERSION = 'v24.22.3'
 export const JIT = Object.freeze({ 'com.apple.security.cs.allow-jit': true })
 /**
@@ -62,9 +62,9 @@ export const NODE_ENTITLEMENTS = Object.freeze({
   arm64: JIT,
   x64: Object.freeze({ ...JIT, 'com.apple.security.cs.allow-unsigned-executable-memory': true }),
 })
-export const LAUNCHER_SOURCE = path.join(ROOT, 'packaging', 'bin', 'secrets')
+export const LAUNCHER_SOURCE = path.join(ROOT, 'packaging', 'bin', 'locket')
 
-/** The Electron helper apps packager makes, by suffix of `Load Secrets Helper`. */
+/** The Electron helper apps packager makes, by suffix of `Locket Helper`. */
 export const HELPER_APPS = ['', ' (GPU)', ' (Plugin)', ' (Renderer)']
 /** Electron's frameworks: their code carries no entitlements and Electron's own identifiers. */
 export const FRAMEWORKS = ['Electron Framework', 'Mantle', 'ReactiveObjC', 'Squirrel']
@@ -75,12 +75,12 @@ export const FRAMEWORKS = ['Electron Framework', 'Mantle', 'ReactiveObjC', 'Squi
  * code the Electron app loads (hardened only with a Team ID); null when no Mach-O may be there at all.
  */
 export function expectedCode(rel, arch) {
-  if (rel === 'Contents/MacOS/Load Secrets') return { identifier: APP_ID, entitlements: JIT, electron: true }
+  if (rel === 'Contents/MacOS/Locket') return { identifier: APP_ID, entitlements: JIT, electron: true }
   if (rel === 'Contents/Helpers/node') return { identifier: NODE_ID, entitlements: NODE_ENTITLEMENTS[arch] ?? null, electron: false }
-  if (rel === 'Contents/Helpers/load-secrets-helper') return { identifier: HELPER_ID, entitlements: {}, electron: false }
+  if (rel === 'Contents/Helpers/locket-helper') return { identifier: HELPER_ID, entitlements: {}, electron: false }
   if (rel === 'Contents/Resources/addon/activation.node') return { identifier: ADDON_ID, entitlements: {}, electron: true }
   for (const s of HELPER_APPS) {
-    if (rel === `Contents/Frameworks/Load Secrets Helper${s}.app/Contents/MacOS/Load Secrets Helper${s}`) {
+    if (rel === `Contents/Frameworks/Locket Helper${s}.app/Contents/MacOS/Locket Helper${s}`) {
       return { identifier: HELPER_APP_ID, entitlements: JIT, electron: true }
     }
   }
@@ -112,8 +112,8 @@ export const LS_ENVIRONMENT = Object.freeze({ MallocNanoZone: '0', NODE_DISABLE_
 /** Info.plist keys and values §3 requires (plus the version, checked separately). */
 export const INFO_PLIST = Object.freeze({
   CFBundleIdentifier: APP_ID,
-  CFBundleExecutable: 'Load Secrets',
-  CFBundleName: 'Load Secrets',
+  CFBundleExecutable: 'Locket',
+  CFBundleName: 'Locket',
   CFBundleIconFile: 'AppIcon.icns',
   LSMinimumSystemVersion: '13.0',
   LSApplicationCategoryType: 'public.app-category.developer-tools',
@@ -236,7 +236,7 @@ export class Checks {
 
 /** The archives build-app.mjs writes next to `app`, those that exist (null otherwise). */
 export function archivesNextTo(app, version, arch) {
-  const base = path.join(path.dirname(app), `Load Secrets-${version}-${arch}`)
+  const base = path.join(path.dirname(app), `Locket-${version}-${arch}`)
   return { dmg: fs.existsSync(`${base}.dmg`) ? `${base}.dmg` : null, zip: fs.existsSync(`${base}.zip`) ? `${base}.zip` : null }
 }
 
@@ -248,7 +248,7 @@ export const ARCHIVE_ROOT = Object.freeze({
 
 /**
  * How the top level `dir` of a mounted dmg or an extracted zip (`kind`) differs from ARCHIVE_ROOT: exactly those names
- * (ditto -x -k folds the zip's __MACOSX back into the files), `Load Secrets.app` a directory and never a link
+ * (ditto -x -k folds the zip's __MACOSX back into the files), `Locket.app` a directory and never a link
  * (codesign --verify and cdhashOf follow one to whatever it names, the build's own copy included), and the dmg's
  * Applications a link to /Applications. An empty list: as built.
  */
@@ -335,7 +335,7 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
     return c.failed
   }
 
-  const lipo = spawnSync('/usr/bin/lipo', ['-archs', path.join(app, 'Contents', 'MacOS', 'Load Secrets')], { encoding: 'utf8' }).stdout.trim()
+  const lipo = spawnSync('/usr/bin/lipo', ['-archs', path.join(app, 'Contents', 'MacOS', 'Locket')], { encoding: 'utf8' }).stdout.trim()
   const arch = lipo === 'arm64' ? 'arm64' : lipo === 'x86_64' ? 'x64' : null
   c.check(arch !== null, `one arch per build (${lipo})`)
 
@@ -363,7 +363,7 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
   c.check(machos > 0, `every Mach-O (${machos}) has the identifier, entitlements and hardened runtime of its place`)
   if (signers.has('ad hoc')) console.log('#    ad hoc: Electron\'s code is not hardened (it could not load its own framework); node and the helper are')
   c.check(signers.size === 1, `one signer for all code (${[...signers].join(', ')})`)
-  const appSig = signatureOf(path.join(app, 'Contents', 'MacOS', 'Load Secrets'))
+  const appSig = signatureOf(path.join(app, 'Contents', 'MacOS', 'Locket'))
   const team = appSig?.adhoc === false ? appSig.team : null
 
   // Fuses.
@@ -403,11 +403,11 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
 
   // Layout (§3).
   for (const rel of [
-    'Contents/MacOS/Load Secrets', 'Contents/Frameworks/Electron Framework.framework', 'Contents/Helpers/load-secrets-helper',
+    'Contents/MacOS/Locket', 'Contents/Frameworks/Electron Framework.framework', 'Contents/Helpers/locket-helper',
     'Contents/Helpers/node', 'Contents/Resources/app.asar', 'Contents/Resources/cli/dist/agent/main.js',
     'Contents/Resources/cli/dist/cli/main.js', 'Contents/Resources/cli/dist/native/signing.js', 'Contents/Resources/cli/package.json',
-    'Contents/Resources/bin/secrets', 'Contents/Resources/AppIcon.icns',
-    ...HELPER_APPS.map(s => `Contents/Frameworks/Load Secrets Helper${s}.app`),
+    'Contents/Resources/bin/locket', 'Contents/Resources/AppIcon.icns',
+    ...HELPER_APPS.map(s => `Contents/Frameworks/Locket Helper${s}.app`),
   ]) c.check(fs.existsSync(path.join(app, rel)), `layout: ${rel}`)
   for (const rel of ['Contents/Resources/app.asar.unpacked', 'Contents/Resources/app', 'Contents/Resources/default_app.asar', 'Contents/Resources/electron.icns']) {
     c.check(!fs.existsSync(path.join(app, rel)), `layout: no ${rel}`)
@@ -416,10 +416,10 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
   if (noAddon) console.log(`!!   --no-addon: ${addon} not required; the focus hand-off falls back to a click (§7.4)`)
   else c.check(fs.lstatSync(path.join(app, addon), { throwIfNoEntry: false })?.isFile() === true && signatureOf(path.join(app, addon))?.identifier === ADDON_ID,
     `layout: ${addon}, the activation addon (${ADDON_ID}; --no-addon builds without it)`)
-  const launcher = path.join(app, 'Contents', 'Resources', 'bin', 'secrets')
+  const launcher = path.join(app, 'Contents', 'Resources', 'bin', 'locket')
   const lst = fs.lstatSync(launcher, { throwIfNoEntry: false })
   c.check(lst?.isFile() === true && (lst.mode & 0o7777) === 0o755 && fs.readFileSync(launcher).equals(fs.readFileSync(LAUNCHER_SOURCE)),
-    'Resources/bin/secrets is packaging/bin/secrets, mode 0755')
+    'Resources/bin/locket is packaging/bin/locket, mode 0755')
 
   // The CLI: JavaScript only.
   const cli = path.join(app, 'Contents', 'Resources', 'cli')
@@ -432,7 +432,7 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
   c.check(compiled !== undefined && compiled === team, `the CLI's TEAM is the app's Team ID (${team ?? 'none: ad hoc, so no bundled helper is trusted'})`, `signing.js has ${compiled}`)
 
   // The bundled helper, as it judges itself (debug-trust).
-  const helper = path.join(app, 'Contents', 'Helpers', 'load-secrets-helper')
+  const helper = path.join(app, 'Contents', 'Helpers', 'locket-helper')
   const trust = helperTrust(helper, { bundle: true })
   const realApp = fs.realpathSync(app)
   c.check(trust?.flavor === 'release', 'the bundled helper is the release flavour (it knows no dev layout)', JSON.stringify(trust?.flavor))
@@ -446,7 +446,7 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
       const clone = path.join(tmp, APP_NAME)
       const cp = spawnSync('/bin/cp', ['-cR', app, clone], { encoding: 'utf8' })
       if (cp.status === 0) fs.appendFileSync(path.join(clone, 'Contents', 'Resources', 'cli', 'dist', 'agent', 'main.js'), '\n')
-      const changed = cp.status === 0 ? helperTrust(path.join(clone, 'Contents', 'Helpers', 'load-secrets-helper'), { bundle: true }) : null
+      const changed = cp.status === 0 ? helperTrust(path.join(clone, 'Contents', 'Helpers', 'locket-helper'), { bundle: true }) : null
       c.check(changed?.bundle_ok === false, 'and fails for a copy whose Resources/cli/dist/agent/main.js changed', `${cp.stderr.trim()} ${JSON.stringify(changed?.bundle_ok)}`)
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
@@ -458,22 +458,22 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
   // Runs, headless.
   const home = fs.mkdtempSync('/tmp/lsv')
   try {
-    const env = { PATH: '/usr/bin:/bin', HOME: os.homedir(), LOAD_SECRETS_HOME: home, LOAD_SECRETS_HELPER: 'none' }
+    const env = { PATH: '/usr/bin:/bin', HOME: os.homedir(), LOCKET_HOME: home, LOCKET_HELPER: 'none' }
     const node = spawnSync(path.join(app, 'Contents', 'Helpers', 'node'), ['-e', 'process.stdout.write(process.version + " " + (1 + 1))'], { env, encoding: 'utf8', timeout: 60_000 })
     c.check(node.status === 0 && node.stdout === `${NODE_VERSION} 2`, `the bundled node runs (${NODE_VERSION}, JIT under the hardened runtime)`, `${node.status} ${node.stdout} ${node.stderr.split('\n').slice(0, 3).join(' ')}`)
     const v = spawnSync(launcher, ['--version'], { env: { ...env, NODE_OPTIONS: '--require /nonexistent.js' }, encoding: 'utf8', timeout: 60_000 })
-    c.check(v.status === 0 && v.stdout.trim() === pkg.version, `secrets --version (through the launcher, NODE_OPTIONS dropped) prints ${pkg.version}`, `${v.status} ${v.stdout} ${v.stderr}`)
+    c.check(v.status === 0 && v.stdout.trim() === pkg.version, `locket --version (through the launcher, NODE_OPTIONS dropped) prints ${pkg.version}`, `${v.status} ${v.stdout} ${v.stderr}`)
     // NODE_COMPILE_CACHE would make the bundled node run other bytecode as main.js: the launcher moves it away too.
     const cache = fs.mkdtempSync(path.join(home, 'compile-cache-'))
     const cc = spawnSync(launcher, ['--version'], { env: { ...env, NODE_COMPILE_CACHE: cache }, encoding: 'utf8', timeout: 60_000 })
     const written = walk(cache).filter(e => e.kind !== 'dir')
     c.check(cc.status === 0 && cc.stdout.trim() === pkg.version && written.length === 0,
-      'secrets --version with NODE_COMPILE_CACHE set: the bundled node neither writes nor reads a compile cache', `${cc.status} ${cc.stdout.trim()} ${written.length} cache file(s)`)
+      'locket --version with NODE_COMPILE_CACHE set: the bundled node neither writes nor reads a compile cache', `${cc.status} ${cc.stdout.trim()} ${written.length} cache file(s)`)
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
   if (runAsNode) {
-    const r = await runBounded(path.join(app, 'Contents', 'MacOS', 'Load Secrets'), ['-e', 'console.log(1)', '--refused-switch'],
+    const r = await runBounded(path.join(app, 'Contents', 'MacOS', 'Locket'), ['-e', 'console.log(1)', '--refused-switch'],
       { PATH: '/usr/bin:/bin', HOME: os.homedir(), ELECTRON_RUN_AS_NODE: '1' }, 60_000)
     c.check(!r.timedOut && r.code === 64 && !/^1$/m.test(r.stdout), 'ELECTRON_RUN_AS_NODE=1 has no effect: the app starts and its argv check exits 64',
       `exit ${r.code}${r.timedOut ? ' (killed)' : ''}; stdout ${JSON.stringify(r.stdout.slice(0, 200))}`)
@@ -517,8 +517,8 @@ function runBounded(file, args, env, ms) {
  */
 async function live(app) {
   const c = new Checks()
-  const helper = path.join(app, 'Contents', 'Helpers', 'load-secrets-helper')
-  const exe = path.join(app, 'Contents', 'MacOS', 'Load Secrets')
+  const helper = path.join(app, 'Contents', 'Helpers', 'locket-helper')
+  const exe = path.join(app, 'Contents', 'MacOS', 'Locket')
   const home = fs.mkdtempSync('/tmp/lsl')
   fs.chmodSync(home, 0o700)
   const sock = path.join(home, 'agent.sock')
@@ -567,8 +567,8 @@ async function live(app) {
     quit()
     server.close()
     // An agent the app may have started on this home (once the fake socket is gone) is stopped before the home goes.
-    spawnSync(path.join(app, 'Contents', 'Resources', 'bin', 'secrets'), ['agent', 'stop'],
-      { env: { PATH: '/usr/bin:/bin', HOME: os.homedir(), LOAD_SECRETS_HOME: home }, stdio: 'ignore', timeout: 10_000 })
+    spawnSync(path.join(app, 'Contents', 'Resources', 'bin', 'locket'), ['agent', 'stop'],
+      { env: { PATH: '/usr/bin:/bin', HOME: os.homedir(), LOCKET_HOME: home }, stdio: 'ignore', timeout: 10_000 })
     fs.rmSync(home, { recursive: true, force: true })
   }
   return c.failed

@@ -1,5 +1,5 @@
 /**
- * `secrets log [--project P] [--env E] [-n N]`. Owner: CLI.
+ * `locket log [--project P] [--env E] [-n N]`. Owner: CLI.
  * Reads audit.jsonl directly (readAudit) and never contacts (or starts) the agent. Columns: TIME, PROJECT, ENV, WHAT
  * (the command, or the op), N (names), OUTCOME (with the grant or token id, the error code, the denial reason), BY
  * (the detected agent, `unverified` when the chain could not be read, else the chain).

@@ -1,14 +1,14 @@
 /**
- * packaging/bin/secrets, the CLI launcher (docs/electron-app.md §6.1), run for real:
+ * packaging/bin/locket, the CLI launcher (docs/electron-app.md §6.1), run for real:
  * - in a fake bundle whose Contents/Helpers/node is a stub shell script that prints how it was started and saves its
  *   environment: BUNDLE comes from the launcher's own real path (through links, relative links and a PATH lookup), the
  *   arguments pass through unchanged, the stub's exit status is the launcher's (exec), and every NODE_* variable is
- *   moved to LOAD_SECRETS_CHILD_<name> with its value untouched, stale LOAD_SECRETS_CHILD_* removed, nothing else set,
+ *   moved to LOCKET_CHILD_<name> with its value untouched, stale LOCKET_CHILD_* removed, nothing else set,
  *   and no name or value ever evaluated;
  * - with this node as the bundle's node: a NODE_COMPILE_CACHE entry crafted to run other code for main.js (what a
  *   writer of the cache directory can do: node checks the source's length and hash, V8 the length) runs under plain
  *   node, but not through the launcher; NODE_OPTIONS=--require loads nothing;
- * - with the repository's CLI (from source, through tsx) as main.js: a nested `secrets run` child gets the user's
+ * - with the repository's CLI (from source, through tsx) as main.js: a nested `locket run` child gets the user's
  *   NODE_* back while the CLI's own node started without any, and the agent the CLI starts sees none of them.
  */
 import { spawnSync } from 'node:child_process'
@@ -18,10 +18,10 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 
-const LAUNCHER = path.resolve('packaging', 'bin', 'secrets')
+const LAUNCHER = path.resolve('packaging', 'bin', 'locket')
 const CLI_MAIN = path.resolve('src', 'cli', 'main.ts')
 const TSX_ESM_API = path.resolve('node_modules', 'tsx', 'dist', 'esm', 'api', 'index.mjs')
-const PREFIX = 'LOAD_SECRETS_CHILD_'
+const PREFIX = 'LOCKET_CHILD_'
 const STUB = `#!/bin/sh
 printf 'exe=%s\\n' "$0"
 for a in "$@"; do printf 'arg=[%s]\\n' "$a"; done
@@ -43,21 +43,21 @@ function tmpdir(prefix: string): string {
   return d
 }
 
-/** `<tmp>/Applications/Load Secrets.app` with the launcher and the stub node. Returns [tmp, bundle]. */
+/** `<tmp>/Applications/Locket.app` with the launcher and the stub node. Returns [tmp, bundle]. */
 function fakeBundle(): [string, string] {
   const root = tmpdir('ls-launch-')
-  const bundle = path.join(root, 'Applications', 'Load Secrets.app')
+  const bundle = path.join(root, 'Applications', 'Locket.app')
   fs.mkdirSync(path.join(bundle, 'Contents', 'Resources', 'bin'), { recursive: true })
   fs.mkdirSync(path.join(bundle, 'Contents', 'Helpers'), { recursive: true })
   fs.mkdirSync(path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'cli'), { recursive: true })
-  fs.copyFileSync(LAUNCHER, path.join(bundle, 'Contents', 'Resources', 'bin', 'secrets'))
-  fs.chmodSync(path.join(bundle, 'Contents', 'Resources', 'bin', 'secrets'), 0o755)
+  fs.copyFileSync(LAUNCHER, path.join(bundle, 'Contents', 'Resources', 'bin', 'locket'))
+  fs.chmodSync(path.join(bundle, 'Contents', 'Resources', 'bin', 'locket'), 0o755)
   fs.writeFileSync(path.join(bundle, 'Contents', 'Helpers', 'node'), STUB, { mode: 0o755 })
   fs.writeFileSync(path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'cli', 'main.js'), '')
   return [root, bundle]
 }
 
-const launcherOf = (bundle: string): string => path.join(bundle, 'Contents', 'Resources', 'bin', 'secrets')
+const launcherOf = (bundle: string): string => path.join(bundle, 'Contents', 'Resources', 'bin', 'locket')
 const mainOf = (bundle: string): string => path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'cli', 'main.js')
 
 function run(file: string, args: string[], env: NodeJS.ProcessEnv = {}, cwd?: string) {
@@ -82,7 +82,7 @@ function stubEnv(bundle: string): Record<string, string> {
   return out
 }
 
-describe.skipIf(process.platform !== 'darwin')('packaging/bin/secrets', () => {
+describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket', () => {
   it('is a /bin/sh script, mode 0755, with set -eu', () => {
     const text = fs.readFileSync(LAUNCHER, 'utf8')
     expect(text.startsWith('#!/bin/sh\n')).toBe(true)
@@ -100,7 +100,7 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/secrets', () => {
     expect(stubEnv(bundle)).toEqual({ PATH: '/usr/bin:/bin' })
   })
 
-  it('moves every NODE_* variable to LOAD_SECRETS_CHILD_<name>, values byte for byte, and sets nothing else', () => {
+  it('moves every NODE_* variable to LOCKET_CHILD_<name>, values byte for byte, and sets nothing else', () => {
     const [, bundle] = fakeBundle()
     const nodeVars: Record<string, string> = {
       NODE_OPTIONS: '--require /tmp/evil.js', NODE_COMPILE_CACHE: '/tmp/cc', NODE_EXTRA_CA_CERTS: '', NODE_: 'x',
@@ -113,7 +113,7 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/secrets', () => {
     expect(stubEnv(bundle)).toEqual({ PATH: '/usr/bin:/bin', ...others, ...moved })
   })
 
-  it('removes stale LOAD_SECRETS_CHILD_* first, so the CLI gets exactly what it moved', () => {
+  it('removes stale LOCKET_CHILD_* first, so the CLI gets exactly what it moved', () => {
     const [, bundle] = fakeBundle()
     run(launcherOf(bundle), [], { [`${PREFIX}NODE_OPTIONS`]: 'stale', [`${PREFIX}NODE_Y`]: 'stale', [`${PREFIX}FOO`]: 'x', NODE_OPTIONS: 'fresh' })
     expect(stubEnv(bundle)).toEqual({ PATH: '/usr/bin:/bin', [`${PREFIX}NODE_OPTIONS`]: 'fresh' })
@@ -147,19 +147,19 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/secrets', () => {
     const launcher = launcherOf(bundle)
     const bin = path.join(root, 'usr-local-bin')
     fs.mkdirSync(bin)
-    fs.symlinkSync(launcher, path.join(bin, 'secrets'))
-    expect(run(path.join(bin, 'secrets'), ['a']).lines).toEqual(expected(bundle, ['a']))
+    fs.symlinkSync(launcher, path.join(bin, 'locket'))
+    expect(run(path.join(bin, 'locket'), ['a']).lines).toEqual(expected(bundle, ['a']))
 
     fs.mkdirSync(path.join(root, 'chain'))
-    fs.symlinkSync(path.join(bin, 'secrets'), path.join(root, 'chain', 'secrets'))
-    expect(run(path.join(root, 'chain', 'secrets'), ['b']).lines).toEqual(expected(bundle, ['b']))
+    fs.symlinkSync(path.join(bin, 'locket'), path.join(root, 'chain', 'locket'))
+    expect(run(path.join(root, 'chain', 'locket'), ['b']).lines).toEqual(expected(bundle, ['b']))
 
     fs.mkdirSync(path.join(root, 'rel'))
-    fs.symlinkSync(path.relative(path.join(root, 'rel'), launcher), path.join(root, 'rel', 'secrets'))
-    expect(run(path.join(root, 'rel', 'secrets'), ['c']).lines).toEqual(expected(bundle, ['c']))
+    fs.symlinkSync(path.relative(path.join(root, 'rel'), launcher), path.join(root, 'rel', 'locket'))
+    expect(run(path.join(root, 'rel', 'locket'), ['c']).lines).toEqual(expected(bundle, ['c']))
 
-    expect(run('secrets', ['d'], { PATH: `${bin}:/usr/bin:/bin` }).lines).toEqual(expected(bundle, ['d']))
-    expect(run('./secrets', ['e'], {}, bin).lines, 'a relative $0').toEqual(expected(bundle, ['e']))
+    expect(run('locket', ['d'], { PATH: `${bin}:/usr/bin:/bin` }).lines).toEqual(expected(bundle, ['d']))
+    expect(run('./locket', ['e'], {}, bin).lines, 'a relative $0').toEqual(expected(bundle, ['e']))
   })
 
   it('never takes BUNDLE from the environment', () => {
@@ -183,7 +183,7 @@ const filesIn = (dir: string): string[] => fs.existsSync(dir)
   ? (fs.readdirSync(dir, { recursive: true }) as string[]).map(f => path.join(dir, f)).filter(f => fs.statSync(f).isFile())
   : []
 
-describe.skipIf(process.platform !== 'darwin')('packaging/bin/secrets with this node', () => {
+describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket with this node', () => {
   const GENUINE = "console.log('genuine ' + process.argv.slice(2).join(' '))\n// the CLI\n"
 
   it('a NODE_COMPILE_CACHE entry crafted for main.js runs other code under plain node, never through the launcher', () => {
@@ -252,16 +252,16 @@ function cliBundle(): { root: string; bundle: string; startup: string } {
 
 const T = 60_000
 
-describe.skipIf(process.platform !== 'darwin')('packaging/bin/secrets with the CLI', () => {
+describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket with the CLI', () => {
   const USER_NODE = { NODE_OPTIONS: '--max-old-space-size=123', NODE_X: 'a\nb $HOME' }
 
-  it('a `secrets run` child gets the user\'s NODE_* back; the CLI\'s own node started without them', () => {
+  it('a `locket run` child gets the user\'s NODE_* back; the CLI\'s own node started without them', () => {
     const { root, bundle, startup } = cliBundle()
     const out = path.join(root, 'child.json')
     const child = `require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ env: process.env, heap: require('v8').getHeapStatistics().heap_size_limit }))`
-    // A nested run (inside `secrets run`) passes through without the agent.
+    // A nested run (inside `locket run`) passes through without the agent.
     const r = run(launcherOf(bundle), ['run', '--', process.execPath, '-e', child], {
-      HOME: root, LOAD_SECRETS_HOME: path.join(root, 'home'), LOAD_SECRETS_HELPER: 'none', __LOAD_SECRETS_RUN_ENV: 'dev', ...USER_NODE,
+      HOME: root, LOCKET_HOME: path.join(root, 'home'), LOCKET_HELPER: 'none', __LOAD_SECRETS_RUN_ENV: 'dev', ...USER_NODE,
     })
     expect(r.stderr).toContain('↪ nested run [dev]: secrets already loaded, passing through')
     expect(r.status).toBe(0)
@@ -276,13 +276,13 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/secrets with the C
     expect(Object.keys(got.env).filter(k => k.startsWith(PREFIX))).toEqual([])
   }, T)
 
-  it('the agent the CLI starts has no NODE_* and no LOAD_SECRETS_CHILD_*, and nothing uses NODE_COMPILE_CACHE', () => {
+  it('the agent the CLI starts has no NODE_* and no LOCKET_CHILD_*, and nothing uses NODE_COMPILE_CACHE', () => {
     const { root, bundle } = cliBundle()
     const home = path.join(root, 'home')
     const cc = path.join(root, 'cc')
     // No vault: `ls` fails after the agent was started.
     const r = run(launcherOf(bundle), ['ls'], {
-      HOME: root, LOAD_SECRETS_HOME: home, LOAD_SECRETS_HELPER: 'none', NODE_COMPILE_CACHE: cc, ...USER_NODE,
+      HOME: root, LOCKET_HOME: home, LOCKET_HELPER: 'none', NODE_COMPILE_CACHE: cc, ...USER_NODE,
     })
     expect(r.stderr).toContain('no vault')
     const pid = Number(fs.readFileSync(path.join(home, 'agent.pid'), 'utf8'))
@@ -290,8 +290,8 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/secrets with the C
     agents.push(pid)
     // ps -E: the command line, then the process's initial environment (KERN_PROCARGS2).
     const ps = spawnSync('/bin/ps', ['-E', '-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout
-    expect(ps).toContain(`LOAD_SECRETS_HOME=${home}`)
-    expect(ps).not.toMatch(/(^|\s)(NODE_|LOAD_SECRETS_CHILD_)\w*=/)
+    expect(ps).toContain(`LOCKET_HOME=${home}`)
+    expect(ps).not.toMatch(/(^|\s)(NODE_|LOCKET_CHILD_)\w*=/)
     process.kill(pid, 'SIGTERM')
     expect(filesIn(cc)).toEqual([])
   }, T)

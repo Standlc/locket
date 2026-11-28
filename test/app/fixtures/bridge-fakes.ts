@@ -217,13 +217,13 @@ export function from(contents: FakeContents, frame: FakeFrame | null = contents.
 /** IPC.hello as the preload sends it; returns the event's returnValue. */
 export function hello(ipc: FakeIpc, sender: Sender): unknown {
   const event: Sender & { returnValue?: unknown } = { ...sender }
-  ipc.listeners.get('secrets:hello')?.(event)
+  ipc.listeners.get('locket:hello')?.(event)
   return event.returnValue
 }
 
 /** IPC.call as the preload sends it. */
 export async function invoke(ipc: FakeIpc, sender: Sender, payload: unknown): Promise<Json> {
-  const h = ipc.handlers.get('secrets:call')
+  const h = ipc.handlers.get('locket:call')
   if (h === undefined) throw new Error('no handler')
   return structuredClone(await h({ ...sender }, payload)) as Json
 }

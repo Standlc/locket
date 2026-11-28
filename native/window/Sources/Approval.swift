@@ -130,7 +130,7 @@ final class Approval {
     }
 
     static let adminWords: [String: String] = [
-        "window_session": "Unlock Load Secrets",
+        "window_session": "Unlock Locket",
         "project_add": "Create project", "project_rename": "Rename project", "project_remove": "Remove project",
         "env_add": "Add an environment to",
         "env_update": "Change an environment of", "env_rename": "Rename an environment of",

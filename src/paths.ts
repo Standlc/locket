@@ -1,12 +1,26 @@
+import { existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-/** All state lives under one directory. `LOAD_SECRETS_HOME` overrides it (tests, multiple vaults). */
+/** Both locations are private vault directories, including when another vault is selected. */
+export function vaultHomeLocations(userHome: string): [string, string] {
+  const support = path.join(userHome, 'Library', 'Application Support')
+  return [path.join(support, 'locket'), path.join(support, 'load-secrets')]
+}
+
+/** Keep an existing installation in place, including its backups and running agent socket. */
+export function defaultVaultHome(userHome: string): string {
+  const [current, legacy] = vaultHomeLocations(userHome)
+  if (existsSync(path.join(current, 'vault.json')) || !existsSync(legacy)) return current
+  return legacy
+}
+
+/** All state lives under one directory. `LOCKET_HOME` overrides it (tests, multiple vaults). */
 export function homeDir(): string {
-  const override = process.env['LOAD_SECRETS_HOME']
+  const override = process.env['LOCKET_HOME'] || process.env['LOAD_SECRETS_HOME']
   if (override && override.length > 0) return path.resolve(override)
-  return path.join(os.homedir(), 'Library', 'Application Support', 'load-secrets')
+  return defaultVaultHome(os.homedir())
 }
 
 export interface StatePaths {
@@ -46,7 +60,7 @@ export function pathsFor(home: string): StatePaths {
   }
 }
 
-/** Paths for the default home (honours LOAD_SECRETS_HOME at call time). */
+/** Paths for the default home (honours LOCKET_HOME at call time). */
 export const paths = {
   home: homeDir,
   vault: () => pathsFor(homeDir()).vault,

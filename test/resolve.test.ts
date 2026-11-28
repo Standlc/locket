@@ -105,19 +105,19 @@ describe('selectEnvironment', () => {
       expect(e.code).toBe('unknown_env')
       expect(exitCodeFor(e.code)).toBe(2)
       expect(e.message).toBe('"dev" doesn\'t exist in api yet\nenvironments: prod, staging')
-      expect(e.hints).toEqual(['secrets env add dev', 'secrets env ls'])
+      expect(e.hints).toEqual(['locket env add dev', 'locket env ls'])
     }
   })
 
   it('unknown_env with a named project: the hints carry --project; an invalid or reserved name gets no env add hint', () => {
     const p = project(['prod'])
     expect(caught(() => selectEnvironment(p, 'staging', { projectFlag: ' --project api' })).hints)
-      .toEqual(['secrets env add staging --project api', 'secrets env ls --project api'])
+      .toEqual(['locket env add staging --project api', 'locket env ls --project api'])
     // A bare project name is accepted as the flag too, and shell-quoted.
     expect(caught(() => selectEnvironment(project(['prod'], [], undefined, 'my app'), 'qa', { projectFlag: 'my app' })).hints)
-      .toEqual(["secrets env add qa --project 'my app'", "secrets env ls --project 'my app'"])
-    expect(caught(() => selectEnvironment(p, 'all')).hints).toEqual(['secrets env ls'])
-    expect(caught(() => selectEnvironment(p, 'Prod')).hints).toEqual(['secrets env ls'])
+      .toEqual(["locket env add qa --project 'my app'", "locket env ls --project 'my app'"])
+    expect(caught(() => selectEnvironment(p, 'all')).hints).toEqual(['locket env ls'])
+    expect(caught(() => selectEnvironment(p, 'Prod')).hints).toEqual(['locket env ls'])
     expect(caught(() => selectEnvironment(p, 'all')).message).toBe('"all" doesn\'t exist in api yet\nenvironments: prod')
   })
 
@@ -132,21 +132,21 @@ describe('selectEnvironment', () => {
       expect(exitCodeFor(e.code)).toBe(3)
       expect(e.message).toBe('no environment selected for api\nenvironments: prod, staging, dev')
       expect(e.hints).toEqual([
-        'secrets run --env staging -- npm start  # once',
-        'secrets env default staging  # remember for api',
+        'locket run --env staging -- npm start  # once',
+        'locket env default staging  # remember for api',
       ])
     }
   })
 
   it('no_env: the one-off form from onceHint when there is no command; nothing but the default hint without either', () => {
     const p = project(['staging', 'prod'])
-    expect(caught(() => selectEnvironment(p, undefined, { onceHint: e => `secrets get KEY --env ${e} --reveal` })).hints).toEqual([
-      'secrets get KEY --env staging --reveal  # once',
-      'secrets env default staging  # remember for api',
+    expect(caught(() => selectEnvironment(p, undefined, { onceHint: e => `locket get KEY --env ${e} --reveal` })).hints).toEqual([
+      'locket get KEY --env staging --reveal  # once',
+      'locket env default staging  # remember for api',
     ])
-    expect(caught(() => selectEnvironment(p)).hints).toEqual(['secrets env default staging  # remember for api'])
+    expect(caught(() => selectEnvironment(p)).hints).toEqual(['locket env default staging  # remember for api'])
     // An empty command is "no command".
-    expect(caught(() => selectEnvironment(p, undefined, { command: [] })).hints).toEqual(['secrets env default staging  # remember for api'])
+    expect(caught(() => selectEnvironment(p, undefined, { command: [] })).hints).toEqual(['locket env default staging  # remember for api'])
   })
 
   it('no_env: a project without environments gets no hint', () => {
@@ -160,14 +160,13 @@ describe('selectEnvironment', () => {
       command: ['sh', '-c', 'psql "$DATABASE_URL"'], projectFlag: projectFlag('api'),
     }))
     expect(e.hints).toEqual([
-      `secrets run --env staging --project api -- sh -c 'psql "$DATABASE_URL"'  # once`,
-      'secrets env default staging --project api  # remember for api',
+      `locket run --env staging --project api -- sh -c 'psql "$DATABASE_URL"'  # once`,
+      'locket env default staging --project api  # remember for api',
     ])
   })
 
   it('ignores environment variables and invalid saved defaults; only a sole environment is inferred', () => {
-    process.env['SECRETS_ENV'] = 'prod'
-    process.env['LOAD_SECRETS_ENV'] = 'prod'
+    process.env['LOCKET_ENV'] = 'prod'
     try {
       expect(caught(() => selectEnvironment(project(['prod', 'staging']))).code).toBe('no_env')
       const broken = { name: 'api', environments: [{ name: 'prod' }, { name: 'staging' }], default_env: 'gone' }
@@ -175,8 +174,7 @@ describe('selectEnvironment', () => {
       expect(selectEnvironment({ name: 'api', environments: [{ name: 'dev' }], default_env: null })).toBe('dev')
       expect(selectEnvironment({ name: 'api', environments: [{ name: 'dev' }], default_env: 'gone' })).toBe('dev')
     } finally {
-      delete process.env['SECRETS_ENV']
-      delete process.env['LOAD_SECRETS_ENV']
+      delete process.env['LOCKET_ENV']
     }
   })
 })
@@ -212,9 +210,9 @@ describe('resolveRun', () => {
     const e = caught(() => resolveRun(p, 'staging', { only: ['DB_URL', 'NOPE'] }))
     expect(e.code).toBe('not_found')
     expect(e.message).toBe('no entry named NOPE in api')
-    expect(e.hints).toEqual(['secrets add NOPE --env staging'])
+    expect(e.hints).toEqual(['locket add NOPE --env staging'])
     expect(caught(() => resolveRun(p, 'staging', { only: ['NOPE'], projectFlag: ' --project api' })).hints)
-      .toEqual(['secrets add NOPE --env staging --project api'])
+      .toEqual(['locket add NOPE --env staging --project api'])
   })
 
   it('an environment without entries: nothing chosen, every name missing', () => {

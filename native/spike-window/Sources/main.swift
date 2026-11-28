@@ -1,10 +1,10 @@
 import AppKit
 
-// ls-window-spike: feasibility spike for the load-secrets v2 window (native/spike-window/README.md).
+// ls-window-spike: feasibility spike for the locket v2 window (native/spike-window/README.md).
 //   selftest --home H --snapshots D [--web W] [--label L]   every automated WebView check, offscreen, then quits
 //   serve    --home H [--web W] [--project P] [--cwd C] [--test-hooks] [--snapshots D] [--visible] [--activate-self]
 //            the window: single instance per H (window.lock + window.sock); offscreen unless --visible (MANUAL.md)
-//   show     --home H [--project P] [--cwd C]               client only: what a second `secrets` does
+//   show     --home H [--project P] [--cwd C]               client only: what a second `locket` does
 //   make-icon <out.png> | version
 
 signal(SIGPIPE, SIG_IGN)
@@ -28,7 +28,7 @@ default:
 }
 
 guard let home = opts.home, home.hasPrefix("/") else {
-    fail("--home <absolute dir> or LOAD_SECRETS_HOME is required (the spike never uses the real state directory)")
+    fail("--home <absolute dir> or LOCKET_HOME is required (the spike never uses the real state directory)")
 }
 var st = stat()
 guard stat(home, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR, st.st_uid == getuid(), (st.st_mode & 0o077) == 0 else {
@@ -64,5 +64,5 @@ if opts.mode == "serve" {
 
 // Automated runs: .prohibited (no Dock icon, no menu bar, cannot activate). --visible switches to .regular later.
 app.setActivationPolicy(.prohibited)
-app.mainMenu = MainMenu.build(appName: "Load Secrets")
+app.mainMenu = MainMenu.build(appName: "Locket")
 withExtendedLifetime(keepAlive) { app.run() }

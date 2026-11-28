@@ -133,10 +133,10 @@ export function refOf(p: ProcessInfo): ProcessRef {
 
 export const HOME_DIR = '/Users/me'
 export const CLI_NODE = '/opt/homebrew/Cellar/node/24.20.0/bin/node'
-export const CLI_SCRIPT = '/opt/homebrew/lib/node_modules/load-secrets/dist/cli/main.js'
+export const CLI_SCRIPT = '/opt/homebrew/lib/node_modules/locket/dist/cli/main.js'
 export const CLAUDE_MARKERS = ['CLAUDECODE=1', 'CLAUDE_CODE_ENTRYPOINT', 'AI_AGENT']
 
-/** Our CLI as the peer: `node …/load-secrets/dist/cli/main.js`. */
+/** Our CLI as the peer: `node …/locket/dist/cli/main.js`. */
 export function cli(pid: number, markers: string[] = []): ProcSpec {
   return { pid, name: 'node', comm: 'node', path: CLI_NODE, argv0: 'node', script: CLI_SCRIPT, env: 'read', markers }
 }
@@ -155,7 +155,7 @@ export const PIDS = {
   unverified: { no_helper: 8001, helper_failed: 8002, pid_reused: 8003, link_broken: 8004, too_deep: 8005 } as Record<UnverifiedReason, number>,
 } as const
 
-/** A person in a terminal: `secrets ← zsh ← login ← iTerm2`. Root = the terminal's zsh. */
+/** A person in a terminal: `locket ← zsh ← login ← iTerm2`. Root = the terminal's zsh. */
 export const HUMAN_API = verified([cli(5101), zsh(5100), LOGIN(5099), ITERM(5000)])
 /** The same person in a second worktree's terminal tab. */
 export const HUMAN_WORKTREE = verified([cli(5201), zsh(5200), LOGIN(5199), ITERM(5000)])
@@ -189,9 +189,9 @@ export const MARKER_ONLY = verified([
   { pid: 6300, name: 'Cursor Helper (Plugin)', comm: 'Cursor Helper (', path: '/Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)', env: 'read' },
   { pid: 6299, name: 'Cursor', comm: 'Cursor', path: '/Applications/Cursor.app/Contents/MacOS/Cursor', env: 'read' },
 ])
-/** The window host, started by LaunchServices: `Load Secrets ← launchd` (no root: tokens refused, no shell). */
+/** The window host, started by LaunchServices: `Locket ← launchd` (no root: tokens refused, no shell). */
 export const WINDOW = verified([
-  { pid: 7001, name: 'Load Secrets', comm: 'Load Secrets', path: `${HOME_DIR}/.npm-global/lib/node_modules/@load-secrets/darwin-arm64/app/Load Secrets.app/Contents/MacOS/Load Secrets`, argv0: `${HOME_DIR}/.npm-global/lib/node_modules/@load-secrets/darwin-arm64/app/Load Secrets.app/Contents/MacOS/Load Secrets`, env: 'read' },
+  { pid: 7001, name: 'Locket', comm: 'Locket', path: `${HOME_DIR}/.npm-global/lib/node_modules/@locket/darwin-arm64/app/Locket.app/Contents/MacOS/Locket`, argv0: `${HOME_DIR}/.npm-global/lib/node_modules/@locket/darwin-arm64/app/Locket.app/Contents/MacOS/Locket`, env: 'read' },
 ])
 /** A script started by launchd directly (`launchctl submit`, a double fork): no agent, no root. */
 export const LAUNCHD_CHILD = verified([cli(7101)])
@@ -207,7 +207,7 @@ export const SPIKE_ANSWER: Record<string, unknown> = {
   chain: [
     { pid: 66342, ppid: 66341, pidversion: 24773598, uniqueid: 12989640, puniqueid: 12989639, start: 1794159759602981,
       uid: UID, name: 'node', comm: 'node', path: '/opt/homebrew/Cellar/node@24/24.20.0/bin/node', argv0: 'node',
-      script: '/opt/homebrew/lib/node_modules/load-secrets/dist/cli/main.js', env: 'read',
+      script: '/opt/homebrew/lib/node_modules/locket/dist/cli/main.js', env: 'read',
       markers: ['CLAUDECODE=1', 'CLAUDE_CODE_ENTRYPOINT', 'AI_AGENT'], link: 'peer' },
     { pid: 66341, ppid: 84195, pidversion: 24773596, uniqueid: 12989639, puniqueid: 12610619, start: 1794159759599562,
       uid: UID, name: 'zsh', comm: 'zsh', path: '/bin/zsh', argv0: '/bin/zsh', env: 'hidden', markers: [], link: 'parent' },

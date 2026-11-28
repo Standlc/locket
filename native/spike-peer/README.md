@@ -14,14 +14,14 @@ N=500 ./run.sh      more latency samples (default 200 per method)
 
 It prints `PASS` / `FAIL` / `SKIP` per check. Last full run: **59 passed, 0 failed, 8 skipped**. The skips are
 agents that are not installed here (Gemini CLI, aider, opencode, the cursor-agent CLI). No check touches
-`~/Library/Application Support/load-secrets` (run.sh sets `LOAD_SECRETS_HOME` to a fresh `/tmp/lsXXXX` and
-`LOAD_SECRETS_HELPER=none`). No check shows UI or writes the pasteboard. Every process a check starts is killed, and
+`~/Library/Application Support/locket` (run.sh sets `LOCKET_HOME` to a fresh `/tmp/lsXXXX` and
+`LOCKET_HELPER=none`). No check shows UI or writes the pasteboard. Every process a check starts is killed, and
 the last check verifies that. Steps that need a person, such as running inside other agents, are in
 [MANUAL.md](MANUAL.md).
 
 ## Recommendation
 
-1. **Add a `peer` subcommand to `load-secrets-helper`, and pass it the accepted socket as fd 3 through
+1. **Add a `peer` subcommand to `locket-helper`, and pass it the accepted socket as fd 3 through
    `spawn`'s stdio array (approach a).** The subcommand reads `getsockopt(LOCAL_PEERTOKEN)`, walks up to launchd and
    prints one JSON line (shape below). Measured with a copy of the real helper plus this subcommand: **3.36 ms p50,
    3.83 ms p95** per call, plus 0.14 ms for the existing SHA-256 pin check. This approach uses only documented Node
@@ -61,7 +61,7 @@ One external Node client, standing in for the CLI, makes sequential connections.
 |---|---:|---:|---:|---:|
 | (a) spawn `peer-exe` (C), socket as fd 3 | 1.13 | 1.33 | 1.52 | 0.093 |
 | (a) spawn `peer-helper peer` (Swift + Foundation), fd 3 | 2.66 | 3.07 | 3.30 | 0.259 |
-| (a) floor: spawn the real `load-secrets-helper version` (AppKit-linked, no work) | 3.08 | 3.44 | 4.24 | – |
+| (a) floor: spawn the real `locket-helper version` (AppKit-linked, no work) | 3.08 | 3.44 | 4.24 | – |
 | **(a) spawn a copy of the real helper with `peer` added (= production)** | **3.36** | **3.83** | **4.17** | – |
 | (b) long-running `peer-serve`, socket sent over Node's IPC channel | 0.126 | 0.149 | 0.181 | 0.093 |
 | (c) N-API addon, token + chain in-process | 0.086 | 0.106 | 0.113 | 0.078 |
@@ -104,7 +104,7 @@ catches it" shows that pidversion, uniqueid and start time all differ after reus
   with a one-line clang command against the headers Node ships (`<prefix>/include/node`), with no node-gyp. It
   reads `socket._handle.fd`, which is undocumented but long-stable. Distribution cost:
   - two more prebuilt binaries, or one universal binary. Verified here: 87 KB arm64, 119 KB universal; x86_64 runs
-    under Rosetta. They ship in `@load-secrets/darwin-<arch>` next to the helper.
+    under Rosetta. They ship in `@locket/darwin-<arch>` next to the helper.
   - build.sh would record their SHA-256 in `helper-hashes.ts`, and the loader would check the hash and then call
     `process.dlopen`. A same-user attacker can swap the file between those two steps; copying it into a 0700
     directory first mitigates that.
@@ -160,7 +160,7 @@ CLAUDE_CODE_MESSAGING_TOKEN`. In my own shell, `printenv` showed `AI_AGENT=claud
 | another uid (`launchd`, `login`) | yes, through the flavor-17 fallback | no (`EINVAL`) |
 
 The consequence: `CLAUDECODE=1` is set in the agent's shells but is visible only in non-platform descendants, such
-as the `secrets` CLI. Daemonized ancestors (tmux, screen, nohup, `Orca Helper` here) are legitimate. Their real
+as the `locket` CLI. Daemonized ancestors (tmux, screen, nohup, `Orca Helper` here) are legitimate. Their real
 parent has exited, so `ppid` is 1 while `puniqueid` still names the dead parent. The walk labels that edge
 `adopted`, and the chain still counts as complete. Failing closed on adoption would break every tmux user.
 
@@ -214,7 +214,7 @@ What a same-user process **can** do:
   (Claude Code hooks in `~/.claude/settings.json` or the repo's `.claude/`, MCP server definitions), files the
   agent's shells read (`~/.zshenv` for `zsh -c`), `PATH` shims, the repo's own scripts (`npm test` is inside the
   tree by design), or a prompt injection.
-- **Read the token.** It can read the token from transcripts, and from the environment of a running `secrets`
+- **Read the token.** It can read the token from transcripts, and from the environment of a running `locket`
   process. That process is Homebrew node, not a platform binary, so `KERN_PROCARGS2` shows its environment to any
   same-user process (proven for node).
 - **Escape agent detection.** An agent can double-fork, use `launchctl submit` or `open -a Terminal`, or run a
@@ -248,14 +248,14 @@ Notes for the spec:
 
 - A per-command shell sits between the agent and the CLI. Claude Code starts a fresh zsh for each Bash call, so
   "the requesting shell" would make a token last one command. When markers show an agent but no agent executable
-  is in the chain (Cursor's IDE agent), either refuse `secrets request` or bind the token to the peer's parent and
+  is in the chain (Cursor's IDE agent), either refuse `locket request` or bind the token to the peer's parent and
   say that it lasts one command. Spec decides.
 - Display: show the rule's agent name (`claude`) rather than comm, which is `2.1.319`. Put the path in a detail
   line.
 
 ## Proposed JSON (helper → daemon)
 
-`load-secrets-helper peer` takes a request on stdin, `{"markers": ["CLAUDECODE=1", "AI_AGENT", …]}` (at most 32
+`locket-helper peer` takes a request on stdin, `{"markers": ["CLAUDECODE=1", "AI_AGENT", …]}` (at most 32
 specs: `NAME` matches when the variable is present, `NAME=VALUE` when it is exactly equal), and the socket as fd 3.
 It answers with one line:
 
@@ -265,7 +265,7 @@ It answers with one line:
  "chain":[
   {"pid":66342,"ppid":66341,"pidversion":24773598,"uniqueid":12989640,"puniqueid":12989639,"start":1794159759602981,
    "uid":502,"name":"node","comm":"node","path":"/opt/homebrew/Cellar/node@24/24.20.0/bin/node","argv0":"node",
-   "script":"/opt/homebrew/lib/node_modules/load-secrets/dist/cli/main.js","env":"read",
+   "script":"/opt/homebrew/lib/node_modules/locket/dist/cli/main.js","env":"read",
    "markers":["CLAUDECODE=1","CLAUDE_CODE_ENTRYPOINT","AI_AGENT"],"link":"peer"},
   {"pid":66341,"ppid":84195,"pidversion":24773596,"uniqueid":12989639,"puniqueid":12610619,"start":1794159759599562,
    "uid":502,"name":"zsh","comm":"zsh","path":"/bin/zsh","argv0":"/bin/zsh","env":"hidden","markers":[],"link":"parent"},
@@ -328,7 +328,7 @@ The daemon validates every field by hand, as `src/native/helper.ts` already does
 - `watch()`: `HelperWatch` gains `watchPid(id, pid, uniqueid)` / `unwatchPid(id)` and an `onProcExit(id, why)`
   callback. Add `proc_exit` handling next to `WATCH_EVENTS`.
 - `test/fixtures/fake-helper` answers `peer` with a canned chain (`FAKE_HELPER_PEER`) and accepts `watch_pid`
-  lines, so that tests can exercise tokens and agent detection with `LOAD_SECRETS_HELPER=none` semantics unchanged.
+  lines, so that tests can exercise tokens and agent detection with `LOCKET_HELPER=none` semantics unchanged.
 - `helper-hashes.ts` is regenerated by build.sh as today.
 
 **Daemon (for the spec; `src/agent/server.ts`)**:
@@ -354,7 +354,7 @@ The daemon validates every field by hand, as `src/native/helper.ts` already does
 
 | failure | daemon behavior |
 |---|---|
-| no helper (`LOAD_SECRETS_HELPER=none`, no package, hash mismatch) | `request` errors ("agent tokens need the native helper"). A presented token is an error. User grants do not cover the request (possibly an agent): fresh approval, which means the passphrase when Touch ID is also unavailable. |
+| no helper (`LOCKET_HELPER=none`, no package, hash mismatch) | `request` errors ("agent tokens need the native helper"). A presented token is an error. User grants do not cover the request (possibly an agent): fresh approval, which means the passphrase when Touch ID is also unavailable. |
 | helper times out, crashes or answers malformed | same as no helper, for that request; logged by code only |
 | `peer_gone` before the capture | the client left; the request is skipped (`client_gone`) |
 | `complete: false` (`pid_reused`, `link_broken`, `too_deep`) | agent "unknown": token refused, user grants do not cover |
@@ -372,8 +372,8 @@ The daemon validates every field by hand, as `src/native/helper.ts` already does
 - **Agent detection is advisory.** It is defeated by double forks, launchd, AppleScript-driven terminals, renamed
   binaries and stripped markers, and markers are invisible in the agents' own `/bin/zsh`. "User grants never cover
   agents" holds only for agents that do not evade. Tokens are unaffected: escaping the tree only makes them fail.
-- **Same-user code execution inside the session** defeats the binding (§5). So does reading `SECRETS_TOKEN` from a
-  running `secrets` process's environment and then getting code into the tree.
+- **Same-user code execution inside the session** defeats the binding (§5). So does reading `LOCKET_TOKEN` from a
+  running `locket` process's environment and then getting code into the tree.
 - **Sandboxed agents** (Codex seatbelt, `CURSOR_SANDBOX`) may be unable to connect to the daemon's socket at all.
   That is a v1 concern. The chain is read by the daemon's unsandboxed helper, so it is not affected.
 - **Unverified agents.** Gemini CLI, aider, opencode and the cursor-agent CLI are not installed. Codex's markers

@@ -60,9 +60,9 @@ final class AgentLink {
                 return .failure(downFailure())
             }
             if e.isTimeout {
-                return .failure(Failure(code: "agent_unavailable", message: "the agent did not answer within \(timeout) s", hints: ["secrets doctor"]))
+                return .failure(Failure(code: "agent_unavailable", message: "the agent did not answer within \(timeout) s", hints: ["locket doctor"]))
             }
-            return .failure(Failure(code: "agent_unavailable", message: "the agent stopped while handling the request", hints: ["secrets doctor"]))
+            return .failure(Failure(code: "agent_unavailable", message: "the agent stopped while handling the request", hints: ["locket doctor"]))
         case .success(var data):
             defer { data.zero() }
             setUp(true)
@@ -97,11 +97,11 @@ final class AgentLink {
     private func downFailure() -> Failure {
         switch AgentStart.decide(command(), bundle: bundlePath) {
         case .refuse:
-            return Failure(code: "agent_unavailable", message: "the agent is not running; start it once from a terminal: secrets window",
-                           hints: ["secrets window"])
+            return Failure(code: "agent_unavailable", message: "the agent is not running; start it once from a terminal: locket window",
+                           hints: ["locket window"])
         case .run:
             return Failure(code: "agent_unavailable", message: "the agent did not start",
-                           hints: ["tail -n 40 '\(paths.agentLog.replacingOccurrences(of: "'", with: "'\\''"))'", "secrets doctor"])
+                           hints: ["tail -n 40 '\(paths.agentLog.replacingOccurrences(of: "'", with: "'\\''"))'", "locket doctor"])
         }
     }
 

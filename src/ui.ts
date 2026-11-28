@@ -10,9 +10,9 @@ function splitHint(h: string): { cmd: string; note: string | null } {
 export const ui = {
   info: (msg: string) => process.stderr.write(msg + '\n'),
   warn: (msg: string) => process.stderr.write(pc.yellow('! ') + msg + '\n'),
-  /** `note: <msg>` (a project response's warnings, the SECRETS_TOKEN-is-ignored note). Always printed. */
+  /** `note: <msg>` (a project response's warnings, the LOCKET_TOKEN-is-ignored note). Always printed. */
   note: (msg: string) => process.stderr.write(pc.yellow('note: ') + msg + '\n'),
-  /** One dim line (`waiting for approval in the load-secrets panel…`). */
+  /** One dim line (`waiting for approval in the Locket panel…`). */
   dim: (msg: string) => process.stderr.write(pc.dim(msg) + '\n'),
   /**
    * error: <first line of message>

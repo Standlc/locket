@@ -52,8 +52,8 @@ function expectError(f: () => unknown, code: ErrorCode, message: string, hints?:
 
 const CTX: TokenHintContext = { env: 'staging', names: ['PSQL_URL', 'STRIPE_KEY'], projectFlag: '', command: 'npm test' }
 const HINTS = [
-  'secrets request --env staging --only PSQL_URL,STRIPE_KEY  # ask for a new token',
-  'env -u SECRETS_TOKEN secrets run --env staging -- npm test  # approve this run once instead',
+  'locket request --env staging --only PSQL_URL,STRIPE_KEY  # ask for a new token',
+  'env -u LOCKET_TOKEN locket run --env staging -- npm test  # approve this run once instead',
 ]
 
 afterEach(() => {
@@ -219,7 +219,7 @@ describe('issuing: §9.5 step 1', () => {
       'invalid secret name "DB-URL"\nnames match [A-Za-z_][A-Za-z0-9_]* and may not start with __LOAD_SECRETS')
     expect(exitCodeFor(e2.code)).toBe(2)
     const e3 = expectError(() => validateTokenRequest({ names: ['PSQL_URL', 'ONLY_PROD'], duration: d }, api, 'staging'), 'not_found',
-      'no entry named ONLY_PROD in api [staging]', ['secrets ls --project api'])
+      'no entry named ONLY_PROD in api [staging]', ['locket ls --project api'])
     expect(exitCodeFor(e3.code)).toBe(1)
     for (const bad of [{ type: 'minutes', minutes: 0 }, { type: 'minutes', minutes: MAX_TOKEN_MINUTES + 1 }, { type: 'minutes', minutes: 1.5 }, { type: 'forever' }, null]) {
       expectError(() => validateTokenRequest({ names: ['PSQL_URL'], duration: bad }, api, 'staging'), 'invalid_request',
@@ -243,7 +243,7 @@ describe('issuing: §9.5 step 2 (identity and binding)', () => {
     expect(rootLabel(b.root)).toBe('claude (4242)')
   })
 
-  it('unverified (each reason, and no identity at all): no_auth_method, exit 5, hint secrets doctor', () => {
+  it('unverified (each reason, and no identity at all): no_auth_method, exit 5, hint locket doctor', () => {
     const texts: Record<UnverifiedReason, string> = {
       no_helper: 'the native helper is not available, so the calling process cannot be verified',
       helper_failed: 'the native helper could not read the calling process',
@@ -253,7 +253,7 @@ describe('issuing: §9.5 step 2 (identity and binding)', () => {
     }
     for (const [reason, why] of Object.entries(texts) as [UnverifiedReason, string][]) {
       const e = expectError(() => tokenBinding(unverified(reason), S), 'no_auth_method',
-        `agent tokens need the kernel-verified identity of the requesting process: ${why}`, ['secrets doctor'])
+        `agent tokens need the kernel-verified identity of the requesting process: ${why}`, ['locket doctor'])
       expect(exitCodeFor(e.code)).toBe(5)
     }
     expectError(() => tokenBinding(null, S), 'no_auth_method',
@@ -263,15 +263,15 @@ describe('issuing: §9.5 step 2 (identity and binding)', () => {
   it('a marker-only agent under a per-command shell is refused (exit 5)', () => {
     const e = expectError(() => tokenBinding(MARKER_ONLY, S), 'no_auth_method',
       'this command runs under an AI agent (marker CURSOR_AGENT=1) that has no process of its own in the chain, so a token cannot be bound to its session\n'
-      + 'add the agent\'s executable to the agent list, or run without a token: each secrets run then asks for approval',
-      ['secrets doctor  # shows the chain and the agent list'])
+      + 'add the agent\'s executable to the agent list, or run without a token: each locket run then asks for approval',
+      ['locket doctor  # shows the chain and the agent list'])
     expect(exitCodeFor(e.code)).toBe(5)
     expect(tokenRefusal(MARKER_ONLY, S)).toBe('this command runs under an AI agent (marker CURSOR_AGENT=1) that has no process of its own in the chain, so a token cannot be bound to its session')
   })
 
   it('no root (no agent, parent launchd, or the window host): invalid_request, exit 2', () => {
     for (const id of [LAUNCHD_CHILD, WINDOW]) {
-      const e = expectError(() => tokenBinding(id, S), 'invalid_request', 'secrets request must run inside a session (its parent is launchd)', [])
+      const e = expectError(() => tokenBinding(id, S), 'invalid_request', 'locket request must run inside a session (its parent is launchd)', [])
       expect(exitCodeFor(e.code)).toBe(2)
     }
   })
@@ -283,7 +283,7 @@ describe('issuing: steps 3-6', () => {
       [tokenNoGui(), 'no_gui', 'the token panel needs this Mac\'s screen (this request comes over SSH)', []],
       [tokenNeedsSecureEnclave('this vault has no Secure Enclave key'), 'no_auth_method',
         'agent tokens are approved at this Mac with the Secure Enclave key (Touch ID, or the login password on a Mac without Touch ID): this vault has no Secure Enclave key',
-        ['secrets enroll-touch-id  # works with the login password on a Mac without Touch ID', 'secrets doctor']],
+        ['locket enroll-touch-id  # works with the login password on a Mac without Touch ID', 'locket doctor']],
       [tokenPanelFailed('untrusted_launcher'), 'no_auth_method', 'the token panel failed (untrusted_launcher)', []],
       [tokenWaitedTooLong(), 'no_auth_method', 'the request waited too long behind another approval; run it again', []],
     ]
@@ -354,35 +354,35 @@ describe('using: §9.5 steps 1-2 (liveToken)', () => {
   it('the hints: ask for a new token, or approve this run once', () => {
     expect(tokenHints(CTX)).toEqual(HINTS)
     expect(tokenHints({ ...CTX, projectFlag: ' --project api' })).toEqual([
-      'secrets request --env staging --only PSQL_URL,STRIPE_KEY --project api  # ask for a new token',
-      'env -u SECRETS_TOKEN secrets run --env staging --project api -- npm test  # approve this run once instead',
+      'locket request --env staging --only PSQL_URL,STRIPE_KEY --project api  # ask for a new token',
+      'env -u LOCKET_TOKEN locket run --env staging --project api -- npm test  # approve this run once instead',
     ])
     expect(tokenHints({ env: null, names: null, projectFlag: '', command: "sh -c 'echo $X'" })).toEqual([
-      'secrets request --env ENV --only NAMES  # ask for a new token',
-      "env -u SECRETS_TOKEN secrets run -- sh -c 'echo $X'  # approve this run once instead",
+      'locket request --env ENV --only NAMES  # ask for a new token',
+      "env -u LOCKET_TOKEN locket run -- sh -c 'echo $X'  # approve this run once instead",
     ])
   })
 
-  it('not a load-secrets token → token_invalid, exit 7', () => {
+  it('not a Locket token → token_invalid, exit 7', () => {
     const store = new TokenStore()
     for (const t of ['', 'lst_short', `lst_${'A'.repeat(42)}!`, `LST_${'A'.repeat(43)}`, 42, undefined]) {
-      const e = expectError(() => liveToken(store, t, T0, ctx), 'token_invalid', 'SECRETS_TOKEN is not a load-secrets token', HINTS)
+      const e = expectError(() => liveToken(store, t, T0, ctx), 'token_invalid', 'LOCKET_TOKEN is not a Locket token', HINTS)
       expect(exitCodeFor(e.code)).toBe(7)
     }
   })
 
   it('unknown → token_invalid, exit 7', () => {
     const e = expectError(() => liveToken(new TokenStore(), `lst_${'A'.repeat(43)}`, T0, ctx), 'token_invalid',
-      'SECRETS_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)', HINTS)
+      'LOCKET_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)', HINTS)
     expect(exitCodeFor(e.code)).toBe(7)
   })
 
   it('ended: expired today / another day, revoked, locked, session ended, scope removed; hints from the token', () => {
     const cases: Array<[TokenEndReason, string]> = [
-      ['revoked', 'SECRETS_TOKEN was revoked'],
-      ['locked', 'SECRETS_TOKEN ended when the vault locked'],
-      ['session_ended', 'SECRETS_TOKEN ended when its session (claude 4242) exited'],
-      ['scope_removed', 'SECRETS_TOKEN ended when its environment or project changed'],
+      ['revoked', 'LOCKET_TOKEN was revoked'],
+      ['locked', 'LOCKET_TOKEN ended when the vault locked'],
+      ['session_ended', 'LOCKET_TOKEN ended when its session (claude 4242) exited'],
+      ['scope_removed', 'LOCKET_TOKEN ended when its environment or project changed'],
     ]
     for (const [reason, message] of cases) {
       const store = new TokenStore()
@@ -395,11 +395,11 @@ describe('using: §9.5 steps 1-2 (liveToken)', () => {
     }
     const store = new TokenStore()
     const { token } = store.issue(fields({ expires_at: T0 + 60 * MIN }))
-    expectError(() => liveToken(store, token, T0 + 61 * MIN, ctx), 'token_invalid', 'SECRETS_TOKEN expired at 15:41', HINTS)
-    expectError(() => liveToken(store, token, T0 + 24 * 60 * MIN, ctx), 'token_invalid', 'SECRETS_TOKEN expired at Nov 8 15:41', HINTS)
+    expectError(() => liveToken(store, token, T0 + 61 * MIN, ctx), 'token_invalid', 'LOCKET_TOKEN expired at 15:41', HINTS)
+    expectError(() => liveToken(store, token, T0 + 24 * 60 * MIN, ctx), 'token_invalid', 'LOCKET_TOKEN expired at Nov 8 15:41', HINTS)
     expect(endTime(new Date(2026, 0, 3, 9, 5).getTime(), new Date(2026, 0, 4, 9, 5).getTime())).toBe('Jan 3 09:05')
     const { record } = new TokenStore().issue(fields())
-    expect(tokenEndedText('expired', T0, record, T0)).toBe('SECRETS_TOKEN expired at 14:41')
+    expect(tokenEndedText('expired', T0, record, T0)).toBe('LOCKET_TOKEN expired at 14:41')
   })
 
   it('a live token comes back', () => {
@@ -418,27 +418,27 @@ describe('using: §9.5 steps 4-5 (checkTokenSession)', () => {
     expect(() => checkTokenSession(CLAUDE_NATIVE, record, true, CTX)).not.toThrow()
   })
 
-  it('unverified: token_invalid "cannot check which process presented SECRETS_TOKEN: WHY", exit 7, hints plus doctor', () => {
+  it('unverified: token_invalid "cannot check which process presented LOCKET_TOKEN: WHY", exit 7, hints plus doctor', () => {
     const e = expectError(() => checkTokenSession(unverified('no_helper'), record, true, CTX), 'token_invalid',
-      'cannot check which process presented SECRETS_TOKEN: the native helper is not available, so the calling process cannot be verified',
-      [...HINTS, 'secrets doctor'])
+      'cannot check which process presented LOCKET_TOKEN: the native helper is not available, so the calling process cannot be verified',
+      [...HINTS, 'locket doctor'])
     expect(exitCodeFor(e.code)).toBe(7)
     expectError(() => checkTokenSession(null, record, true, CTX), 'token_invalid',
-      'cannot check which process presented SECRETS_TOKEN: the native helper could not read the calling process')
+      'cannot check which process presented LOCKET_TOKEN: the native helper could not read the calling process')
   })
 
   it('another session (a copied token, another terminal, a reused pid): token_invalid, exit 7', () => {
     const e = expectError(() => checkTokenSession(HUMAN_API, record, true, CTX), 'token_invalid',
-      'SECRETS_TOKEN belongs to another session (claude 4242); this process does not descend from it', HINTS)
+      'LOCKET_TOKEN belongs to another session (claude 4242); this process does not descend from it', HINTS)
     expect(exitCodeFor(e.code)).toBe(7)
     expectError(() => checkTokenSession(HUMAN_API, record, false, CTX), 'token_invalid',
-      'SECRETS_TOKEN belongs to another session (claude 4242); this process does not descend from it, or that session has ended', HINTS)
+      'LOCKET_TOKEN belongs to another session (claude 4242); this process does not descend from it, or that session has ended', HINTS)
     // A new claude that got the dead one's pid: same pid, another uniqueid and start.
     const reused = verified([cli(6700, CLAUDE_MARKERS), { pid: 6701, comm: 'zsh', path: '/bin/zsh', env: 'hidden' },
       { pid: 4242, comm: '2.1.319', argv0: 'claude', path: CLAUDE_ROOT.path, uniqueid: CLAUDE_ROOT.uniqueid + 99, start: CLAUDE_ROOT.start + 5 }])
     expect(detectAgent(reused, S).agent?.pid).toBe(4242)
     expectError(() => checkTokenSession(reused, record, true, CTX), 'token_invalid',
-      'SECRETS_TOKEN belongs to another session (claude 4242); this process does not descend from it')
+      'LOCKET_TOKEN belongs to another session (claude 4242); this process does not descend from it')
     // The peer itself with the root's identity is not "inside": only chain[1..] counts.
     const asPeer = verified([{ pid: 4242, comm: '2.1.319', path: CLAUDE_ROOT.path, uniqueid: CLAUDE_ROOT.uniqueid, start: CLAUDE_ROOT.start }])
     expect(() => checkTokenSession(asPeer, record, true, CTX)).toThrowError(SecretsError)
@@ -461,24 +461,24 @@ describe('using: §9.5 step 6 (checkTokenCoverage, entry ids)', () => {
 
   it('a value renamed into a granted name is another entry id: token_mismatch, exit 8', () => {
     const e = expectError(() => checkTokenCoverage(record, run({ entries: [{ id: 'e-other', name: 'PSQL_URL' }, { id: 'e-stripe', name: 'STRIPE_KEY' }] }), 'api', CTX),
-      'token_mismatch', 'SECRETS_TOKEN covers api [staging]: PSQL_URL, STRIPE_KEY\nthis run needs api [staging]: PSQL_URL, STRIPE_KEY (not covered: PSQL_URL)', HINTS)
+      'token_mismatch', 'LOCKET_TOKEN covers api [staging]: PSQL_URL, STRIPE_KEY\nthis run needs api [staging]: PSQL_URL, STRIPE_KEY (not covered: PSQL_URL)', HINTS)
     expect(exitCodeFor(e.code)).toBe(8)
   })
 
   it('names, environment and project mismatches say what the token covers', () => {
     const ctx = { ...CTX, names: ['PSQL_URL', 'SENTRY_DSN'] }
     expectError(() => checkTokenCoverage(record, run({ entries: [{ id: 'e-psql', name: 'PSQL_URL' }, { id: 'e-sentry', name: 'SENTRY_DSN' }] }), 'api', ctx),
-      'token_mismatch', 'SECRETS_TOKEN covers api [staging]: PSQL_URL, STRIPE_KEY\nthis run needs api [staging]: PSQL_URL, SENTRY_DSN (not covered: SENTRY_DSN)', [
-        'secrets request --env staging --only PSQL_URL,SENTRY_DSN  # ask for a new token',
-        'env -u SECRETS_TOKEN secrets run --env staging -- npm test  # approve this run once instead',
+      'token_mismatch', 'LOCKET_TOKEN covers api [staging]: PSQL_URL, STRIPE_KEY\nthis run needs api [staging]: PSQL_URL, SENTRY_DSN (not covered: SENTRY_DSN)', [
+        'locket request --env staging --only PSQL_URL,SENTRY_DSN  # ask for a new token',
+        'env -u LOCKET_TOKEN locket run --env staging -- npm test  # approve this run once instead',
       ])
     expectError(() => checkTokenCoverage(record, run({ env: 'prod', entries: [{ id: 'e-prod-psql', name: 'PSQL_URL' }] }), 'api', { ...CTX, env: 'prod', names: ['PSQL_URL'] }),
-      'token_mismatch', 'SECRETS_TOKEN covers api [staging]: PSQL_URL, STRIPE_KEY\nthis run needs api [prod]: PSQL_URL (not covered: PSQL_URL)')
+      'token_mismatch', 'LOCKET_TOKEN covers api [staging]: PSQL_URL, STRIPE_KEY\nthis run needs api [prod]: PSQL_URL (not covered: PSQL_URL)')
     // The same entry ids presented for another project id are not covered (ids are compared with the project).
     expectError(() => checkTokenCoverage(record, run({ projectId: 'p-other', projectName: 'other' }), 'api', CTX),
-      'token_mismatch', 'SECRETS_TOKEN covers api [staging]: PSQL_URL, STRIPE_KEY\nthis run needs other [staging]: PSQL_URL, STRIPE_KEY (not covered: PSQL_URL, STRIPE_KEY)')
+      'token_mismatch', 'LOCKET_TOKEN covers api [staging]: PSQL_URL, STRIPE_KEY\nthis run needs other [staging]: PSQL_URL, STRIPE_KEY (not covered: PSQL_URL, STRIPE_KEY)')
     const e = expectError(() => checkTokenCoverage(record, run({ env: 'dev', entries: [] }), 'api', CTX),
-      'token_mismatch', 'SECRETS_TOKEN covers api [staging]: PSQL_URL, STRIPE_KEY\nthis run needs api [dev]: (none)')
+      'token_mismatch', 'LOCKET_TOKEN covers api [staging]: PSQL_URL, STRIPE_KEY\nthis run needs api [dev]: (none)')
     expect(exitCodeFor(e.code)).toBe(8)
   })
 })

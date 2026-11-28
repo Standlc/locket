@@ -1,4 +1,4 @@
-// What `secrets` (src/window/launch.ts) sends to a running window: one WindowShow line on <home>/window.sock, one
+// What `locket` (src/window/launch.ts) sends to a running window: one WindowShow line on <home>/window.sock, one
 // reply line back. Exit 0 and print the reply when a host answered; 3 when nothing listens.
 // Usage: node show-client.mjs <home> <selection JSON> [agentCommand JSON]   (MANUAL.md uses it)
 import net from 'node:net'

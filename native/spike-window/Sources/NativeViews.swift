@@ -47,7 +47,7 @@ enum NativeViews {
         field.translatesAutoresizingMaskIntoConstraints = false
         field.widthAnchor.constraint(equalToConstant: 320).isActive = true
         let v = stack([
-            label("Load Secrets needs your passphrase", bold: true),
+            label("Locket needs your passphrase", bold: true),
             label("to \(reason). Touch ID is not available right now.", secondary: true),
             field,
             buttons(["Cancel", "Unlock"], target: target, action: action),

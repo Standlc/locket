@@ -158,20 +158,20 @@ function projectNames(projects: readonly ProjectLike[]): string {
 
 /**
  * `{id}` → that project, else `not_found` `no project with id ID`; `{name}` → the exact name, else the
- * case-insensitive match, else `not_found` `no project named NAME\nprojects: a, b`. Hint `secrets project ls`.
+ * case-insensitive match, else `not_found` `no project named NAME\nprojects: a, b`. Hint `locket project ls`.
  */
 export function findProject<P extends ProjectLike>(projects: readonly P[], ref: ProjectRef): P {
   if ('id' in ref && typeof ref.id === 'string') {
     const byId = projects.find(p => p.id === ref.id)
     if (byId !== undefined) return byId
-    throw new SecretsError('not_found', `no project with id ${ref.id}`, ['secrets project ls'])
+    throw new SecretsError('not_found', `no project with id ${ref.id}`, ['locket project ls'])
   }
   const name = (ref as { name: string }).name
   const exact = projects.find(p => p.name === name)
   if (exact !== undefined) return exact
   const folded = projects.find(p => sameProjectName(p.name, name))
   if (folded !== undefined) return folded
-  throw new SecretsError('not_found', `no project named ${name}\nprojects: ${projectNames(projects)}`, ['secrets project ls'])
+  throw new SecretsError('not_found', `no project named ${name}\nprojects: ${projectNames(projects)}`, ['locket project ls'])
 }
 
 /**
@@ -206,7 +206,7 @@ export function selectProject<P extends ProjectLike>(projects: readonly P[], ctx
   const dir = displayPath(ctx.cwd)
   if (r.kind === 'ambiguous') {
     const lines = r.projects.map(p => `  ${p.name}  ${formatScopeRule(bestMatch(p.scopes, ctx) ?? p.scopes[0]!, { tilde: true })}`)
-    const hints = r.projects.map(p => `secrets ls --project ${shellJoin([p.name])}`)
+    const hints = r.projects.map(p => `locket ls --project ${shellJoin([p.name])}`)
     throw new SecretsError('ambiguous', `${dir} matches several projects equally:\n${lines.join('\n')}`, hints)
   }
   const listed = projects.length === 0
@@ -216,20 +216,20 @@ export function selectProject<P extends ProjectLike>(projects: readonly P[], ctx
   const names = projects.map(p => p.name)
   if (ctx.repo !== null) {
     const name = deriveProjectName(repoRule(ctx.repo), names)
-    throw new SecretsError('no_project', message, [`secrets project add ${shellJoin([name])}  # scoped to this repo`, 'secrets project ls'])
+    throw new SecretsError('no_project', message, [`locket project add ${shellJoin([name])}  # scoped to this repo`, 'locket project ls'])
   }
   const rule = projectRuleFor(ctx)
   const pending = ruleOwner(projects, rule)
   if (pending !== null) {
     throw new SecretsError('no_project', `${message}\ninitialize Git here to connect ${pending.name}`, [
       `git init  # connects ${pending.name}`,
-      `secrets ls --project ${shellJoin([pending.name])}`,
+      `locket ls --project ${shellJoin([pending.name])}`,
     ])
   }
   const name = deriveProjectName(rule, names)
   throw new SecretsError('no_project', message, [
-    `secrets project add ${shellJoin([name])}  # links when Git is initialized here`,
-    'secrets project ls',
+    `locket project add ${shellJoin([name])}  # links when Git is initialized here`,
+    'locket project ls',
   ])
 }
 
@@ -263,7 +263,7 @@ export function resolvedView(projects: readonly ProjectLike[], ctx: ScopeContext
 // Summaries
 
 /**
- * What `secrets run` does with an entry, from its ciphertext length only (never by decrypting):
+ * What `locket run` does with an entry, from its ciphertext length only (never by decrypting):
  * 'too_short' for a value under MIN_MASK_BYTES (or a malformed ciphertext, which cannot be masked either);
  * else 'masked'.
  */

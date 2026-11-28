@@ -3,7 +3,7 @@
 #   ./run.sh            everything (the pid-reuse experiment forks ~100k short-lived processes, about 40 s)
 #   ./run.sh --quick    skip the pid-reuse experiment
 #   N=500 ./run.sh      latency samples per method (default 200)
-# Never touches ~/Library/Application Support/load-secrets, shows no UI, writes no pasteboard.
+# Never touches ~/Library/Application Support/locket, shows no UI, writes no pasteboard.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 cd "$HERE"
@@ -11,10 +11,10 @@ QUICK=0
 [ "${1:-}" = "--quick" ] && QUICK=1
 N="${N:-200}"
 
-LOAD_SECRETS_HOME="$(mktemp -d /tmp/lsXXXX)"
-export LOAD_SECRETS_HOME
-export LOAD_SECRETS_HELPER=none
-trap 'rm -rf "$LOAD_SECRETS_HOME"' EXIT
+LOCKET_HOME="$(mktemp -d /tmp/lsXXXX)"
+export LOCKET_HOME
+export LOCKET_HELPER=none
+trap 'rm -rf "$LOCKET_HOME"' EXIT
 
 pass=0; fail=0; skip=0
 tally() {

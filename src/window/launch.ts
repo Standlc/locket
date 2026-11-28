@@ -1,12 +1,12 @@
 /**
- * Finding and launching the window, `Load Secrets.app` (docs/electron-app.md §5.3, §8.2; ARCHITECTURE §15.3).
+ * Finding and launching the window, `Locket.app` (docs/electron-app.md §5.3, §8.2; ARCHITECTURE §15.3).
  *
- * - findWindow(env, from): the bundle to launch, or null. `LOAD_SECRETS_HELPER=none` → null (one switch for every
+ * - findWindow(env, from): the bundle to launch, or null. `LOCKET_HELPER=none` → null (one switch for every
  *   native part). Never a path from the environment or Node's module resolution: when this module's real path is
- *   inside `Load Secrets.app` (`BUNDLE/Contents/Resources/cli/dist/window/launch.js`), the window is BUNDLE itself
- *   (bundle id `com.load-secrets.app`, no file-set or hash check: the helper attests the running app by its code
- *   signature, §5.2). Otherwise, in a checkout, the dev app `<repo>/.tmp-dist/electron-dev/Load Secrets Dev.app`
- *   (`com.load-secrets.app.dev`, made by `npm run dev`) while its real path is inside that directory and the app code
+ *   inside `Locket.app` (`BUNDLE/Contents/Resources/cli/dist/window/launch.js`), the window is BUNDLE itself
+ *   (bundle id `com.locket.app`, no file-set or hash check: the helper attests the running app by its code
+ *   signature, §5.2). Otherwise, in a checkout, the dev app `<repo>/.tmp-dist/electron-dev/Locket Dev.app`
+ *   (`com.locket.app.dev`, made by `npm run dev`) while its real path is inside that directory and the app code
  *   `<repo>/.tmp-dist/electron-dev/build` exists; it is launched with that build directory as its first argument.
  * - windowAvailable(): the same resolution as `{ok, bundle}`, or `{ok: false, why}` naming what is missing (never in
  *   a release install, where the window is the bundle the CLI runs from).
@@ -15,10 +15,10 @@
  *   host activates itself) → `focused`. Otherwise the agent is started (AgentClient.connect), the bundle resolved
  *   again (findWindow) and opened with `/usr/bin/open [-n] -a <bundle> --args [<build>] --home <home>` (`-n` for a
  *   non-default home: a second instance for a test or dev home), and WindowShow is sent once the socket answers
- *   (≤ 5 s) → `opened`. Any failure → SecretsError('io', 'the load-secrets window did not start (WHY)').
+ *   (≤ 5 s) → `opened`. Any failure → SecretsError('io', 'the Locket window did not start (WHY)').
  *
  * `open` is the only way the window is started: LaunchServices makes launchd its parent, so the window's requests
- * never carry the shell or agent that typed `secrets`. `open` runs with helperEnv() (never process.env).
+ * never carry the shell or agent that typed `locket`. `open` runs with helperEnv() (never process.env).
  */
 import { execFile } from 'node:child_process'
 import fs from 'node:fs'
@@ -29,10 +29,10 @@ import { fileURLToPath } from 'node:url'
 import type { WindowShow, WindowShowReply } from '../protocol.js'
 import type { WindowLaunch } from '../types.js'
 import { SecretsError } from '../types.js'
-import { pathsFor } from '../paths.js'
+import { defaultVaultHome, pathsFor } from '../paths.js'
 import { AgentClient } from '../agent/client.js'
 import { helperEnv } from '../run/spawn.js'
-import { APP_BUNDLE_ID, APP_NAME, DEV_APP_BUNDLE_ID, DEV_APP_REL, DEV_BUILD_REL, bundleOfCliModule } from '../bundle.js'
+import { APP_BUNDLE_ID, APP_NAME, DEV_APP_BUNDLE_ID, DEV_APP_REL, DEV_BUILD_REL, bundleOfCliModule, nativePartsDisabled } from '../bundle.js'
 
 export const WINDOW_APP = APP_NAME
 export const WINDOW_BUNDLE_ID = APP_BUNDLE_ID
@@ -46,11 +46,11 @@ export const SHOW_REPLY_MS = 5_000
 export const START_WAIT_MS = 5_000
 
 export interface WindowBundle {
-  /** Realpath of the app directory (`Load Secrets.app`, or `Load Secrets Dev.app` in a checkout). */
+  /** Realpath of the app directory (`Locket.app`, or `Locket Dev.app` in a checkout). */
   path: string
   /** The dev app of this checkout. */
   dev: boolean
-  /** `com.load-secrets.app`, or `com.load-secrets.app.dev` for the dev app. */
+  /** `com.locket.app`, or `com.locket.app.dev` for the dev app. */
   bundleId: string
   /** Arguments before `--home`: the dev app's build directory (realpath), none for the release app. */
   args: string[]
@@ -79,7 +79,7 @@ function isDirectory(p: string): boolean {
 
 /** The window bundle with how it was found, or why there is none (findWindow / windowAvailable). */
 export function resolveWindow(env: NodeJS.ProcessEnv = process.env, from: string = import.meta.url): WindowResolution {
-  if (env['LOAD_SECRETS_HELPER'] === 'none') return { ok: false, why: 'LOAD_SECRETS_HELPER=none turns the native parts off' }
+  if (nativePartsDisabled(env)) return { ok: false, why: 'LOCKET_HELPER=none turns the native parts off' }
   if (process.platform !== 'darwin') return { ok: false, why: 'the window needs macOS' }
   let module: string | null
   try {
@@ -87,12 +87,12 @@ export function resolveWindow(env: NodeJS.ProcessEnv = process.env, from: string
   } catch {
     module = null
   }
-  if (module === null) return { ok: false, why: 'cannot locate the load-secrets installation' }
+  if (module === null) return { ok: false, why: 'cannot locate the Locket installation' }
   const bundle = bundleOfCliModule(module, 'window', 'launch.js')
   if (bundle !== null) return { ok: true, bundle: { path: bundle, dev: false, bundleId: WINDOW_BUNDLE_ID, args: [] } }
 
   const root = realpathOrNull(path.resolve(path.dirname(module), '..', '..'))
-  if (root === null) return { ok: false, why: 'cannot locate the load-secrets installation' }
+  if (root === null) return { ok: false, why: 'cannot locate the Locket installation' }
   // Both by real path, and only where they belong: a link out of the checkout is not this checkout's dev app.
   const app = realpathOrNull(path.join(root, DEV_APP_REL))
   if (app === null || app !== path.join(root, DEV_APP_REL) || !isDirectory(app)) {
@@ -188,7 +188,7 @@ function sameDir(a: string, b: string): boolean {
 }
 
 function io(why: string): SecretsError {
-  return new SecretsError('io', `the load-secrets window did not start (${why})`, ['secrets doctor'])
+  return new SecretsError('io', `the Locket window did not start (${why})`, ['locket doctor'])
 }
 
 /** launchWindow with its outside world injected (tests: a fake host on window.sock and a fake `open`). */
@@ -247,7 +247,7 @@ export const defaultLaunchDeps: LaunchDeps = {
   startAgent: async (home: string) => {
     await AgentClient.connect({ home })
   },
-  defaultHome: path.join(os.homedir(), 'Library', 'Application Support', 'load-secrets'),
+  defaultHome: defaultVaultHome(os.homedir()),
 }
 
 export function launchWindow(launch: WindowLaunch): Promise<'opened' | 'focused'> {

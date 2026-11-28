@@ -13,7 +13,7 @@
  *
  * Callers (test/fixtures/fake-peer.ts identities, picked by caller.pid): a person in api (and in a second worktree,
  * and in a tmux pane), Claude Code native and from npm in api, a marker-only agent (Cursor) in api, unverified callers
- * (each UnverifiedReason), and the window host (`Load Secrets ← launchd`, cwd `/`, project named by id).
+ * (each UnverifiedReason), and the window host (`Locket ← launchd`, cwd `/`, project named by id).
  *
  * Nothing here computes an expectation with the agent's own rules: the matrix writes them by hand from §9.
  */

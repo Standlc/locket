@@ -3,9 +3,9 @@
 //
 //   node fake-daemon.mjs <home>        explicit home (test.sh)
 //   node <layout>/dist/agent/main.js   started by the window host from the saved agentCommand: no arguments, the home
-//                                      from LOAD_SECRETS_HOME. Then it records its argv and environment in
+//                                      from LOCKET_HOME. Then it records its argv and environment in
 //                                      <home>/fake-agent-start.json and, when this layout has the helper at
-//                                      ../../native/helper/bin/load-secrets-helper, runs its `launcher-check` (the
+//                                      ../../native/helper/bin/locket-helper, runs its `launcher-check` (the
 //                                      se-agree launcher check, no UI) and records the answer there too.
 //
 // <home>/fake-mode (read per request): normal | novault | empty | leak. Every request is appended to
@@ -22,7 +22,7 @@ export const FAKE_TOKEN = 'lst_FAKETOKENfaketokenFAKETOKENfaketokenFAKE0'
 const B64 = s => Buffer.from(s).toString('base64')
 
 const argHome = process.argv[2]
-const home = argHome ?? process.env.LOAD_SECRETS_HOME
+const home = argHome ?? process.env.LOCKET_HOME
 if (!home) { console.error('usage: fake-daemon.mjs <home>'); process.exit(2) }
 const sock = path.join(home, 'agent.sock')
 const logPath = path.join(home, 'fake-daemon.log')
@@ -31,7 +31,7 @@ const modePath = path.join(home, 'fake-mode')
 if (!argHome) {
   // Started by the window host: what it gave us, and what the helper's launcher check says about it.
   const self = fileURLToPath(import.meta.url)
-  const helper = path.resolve(path.dirname(self), '..', '..', 'native', 'helper', 'bin', 'load-secrets-helper')
+  const helper = path.resolve(path.dirname(self), '..', '..', 'native', 'helper', 'bin', 'locket-helper')
   let launcher = null
   if (fs.existsSync(helper)) {
     const r = spawnSync(helper, ['launcher-check'], { input: '{}', encoding: 'utf8', timeout: 10000 })
@@ -79,7 +79,7 @@ const sortEntries = p => {
   p.entries.sort((a, b) => (order.get(a.env) - order.get(b.env)) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 const grants = [{ id: '5a5a5a5a-0000-4000-8000-000000000001', kind: 'write', project: label(projects[0]), env: 'prod', names: 'all', until: 'time',
-                  created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'Load Secrets ← launchd' }]
+                  created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'Locket ← launchd' }]
 const tokens = [{ id: '7b7b7b7b-0000-4000-8000-000000000002', project: label(projects[0]), env: 'staging', names: ['PSQL_URL'], requested: ['PSQL_URL', 'STRIPE_KEY'],
                   label: 'claude: fix the payments test', root: { pid: 4242, name: 'claude', path: '/Users/me/.local/share/claude/versions/2.1.319' },
                   agent: 'claude (4242)', until: 'session', created_at: NOW, expires_at: null }]
@@ -130,7 +130,7 @@ async function respond(req) {
     if (m === 'session-leak') session.value = B64(FAKE_VALUE)
     return session
   }
-  if (m === 'novault' && !vaultCreated && req.type !== 'setup') return err('no_vault', 'no vault yet: run secrets setup', ['secrets setup'])
+  if (m === 'novault' && !vaultCreated && req.type !== 'setup') return err('no_vault', 'no vault yet: run locket setup', ['locket setup'])
   const list = m === 'empty' ? [] : projects
   switch (req.type) {
     case 'list':
@@ -188,7 +188,7 @@ async function respond(req) {
       return { type: 'value', project: label(p), env: req.env, name: req.name, kind: e.kind, value: B64(FAKE_VALUE) }
     }
     case 'import': {
-      if (!windowUnlocked) return err('denied', 'Unlock Load Secrets to import secrets.')
+      if (!windowUnlocked) return err('denied', 'Unlock Locket to import secrets.')
       if (m === 'inline-save-error') return err('invalid_request', 'Import failed (test).')
       const p = find(req.project)
       if (!p) return err('not_found', 'no such project')
@@ -214,7 +214,7 @@ async function respond(req) {
       if (m === 'inline-save-error') return err('invalid_request', 'Save failed (test).')
       let p = find(req.project)
       if (!p && !req.create?.project) return err('not_found', 'no such project')
-      if (!windowUnlocked) return err('denied', 'Unlock Load Secrets to edit your vault.')
+      if (!windowUnlocked) return err('denied', 'Unlock Locket to edit your vault.')
       if (authFails(req)) return err('bad_passphrase', 'wrong passphrase')
       const created = { project: false, env: false }
       if (!p) {
@@ -236,7 +236,7 @@ async function respond(req) {
       sortEntries(p)
       const res = { type: 'project', project: p, created }
       if (req.grant) res.grant = { id: '5a5a5a5a-0000-4000-8000-0000000000aa', kind: 'write', project: label(p), env: req.env, names: 'all', until: 'time',
-                                   created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'Load Secrets ← launchd' }
+                                   created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'Locket ← launchd' }
       return res
     }
     case 'project_add': {

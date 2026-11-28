@@ -14,17 +14,17 @@ WORK="$(mktemp -d /tmp/lsXXXX)"            # short: AF_UNIX paths are limited to
 H="$WORK/home"
 mkdir -m 700 "$H"
 chmod 700 "$WORK"
-export LOAD_SECRETS_HOME="$H" LOAD_SECRETS_HELPER=none
+export LOCKET_HOME="$H" LOCKET_HELPER=none
 RESULTS="$WORK/results"
 : >"$RESULTS"
 mkdir -p "$SNAPS" "$EVIDENCE"
 : >"$EVIDENCE/run.log"
 
 BARE="$HERE/.build/bare/ls-window-spike"
-APP="$HERE/.build/LoadSecretsWindowSpike.app"
-BG="$HERE/.build/LoadSecretsWindowSpike-bg.app"
+APP="$HERE/.build/LocketWindowSpike.app"
+BG="$HERE/.build/LocketWindowSpike-bg.app"
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-IDS="com.load-secrets.window-spike com.load-secrets.window-spike-bare com.load-secrets.window-spike-bg ls-window-spike"
+IDS="com.locket.window-spike com.locket.window-spike-bare com.locket.window-spike-bg ls-window-spike"
 
 say() { echo "$@" | tee -a "$EVIDENCE/run.log"; }
 pass() { say "PASS  $1  ${2:-}"; echo "PASS $1" >>"$RESULTS"; }
@@ -101,7 +101,7 @@ else
 fi
 ident="$(grep '"bundle.host.webcontent"' "$WORK/bundle.jsonl")"
 name="$(jget "$ident" detail.localizedName)"; bid="$(jget "$ident" detail.bundleId)"
-[ "$name" = "Load Secrets" ] && [ "$bid" = com.load-secrets.window-spike ]; verdict bundle.identity $? "localizedName=$name bundleId=$bid"
+[ "$name" = "Locket" ] && [ "$bid" = com.locket.window-spike ]; verdict bundle.identity $? "localizedName=$name bundleId=$bid"
 bident="$(grep '"bare.host.webcontent"' "$WORK/bare.jsonl")"
 info bare.identity "localizedName=$(jget "$bident" detail.localizedName) bundleId=$(jget "$bident" detail.bundleId) (menu bar / Dock / Activity Monitor show the executable name)"
 
@@ -169,7 +169,7 @@ st="$(hook '{"v":1,"type":"state"}')"
 [ $up = 0 ] && [ "$(jget "$st" ppid)" = 1 ] && [ "$(jget "$st" appActive)" = false ]
 verdict ls.launch-via-open $? "parent pid $(jget "$st" ppid) (launchd, not the CLI or an agent), appActive=$(jget "$st" appActive), page project=$(jget "$st" page.project)"
 open -g -a "$BG"; sleep 1
-n="$(pgrep -f "LoadSecretsWindowSpike-bg.app/Contents/MacOS/ls-window-spike" | wc -l | tr -d ' ')"
+n="$(pgrep -f "LocketWindowSpike-bg.app/Contents/MacOS/ls-window-spike" | wc -l | tr -d ' ')"
 reopen="$(grep -c '"event":"reopen"' "$WORK/ls.out")"
 [ "$n" = 1 ]; verdict ls.second-open-reuses-instance $? "processes=$n after a second 'open -g -a'; reopen events delivered=$reopen"
 r5="$(node "$HERE/test/show-client.mjs" "$H" /Users/me/src/api)"
@@ -183,16 +183,16 @@ say "-- signing and Gatekeeper (assessments only; nothing quarantined is ever la
 codesign --verify --strict --deep "$APP" 2>/dev/null; verdict sign.app-verifies $? "$(codesign -dv "$APP" 2>&1 | grep -E '^(Signature|CDHash)' | tr '\n' ' ')"
 codesign --verify --strict "$BARE" 2>/dev/null; verdict sign.bare-verifies $?
 GK="$WORK/gk"; mkdir -p "$GK/plain" "$GK/quarantined"
-ditto "$APP" "$GK/plain/LoadSecretsWindowSpike.app"; ditto "$APP" "$GK/quarantined/LoadSecretsWindowSpike.app"
+ditto "$APP" "$GK/plain/LocketWindowSpike.app"; ditto "$APP" "$GK/quarantined/LocketWindowSpike.app"
 cp "$BARE" "$GK/plain/ls-window-spike"; cp "$BARE" "$GK/quarantined/ls-window-spike"
 q="0083;$(printf %x "$(date +%s)");Safari;"
-xattr -w com.apple.quarantine "$q" "$GK/quarantined/LoadSecretsWindowSpike.app"
+xattr -w com.apple.quarantine "$q" "$GK/quarantined/LocketWindowSpike.app"
 xattr -w com.apple.quarantine "$q" "$GK/quarantined/ls-window-spike"
-for f in plain/LoadSecretsWindowSpike.app quarantined/LoadSecretsWindowSpike.app plain/ls-window-spike quarantined/ls-window-spike; do
+for f in plain/LocketWindowSpike.app quarantined/LocketWindowSpike.app plain/ls-window-spike quarantined/ls-window-spike; do
   info "gatekeeper.spctl $f" "$(spctl --assess --type execute -vv "$GK/$f" 2>&1 | tr '\n' ' ' | sed "s|$GK/||g")"
 done
 if command -v syspolicy_check >/dev/null; then
-  syspolicy_check distribution "$GK/plain/LoadSecretsWindowSpike.app" >"$EVIDENCE/syspolicy_check.txt" 2>&1
+  syspolicy_check distribution "$GK/plain/LocketWindowSpike.app" >"$EVIDENCE/syspolicy_check.txt" 2>&1
   info gatekeeper.syspolicy_check "$(grep -E 'Severity|^[A-Z][A-Za-z ]+$' "$EVIDENCE/syspolicy_check.txt" | sed 's/^ *//' | tr '\n' ' ' | cut -c1-300) (full text: evidence/syspolicy_check.txt)"
 fi
 nq=0; for f in "$HERE/web/node_modules/react-dom/package.json" "$HERE/../../node_modules/esbuild/bin/esbuild"; do
@@ -202,14 +202,14 @@ verdict gatekeeper.npm-installs-not-quarantined $nq "xattrs on npm-installed fil
 
 # The npm tarball round trip keeps the bundle signature valid and the executable runnable.
 P="$WORK/pkg"; mkdir -p "$P/app"
-ditto "$APP" "$P/app/LoadSecretsWindowSpike.app"
+ditto "$APP" "$P/app/LocketWindowSpike.app"
 printf '{"name":"spike-window-pkg","version":"0.0.0","files":["app"]}\n' >"$P/package.json"
 tgz="$(cd "$P" && npm pack --silent --pack-destination "$WORK" 2>/dev/null | tail -1)"
 mkdir -p "$WORK/unpacked" && tar -xzf "$WORK/$tgz" -C "$WORK/unpacked"
-U="$WORK/unpacked/package/app/LoadSecretsWindowSpike.app"
+U="$WORK/unpacked/package/app/LocketWindowSpike.app"
 codesign --verify --strict --deep "$U" 2>"$WORK/unpacked.err"; v=$?
 ver="$("$U/Contents/MacOS/ls-window-spike" version 2>/dev/null)"
-[ $v = 0 ] && [ "$(jget "$ver" bundleId)" = com.load-secrets.window-spike ]
+[ $v = 0 ] && [ "$(jget "$ver" bundleId)" = com.locket.window-spike ]
 verdict npm.pack-roundtrip $? "tarball $(stat -f %z "$WORK/$tgz") bytes; signature after unpack: $([ $v = 0 ] && echo valid || cat "$WORK/unpacked.err"); exec mode $(stat -f %Lp "$U/Contents/MacOS/ls-window-spike"); runs: $(jget "$ver" type)"
 
 # ---------------------------------------------------------------------------------------------- persistence / cleanup
@@ -224,7 +224,7 @@ done
 [ -z "$written" ]; verdict persistence.nothing-in-library $? "${written:-no WebKit data, cache, cookies, saved state or preferences for $IDS}"
 
 pkill -f "fake-daemon.mjs $H"; wait_for 5 test ! -S "$H/agent.sock"
-left="$(pgrep -fl -- "$H" ; pgrep -fl LoadSecretsWindowSpike)"
+left="$(pgrep -fl -- "$H" ; pgrep -fl LocketWindowSpike)"
 [ -z "$left" ]; verdict cleanup.no-leftover-processes $? "${left:-none}"
 
 # ------------------------------------------------------------------------------------------------------- summary

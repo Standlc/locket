@@ -13,7 +13,7 @@ import type {
   Settings, VaultFile,
 } from '../types.js'
 import {
-  DEFAULT_SETTINGS, MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX, SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
+  DEFAULT_SETTINGS, LEGACY_TOKEN_ENV, MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX, SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
 } from '../types.js'
 import { settingsSchema, vaultFileSchema } from '../schemas.js'
 import type { Subkeys } from '../crypto/index.js'
@@ -54,9 +54,9 @@ function isValidVariableName(name: unknown): name is string {
   return typeof name === 'string' && NAME_RE.test(name) && !name.startsWith(RESERVED_NAME_PREFIX)
 }
 
-/** inject_as: a variable name that is neither NESTED_MARKER (it has the reserved prefix) nor TOKEN_ENV. */
+/** Format 2 keeps its original reserved names so existing authenticated metadata still opens. */
 function isValidInjectAs(name: unknown): name is string {
-  return isValidVariableName(name) && name !== TOKEN_ENV
+  return isValidVariableName(name) && name !== LEGACY_TOKEN_ENV
 }
 
 function isScopeRule(x: unknown): x is ScopeRule {
@@ -141,7 +141,7 @@ async function readJson(p: string): Promise<unknown> {
   try {
     raw = await fs.readFile(p, 'utf8')
   } catch (e) {
-    if (isErrno(e, 'ENOENT')) throw new SecretsError('no_vault', 'no vault; run `secrets setup`', ['secrets setup'])
+    if (isErrno(e, 'ENOENT')) throw new SecretsError('no_vault', 'no vault; run `locket setup`', ['locket setup'])
     throw new SecretsError('io', `cannot read vault file (${errnoCode(e)})`)
   }
   try {
@@ -154,7 +154,7 @@ async function readJson(p: string): Promise<unknown> {
 /**
  * Parse and validate a format-2 vault file: the schema (strict; unknown keys → `io` "not a vault file"), then the
  * invariants of ARCHITECTURE §3 (a violation is `io` "not a vault file" too; tampering is the MAC's job).
- * ENOENT → `no_vault` ("no vault; run `secrets setup`", hint `secrets setup`); other failures → `io`.
+ * ENOENT → `no_vault` ("no vault; run `locket setup`", hint `locket setup`); other failures → `io`.
  * Returns the parsed object unchanged (no defaults/transforms) so canonicalJson(parsed minus mac) is what was MAC'd.
  */
 export async function readVaultFile(p: string): Promise<VaultFile> {
@@ -302,7 +302,7 @@ function validateEnvName(name: unknown): asserts name is string {
 }
 
 function validateInjectAs(name: unknown, env: string): asserts name is string {
-  if (!isValidInjectAs(name)) {
+  if (!isValidInjectAs(name) || name === TOKEN_ENV) {
     throw new SecretsError(
       'invalid_request',
       `invalid inject_as variable ${describeName(name)} for environment ${env}\nvariables match [A-Za-z_][A-Za-z0-9_]*, may not start with ${RESERVED_NAME_PREFIX} and are not ${TOKEN_ENV}`,
@@ -404,7 +404,7 @@ export class Vault {
       zero(next.enc)
       zero(next.mac)
       this.lock()
-      throw new SecretsError('tampered', 'vault integrity check failed: the vault file was modified outside of secrets, or the key is wrong')
+      throw new SecretsError('tampered', 'vault integrity check failed: the vault file was modified outside of Locket, or the key is wrong')
     }
     this.lock()
     this.subkeys = next

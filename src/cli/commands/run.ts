@@ -1,10 +1,10 @@
 /**
- * `secrets run [--env E] [--project P] [--only A,B] [--strict] [-q] [--no-mask] -- CMD…` (ARCHITECTURE §14). Owner: CLI.
+ * `locket run [--env E] [--project P] [--only A,B] [--strict] [-q] [--no-mask] -- CMD…` (ARCHITECTURE §14). Owner: CLI.
  *
  * main.ts splits argv on the first `--` before commander sees anything, so the child's own flags are never parsed
  * here (`deps.tail` holds the command words); positional words before `--` are a usage error, never dropped. Nested
- * runs (NESTED_MARKER set) pass through without touching the agent (SECRETS_TOKEN removed from the child's
- * environment there too). Otherwise send() resolves, authorizes and decrypts (with SECRETS_TOKEN when it is set: the
+ * runs (NESTED_MARKER set) pass through without touching the agent (LOCKET_TOKEN removed from the child's
+ * environment there too). Otherwise send() resolves, authorizes and decrypts (with LOCKET_TOKEN when it is set: the
  * token is then the only authorization path, and `--env`, `--project` and `--only` default to the token's), and
  * runWithSecrets spawns the child with masking on (unless `--no-mask`) and the run response's `agent`, which masks
  * terminal streams too.
@@ -25,7 +25,7 @@ interface RunOptions {
   mask: boolean
 }
 
-const EXAMPLE = 'secrets run --env staging -- npm test'
+const EXAMPLE = 'locket run --env staging -- npm test'
 
 /** The flags as typed, for the "put -- before the command" hint. */
 function flagsOf(opts: RunOptions): string[] {
@@ -64,7 +64,7 @@ export function register(program: Command, deps: CliDeps): void {
       if (command === null) {
         if (cmd.args.length > 0) {
           throw new SecretsError('invalid_request', 'put -- before the command', [
-            `secrets run ${shellJoin([...flagsOf(opts), '--', ...cmd.args])}`,
+            `locket run ${shellJoin([...flagsOf(opts), '--', ...cmd.args])}`,
           ])
         }
         throw new SecretsError('invalid_request', 'no command given', [`${EXAMPLE}  # example`])
@@ -73,8 +73,8 @@ export function register(program: Command, deps: CliDeps): void {
       if (cmd.args.length > 0) {
         const flags = flagsOf(opts)
         throw new SecretsError('invalid_request', `unexpected argument${cmd.args.length > 1 ? 's' : ''} before --: ${shellJoin(cmd.args)}`, [
-          `secrets run ${shellJoin([...flags, '--', ...cmd.args, '--', ...command])}  # all of it is the command`,
-          `secrets run ${shellJoin([...flags, '--', ...command])}  # only what follows --`,
+          `locket run ${shellJoin([...flags, '--', ...cmd.args, '--', ...command])}  # all of it is the command`,
+          `locket run ${shellJoin([...flags, '--', ...command])}  # only what follows --`,
         ])
       }
 

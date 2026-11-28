@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { homeDir } from '../../src/paths.js'
 import { canonicalPath, defaultHome, foldedName, homeIsPrivate, isDefaultHome, prepareAppData, prepareHome, samePath, socketPathFits } from '../../src/app/main/home.js'
 
 let root: string
@@ -72,7 +73,7 @@ describe('prepareAppData', () => {
 describe('the default home', () => {
   it('is under $HOME when absolute, and compared by real path', () => {
     process.env['HOME'] = root
-    const def = path.join(root, 'Library', 'Application Support', 'load-secrets')
+    const def = path.join(root, 'Library', 'Application Support', 'locket')
     expect(defaultHome()).toBe(def)
     expect(isDefaultHome(def)).toBe(true)
     expect(isDefaultHome(path.join(root, 'other'))).toBe(false)
@@ -84,21 +85,21 @@ describe('the default home', () => {
   it('refuses case variants and unnormalized forms, whether the default home exists or not (APFS is case-insensitive)', () => {
     process.env['HOME'] = root
     const variants = (base: string): string[] => [
-      path.join(base, 'library', 'application support', 'LOAD-SECRETS'),
-      path.join(base, 'LIBRARY', 'Application Support', 'Load-Secrets') + '/',
-      `${base}//Library/./Application Support/x/../load-secrets`,
+      path.join(base, 'library', 'application support', 'LOCKET'),
+      path.join(base, 'LIBRARY', 'Application Support', 'Locket') + '/',
+      `${base}//Library/./Application Support/x/../locket`,
     ]
     // Not created yet: the nearest existing ancestor ($HOME) is resolved, the rest compared without case.
     for (const v of variants(root)) expect({ v, refused: isDefaultHome(v) }).toEqual({ v, refused: true })
     expect(fs.existsSync(path.join(root, 'Library'))).toBe(false)
-    fs.mkdirSync(path.join(root, 'Library', 'Application Support', 'load-secrets'), { recursive: true })
+    fs.mkdirSync(path.join(root, 'Library', 'Application Support', 'locket'), { recursive: true })
     for (const v of variants(root)) expect({ v, refused: isDefaultHome(v) }).toEqual({ v, refused: true })
     // Through a symlink to $HOME typed in another case, and $HOME itself typed in another case.
     fs.symlinkSync(root, path.join(root, 'Alias'))
-    expect(isDefaultHome(path.join(root, 'alias', 'LIBRARY', 'application support', 'load-secrets'))).toBe(true)
+    expect(isDefaultHome(path.join(root, 'alias', 'LIBRARY', 'application support', 'locket'))).toBe(true)
     const upper = root.replace(/\/ls-home-/, '/LS-HOME-')
-    expect(isDefaultHome(path.join(upper, 'Library', 'Application Support', 'load-secrets'))).toBe(true)
-    expect(isDefaultHome(path.join(root, 'Library', 'Application Support', 'load-secrets-dev'))).toBe(false)
+    expect(isDefaultHome(path.join(upper, 'Library', 'Application Support', 'locket'))).toBe(true)
+    expect(isDefaultHome(path.join(root, 'Library', 'Application Support', 'locket-dev'))).toBe(false)
     expect(isDefaultHome(path.join(root, 'Library', 'Application Support'))).toBe(false)
   })
 
@@ -113,17 +114,17 @@ describe('the default home', () => {
 
   it('resolves a link before the `..` that follows it, as the kernel does', () => {
     process.env['HOME'] = root
-    const def = path.join(root, 'Library', 'Application Support', 'load-secrets')
+    const def = path.join(root, 'Library', 'Application Support', 'locket')
     fs.mkdirSync(path.join(def, 'inner'), { recursive: true })
     fs.mkdirSync(path.join(root, 'x'))
     fs.symlinkSync(def, path.join(root, 'x', 'sym'))
     fs.symlinkSync(path.join(def, 'inner'), path.join(root, 'x', 'deep'))
-    // Lexically /…/x/load-secrets, which does not exist; the kernel reads the default home.
-    const raw = `${root}/x/sym/../load-secrets/`
+    // Lexically /…/x/locket, which does not exist; the kernel reads the default home.
+    const raw = `${root}/x/sym/../locket/`
     expect(canonicalPath(raw)).toBe(def)
     expect(isDefaultHome(raw)).toBe(true)
     expect(isDefaultHome(`${root}/x/deep/..`)).toBe(true)
-    expect(isDefaultHome(`${root}/x/deep/../../LOAD-SECRETS`)).toBe(true)
+    expect(isDefaultHome(`${root}/x/deep/../../LOCKET`)).toBe(true)
     expect(prepareHome(raw)).toBe(def)
     expect(isDefaultHome(`${root}/x/sym/../other`)).toBe(false)
   })
@@ -134,10 +135,10 @@ describe('the default home', () => {
     fs.mkdirSync(path.join(support, 'other'), { recursive: true })
     fs.mkdirSync(path.join(root, 'x'))
     fs.symlinkSync(path.join(support, 'other'), path.join(root, 'x', 'sym'))
-    expect(isDefaultHome(`${root}/x/sym/../load-secrets`)).toBe(true)
-    expect(isDefaultHome(`${root}/x/sym/../missing/../load-secrets/`)).toBe(true)
-    fs.symlinkSync(path.join(support, 'load-secrets'), path.join(root, 'x', 'dangling'))
-    fs.symlinkSync('../Library/Application Support/load-secrets', path.join(root, 'x', 'relative'))
+    expect(isDefaultHome(`${root}/x/sym/../locket`)).toBe(true)
+    expect(isDefaultHome(`${root}/x/sym/../missing/../locket/`)).toBe(true)
+    fs.symlinkSync(path.join(support, 'locket'), path.join(root, 'x', 'dangling'))
+    fs.symlinkSync('../Library/Application Support/locket', path.join(root, 'x', 'relative'))
     fs.symlinkSync(path.join(root, 'x', 'dangling'), path.join(root, 'x', 'chain'))
     for (const raw of ['dangling', 'dangling/', 'relative/', 'chain/']) {
       expect({ raw, refused: isDefaultHome(`${root}/x/${raw}`) }).toEqual({ raw, refused: true })
@@ -145,10 +146,10 @@ describe('the default home', () => {
     fs.symlinkSync(path.join(root, 'x', 'loop2'), path.join(root, 'x', 'loop1'))
     fs.symlinkSync(path.join(root, 'x', 'loop1'), path.join(root, 'x', 'loop2'))
     expect(isDefaultHome(`${root}/x/loop1/`)).toBe(false)
-    expect(fs.existsSync(path.join(support, 'load-secrets'))).toBe(false)
+    expect(fs.existsSync(path.join(support, 'locket'))).toBe(false)
   })
 
-  it('folds case fully and ignores the normalization form: load-ſecrets is load-secrets on APFS', () => {
+  it('folds case fully and ignores the normalization form: the legacy home also uses APFS case folding', () => {
     process.env['HOME'] = root
     const support = path.join(root, 'Library', 'Application Support')
     for (const name of ['load-ſecrets', 'LOAD-ſECRETS', 'load-secret\u017F']) {
@@ -159,7 +160,7 @@ describe('the default home', () => {
     expect(foldedName('load-ſecrets')).toBe('load-secrets')
     expect(foldedName('Straße')).toBe(foldedName('STRASSE'))
     expect(samePath(path.join(root, 'caf\u00e9'), path.join(root, 'CAFE\u0301'))).toBe(true)
-    expect(isDefaultHome(path.join(support, 'load-secrets-ſ'))).toBe(false)
+    expect(isDefaultHome(path.join(support, 'locket-ſ'))).toBe(false)
     // Where the volume folds case (APFS by default), it agrees: the ſ spelling made the default home.
     fs.mkdirSync(path.join(root, 'Probe'))
     if (fs.existsSync(path.join(root, 'probe'))) {
@@ -173,9 +174,9 @@ describe('the default home', () => {
     fs.mkdirSync(userDb)
     vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), homedir: userDb })
     process.env['HOME'] = path.join(root, 'launch-home')
-    expect(isDefaultHome(path.join(userDb, 'Library', 'Application Support', 'Load-Secrets'))).toBe(true)
-    expect(isDefaultHome(path.join(root, 'launch-home', 'Library', 'Application Support', 'load-secrets'))).toBe(true)
-    expect(isDefaultHome(path.join(root, 'elsewhere', 'Library', 'Application Support', 'load-secrets'))).toBe(false)
+    expect(isDefaultHome(path.join(userDb, 'Library', 'Application Support', 'Locket'))).toBe(true)
+    expect(isDefaultHome(path.join(root, 'launch-home', 'Library', 'Application Support', 'locket'))).toBe(true)
+    expect(isDefaultHome(path.join(root, 'elsewhere', 'Library', 'Application Support', 'locket'))).toBe(false)
   })
 
   it('prepareHome returns the on-disk case', () => {
@@ -183,9 +184,34 @@ describe('the default home', () => {
     expect(prepareHome(path.join(root, 'HOME'))).toBe(path.join(root, 'Home'))
   })
 
+  it('opens an existing vault in place from the CLI and app, even when the new directory is empty', () => {
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('LOCKET_HOME', '')
+    vi.stubEnv('LOAD_SECRETS_HOME', '')
+    try {
+      const support = path.join(root, 'Library', 'Application Support')
+      const current = path.join(support, 'locket')
+      const legacy = path.join(support, 'load-secrets')
+      expect(homeDir()).toBe(current)
+      fs.mkdirSync(legacy, { recursive: true })
+      fs.writeFileSync(path.join(legacy, 'vault.json'), '{}')
+      fs.mkdirSync(current)
+      expect(homeDir()).toBe(legacy)
+      expect(defaultHome()).toBe(legacy)
+      expect(isDefaultHome(current)).toBe(true)
+      expect(isDefaultHome(legacy)).toBe(true)
+      fs.writeFileSync(path.join(current, 'vault.json'), '{}')
+      expect(homeDir()).toBe(current)
+      expect(defaultHome()).toBe(current)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('ignores a relative $HOME', () => {
+    vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), homedir: root })
     process.env['HOME'] = 'relative'
-    expect(defaultHome()).toBe(path.join(os.userInfo().homedir, 'Library', 'Application Support', 'load-secrets'))
+    expect(defaultHome()).toBe(path.join(os.userInfo().homedir, 'Library', 'Application Support', 'locket'))
   })
 })
 

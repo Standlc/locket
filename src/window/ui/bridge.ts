@@ -1,8 +1,8 @@
 /**
  * The page's only door to the native host (docs/electron-app.md §7.3; ARCHITECTURE §15.2). Two hosts provide it:
- * - Electron: `window.secretsHost`, exposed by the main page's preload (src/app/preload/bridge.ts). UI → host:
+ * - Electron: `window.locketHost`, exposed by the main page's preload (src/app/preload/bridge.ts). UI → host:
  *   `call()` resolves with a BridgeReply; host → UI: `subscribe()`, which delivers the events the preload queued.
- * - Swift (0.4, while it exists): the `secrets` script message handler with reply, and `window.__secretsBridge`,
+ * - Swift (0.4, while it exists): the `locket` script message handler with reply, and `window.__locketBridge`,
  *   queued by the document-start user script until the UI subscribes.
  * The Electron host wins when both are present. Every call carries the host-issued documentId captured once, so an
  * old bridge cannot take a new document's identity (the Electron preload sets it again itself).
@@ -12,7 +12,7 @@
  * after fresh native approval. Clipboard operations, setup and all authentication material remain native.
  */
 import type { BridgeCall, BridgeEvent, BridgeReply } from '../../protocol.js'
-import type { SecretsHostApi } from '../../app/contracts.js'
+import type { LocketHostApi } from '../../app/contracts.js'
 
 export interface Bridge {
   call(call: BridgeCall): Promise<BridgeReply>
@@ -32,15 +32,15 @@ interface NativeEvents {
 
 declare global {
   interface Window {
-    secretsHost?: SecretsHostApi
-    webkit?: { messageHandlers?: { secrets?: NativeHandle } }
-    __secretsBridge?: NativeEvents
+    locketHost?: LocketHostApi
+    webkit?: { messageHandlers?: { locket?: NativeHandle } }
+    __locketBridge?: NativeEvents
   }
 }
 
 const NOT_NATIVE: BridgeReply = {
   ok: false,
-  error: { code: 'internal', message: 'this page only runs inside Load Secrets', hints: [] },
+  error: { code: 'internal', message: 'this page only runs inside Locket', hints: [] },
 }
 
 function isReply(x: unknown): x is BridgeReply {
@@ -59,7 +59,7 @@ interface Host {
 
 /** Whichever host installed itself: Electron's preload first, then the Swift handler. */
 function findHost(w: Window): Host | null {
-  const electron = w.secretsHost
+  const electron = w.locketHost
   if (electron !== undefined && electron !== null) {
     return {
       send: call => electron.call(call),
@@ -67,9 +67,9 @@ function findHost(w: Window): Host | null {
       events: electron,
     }
   }
-  const handler = w.webkit?.messageHandlers?.secrets
+  const handler = w.webkit?.messageHandlers?.locket
   if (handler === undefined) return null
-  const events = w.__secretsBridge
+  const events = w.__locketBridge
   return { send: call => handler.postMessage(call), documentId: events?.documentId, events }
 }
 

@@ -17,8 +17,8 @@ export function LockedScreen({ busy, available, reason, onUnlock, onRetry }: {
   return <section className="center" data-testid="window-locked">
     <div className="hero">
       <div className="hero-icon"><LockKeyhole aria-hidden="true" /></div>
-      <h1>{available ? 'Unlock Load Secrets' : 'Unable to unlock'}</h1>
-      {!available && <p className="hero-description">{reason ?? 'This app could not be verified. Restart it after rebuilding or reinstalling Load Secrets.'}</p>}
+      <h1>{available ? 'Unlock Locket' : 'Unable to unlock'}</h1>
+      {!available && <p className="hero-description">{reason ?? 'This app could not be verified. Restart it after rebuilding or reinstalling Locket.'}</p>}
       <Button type="button" disabled={busy} onClick={available ? onUnlock : onRetry} data-testid="window-unlock">
         {available && <Fingerprint aria-hidden="true" />}{busy ? 'Authenticating…' : available ? 'Unlock' : 'Try again'}
       </Button>
@@ -39,12 +39,12 @@ export function SetupScreen({ busy, onSetup }: { busy: boolean; onSetup: () => v
 }
 
 export function AgentDown({ notice, inline }: { notice: Notice; inline?: boolean }): React.JSX.Element {
-  const terminal = notice.hints.includes('secrets window')
+  const terminal = notice.hints.includes('locket window')
   const body = (
     <>
       <div className="agent-down-title">{terminal ? 'Start the vault service' : 'Reconnecting to your vault'}</div>
       <div className="muted">
-        {terminal ? <>Start it once from a terminal: <code>secrets window</code></> : notice.text}
+        {terminal ? <>Start it once from a terminal: <code>locket window</code></> : notice.text}
       </div>
       {!terminal && notice.hints.map(h => <div key={h} className="hint"><code>{h.split('  # ')[0]}</code></div>)}
       <div className="muted small">We’ll reconnect automatically when it’s available.</div>

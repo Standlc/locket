@@ -95,7 +95,7 @@ export function rootOf(e) {
 }
 
 /**
- * Is the requester inside the session tree recorded at `secrets request` time? The root must appear in the
+ * Is the requester inside the session tree recorded at `locket request` time? The root must appear in the
  * requester's verified chain with the same uniqueid (never reused within a boot) and the same start time; a pid that
  * was reused has neither. A complete chain is required: anything else fails closed.
  */

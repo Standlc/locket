@@ -1,13 +1,13 @@
 /**
  * Spawn a child with secrets in its environment, masking its output (ARCHITECTURE "Run and masking"). Owner: cli.
  * - Empty command → SecretsError('invalid_request', 'no command given').
- * - env: process.env minus TOKEN_ENV (SECRETS_TOKEN), then the NODE_* variables the launcher handed over (takeLauncherEnv),
+ * - env: process.env minus TOKEN_ENV (LOCKET_TOKEN), then the NODE_* variables the launcher handed over (takeLauncherEnv),
  *   then injected values, then inject_as, then NESTED_MARKER=<env> (last wins). passThrough removes TOKEN_ENV and
  *   restores the handed-over NODE_* too, and changes nothing else.
  * - stdio: stdin always inherited. stdout and stderr decided per stream (maskedStreams): a masked stream is a pipe from
  *   the child whose data goes through its own Masker (run/mask.ts) to the parent's fd; an unmasked one is inherited
  *   (byte for byte, TTY semantics kept). A stream is masked when masking is on (no --no-mask), there is something to
- *   mask (at least one pattern), and either that fd of `secrets` is not a TTY or the run response's `agent` is
+ *   mask (at least one pattern), and either that fd of `locket` is not a TTY or the run response's `agent` is
  *   non-null (an AI agent may read a terminal it drives, such as a tmux pane).
  * - Masked relay (relayMasked): written with backpressure (pause the pipe on a full write, resume on drain); after
  *   MASK_IDLE_FLUSH_MS without data from the child the masker's idle() output is written, after MASK_IDLE_RELEASE_MS
@@ -31,19 +31,19 @@
  *   Limit: while the parent is in a terminal's foreground, a SIGINT sent to its pid alone looks like a Ctrl-C and
  *   is ignored; supervisors that can choose should send SIGTERM, which is always forwarded.
  * - Helper processes (not the user's command) get helperEnv(): an allow-list (PATH, HOME, USER, LOGNAME, SHELL,
- *   TMPDIR, LANG, LC_*), never process.env, so values injected by an enclosing `secrets run` and NESTED_MARKER do
+ *   TMPDIR, LANG, LC_*), never process.env, so values injected by an enclosing `locket run` and NESTED_MARKER do
  *   not reach the auto-started agent, pbcopy, the clipboard clearer or `ps`; nor does any NODE_* variable.
- * - The launcher's hand-over (packaging/bin/secrets, docs/electron-app.md §6.1): the app's `secrets` moves every
- *   NODE_* variable to LOAD_SECRETS_CHILD_<name> before the bundled node starts, so that none of them changes what the
+ * - The launcher's hand-over (packaging/bin/locket, docs/electron-app.md §6.1): the app's `locket` moves every
+ *   NODE_* variable to LOCKET_CHILD_<name> before the bundled node starts, so that none of them changes what the
  *   CLI's own node runs (NODE_OPTIONS loads code, NODE_COMPILE_CACHE runs other bytecode for main.js). At startup
- *   (cli/main.ts) takeLauncherEnv() removes every LOAD_SECRETS_CHILD_* from process.env and keeps the NODE_* ones;
- *   only the commands `secrets run` starts get them back, under their own names, as with 0.4's npm CLI. The dev CLI
+ *   (cli/main.ts) takeLauncherEnv() removes every LOCKET_CHILD_* from process.env and keeps the NODE_* ones;
+ *   only the commands `locket run` starts get them back, under their own names, as with 0.4's npm CLI. The dev CLI
  *   (tsx, no launcher) has none and keeps its NODE_* in process.env, as before.
  * - Zero every injected Buffer right after spawn returns.
  * - Output (stderr, unless quiet), before spawning. This is the only place missing-entry warnings are printed (the
  *   unlock header in cli/unlock.ts does not repeat them), so `run -q` suppresses them here:
  *     each missing: ui.warn(`${name} has no ${env} entry (has: a, b)`)   (omit the parenthesis when `has` is empty)
- *     injected.length === 0: ui.warn(`no secrets in ${project} [${env}]  (secrets ls)`)
+ *     injected.length === 0: ui.warn(`no secrets in ${project} [${env}]  (locket ls)`)
  *     else: `→ ${n} secret${n === 1 ? '' : 's'} from ${project} [${ui.envLabel(env)}] into ${shellJoin(command)}`
  *           + ` (token)` when outcome is 'token' + ` (output masked: AI agent)` when the agent flag masks a TTY stream
  */
@@ -54,7 +54,7 @@ import type { Readable } from 'node:stream'
 import tty from 'node:tty'
 import type { ProjectLabel } from '../protocol.js'
 import type { Environment, InjectedValue, MissingEntry } from '../types.js'
-import { MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, NESTED_MARKER, SecretsError, TOKEN_ENV } from '../types.js'
+import { LEGACY_TOKEN_ENV, MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, NESTED_MARKER, SecretsError, TOKEN_ENV } from '../types.js'
 import { ui } from '../ui.js'
 import { shellJoin } from '../resolve.js'
 import { Masker, maskPatterns } from './mask.js'
@@ -86,15 +86,15 @@ export interface RunStdio {
   stderr?: NodeJS.WritableStream
 }
 
-/** The launcher's prefix (module header): LOAD_SECRETS_CHILD_NODE_OPTIONS holds the user's NODE_OPTIONS. */
-export const LAUNCHER_ENV_PREFIX = 'LOAD_SECRETS_CHILD_'
+/** The launcher's prefix (module header): LOCKET_CHILD_NODE_OPTIONS holds the user's NODE_OPTIONS. */
+export const LAUNCHER_ENV_PREFIX = 'LOCKET_CHILD_'
 /** What the launcher moves, and so the only names handed back. */
 const HANDED_OVER_NAME = /^NODE_[A-Za-z0-9_]*$/
-/** The NODE_* variables taken from the launcher's LOAD_SECRETS_CHILD_* (takeLauncherEnv), for `secrets run` children. */
+/** The NODE_* variables taken from the launcher's LOCKET_CHILD_* (takeLauncherEnv), for `locket run` children. */
 let handedOver: Record<string, string> = {}
 
 /**
- * At CLI startup (cli/main.ts, before any command): remove every LOAD_SECRETS_CHILD_* variable from `env` and keep
+ * At CLI startup (cli/main.ts, before any command): remove every LOCKET_CHILD_* variable from `env` and keep
  * the NODE_* ones under their own names for childBaseEnv (any other name is dropped: the launcher never makes one).
  * Replaces what an earlier call kept. Returns the names kept.
  */
@@ -118,7 +118,7 @@ const LOCALE_VAR = /^LC_[A-Z_]+$/
 /**
  * The environment for a helper process the CLI spawns for itself (the auto-started agent, pbcopy, the clipboard
  * clearer, `ps`): PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG and LC_* copied from process.env, then `extra`.
- * Never spreads process.env: inside `secrets run -- zsh` it holds every injected plaintext value and
+ * Never spreads process.env: inside `locket run -- zsh` it holds every injected plaintext value and
  * NESTED_MARKER, and a detached helper would carry them in its environ (`ps -E`) long after the shell exits.
  * LANG/LC_* matter to pbcopy/pbpaste, which pick the text encoding from the locale.
  */
@@ -205,7 +205,7 @@ function printPreamble(command: string[], injected: InjectedValue[], opts: RunOp
     ui.warn(`${m.name} has no ${opts.env} entry${has}`)
   }
   if (injected.length === 0) {
-    ui.warn(`no secrets in ${opts.project.name} [${ui.envLabel(opts.env)}]  (secrets ls)`)
+    ui.warn(`no secrets in ${opts.project.name} [${ui.envLabel(opts.env)}]  (locket ls)`)
     return
   }
   const n = injected.length
@@ -388,12 +388,13 @@ function spawnAndWait(
 }
 
 /**
- * process.env without TOKEN_ENV (a token presented to `secrets run` never reaches the child), with the NODE_*
+ * process.env without TOKEN_ENV (a token presented to `locket run` never reaches the child), with the NODE_*
  * variables the launcher handed over (takeLauncherEnv) back under their own names.
  */
 function childBaseEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...handedOver }
   delete env[TOKEN_ENV]
+  delete env[LEGACY_TOKEN_ENV]
   return env
 }
 

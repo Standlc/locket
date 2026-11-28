@@ -68,7 +68,7 @@ describe('copyToClipboard', () => {
     expect(err).toBeInstanceOf(SecretsError)
     expect(err.code).toBe('io')
     expect(err.message).toBe('no clipboard in this session (SSH?)')
-    expect(err.hints).toEqual(['secrets get NAME --env E --reveal'])
+    expect(err.hints).toEqual(['locket get NAME --env E --reveal'])
   })
 
   it('throws io when pbcopy exits non-zero', async () => {
@@ -119,7 +119,7 @@ describe('copyToClipboard', () => {
   })
 
   it('pbcopy and the detached clearer get an allow-listed environment, never a planted secret or NESTED_MARKER', async () => {
-    // R-1 / S-5: `get --copy` typed inside `secrets run -- zsh` must not hand the injected values to a sleeping `sh`.
+    // R-1 / S-5: `get --copy` typed inside `locket run -- zsh` must not hand the injected values to a sleeping `sh`.
     const pbcopyEnv = path.join(dir, 'pbcopy.env')
     const shEnv = path.join(dir, 'sh.env')
     await fakeBin('pbcopy', `/usr/bin/env > '${pbcopyEnv}'; /bin/cat >/dev/null`)
@@ -244,7 +244,7 @@ describe('copyToClipboard through the helper', () => {
   it('a helper that cannot be spawned, or none at all, means pbcopy', async () => {
     expect(await copyToClipboard(Buffer.from('a'), 5, { helper: path.join(dir, 'missing-helper') })).toBe('pbcopy')
     expect(await copyToClipboard(Buffer.from('b'), 5, { helper: null })).toBe('pbcopy')
-    // the default resolution honours LOAD_SECRETS_HELPER=none (test/setup.ts)
+    // the default resolution honours LOCKET_HELPER=none (test/setup.ts)
     expect(await copyToClipboard(Buffer.from('c'), 5)).toBe('pbcopy')
     expect((await fs.readFile(pbcopyIn)).toString()).toBe('c')
   })
@@ -265,7 +265,7 @@ describe('copyToClipboard over SSH', () => {
     const err = await failure(copyToClipboard(Buffer.from('s3cret'), 30, { gui: false, helper: FAKE_HELPER }))
     expect(err.code).toBe('io')
     expect(err.message).toBe("no clipboard over SSH: the clipboard is the Mac's, not this terminal's")
-    expect(err.hints).toEqual(['secrets get NAME --env E --reveal'])
+    expect(err.hints).toEqual(['locket get NAME --env E --reveal'])
     await new Promise(r => setTimeout(r, 100))
     await expect(fs.access(path.join(dir, 'copied'))).rejects.toThrow()
   })

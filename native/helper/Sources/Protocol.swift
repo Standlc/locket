@@ -1,6 +1,6 @@
 import Foundation
 
-/// Wire protocol of `load-secrets-helper`, protocol 2: ARCHITECTURE §12 (v1 basics in docs/m2-design.md §3). One JSON
+/// Wire protocol of `locket-helper`, protocol 2: ARCHITECTURE §12 (v1 basics in docs/m2-design.md §3). One JSON
 /// object in on stdin, one JSON line out on stdout (`watch` streams several), exit 0 whenever a line was written.
 /// The TypeScript side is src/native/helper.ts; test/fixtures/fake-helper.mjs speaks the same wire format.
 enum HelperInfo {
@@ -99,7 +99,7 @@ enum ErrorCode: String {
     case pasteboardFailed = "pasteboard_failed"
     case snapshotFailed = "snapshot_failed"
     case internalError = "internal"
-    case untrustedLauncher = "untrusted_launcher" // se-agree not started by the load-secrets agent of this install
+    case untrustedLauncher = "untrusted_launcher" // se-agree not started by the locket agent of this install
     case peerUnavailable = "peer_unavailable"     // peer: fd 3 missing / not a connected AF_UNIX socket / struct size
 }
 

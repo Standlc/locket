@@ -18,8 +18,8 @@ const log = { event: (type: string, fields: Record<string, unknown> = {}) => { e
 
 describe('addonPath', () => {
   it('a release loads Resources/addon/activation.node; a dev build the repo binary for its arch; a test build nothing', () => {
-    const o = { resourcesPath: '/A/Load Secrets.app/Contents/Resources', appPath: '/A/Load Secrets.app/Contents/Resources/app.asar', arch: 'arm64' }
-    expect(addonPath('release', o)).toBe('/A/Load Secrets.app/Contents/Resources/addon/activation.node')
+    const o = { resourcesPath: '/A/Locket.app/Contents/Resources', appPath: '/A/Locket.app/Contents/Resources/app.asar', arch: 'arm64' }
+    expect(addonPath('release', o)).toBe('/A/Locket.app/Contents/Resources/addon/activation.node')
     const dev = { resourcesPath: '/x', appPath: '/repo/.tmp-dist/electron-dev/build', arch: 'x64' }
     expect(addonPath('dev', dev)).toBe('/repo/native/app-addon/bin/activation-x86_64.node')
     expect(addonPath('dev', { ...dev, arch: 'arm64' })).toBe('/repo/native/app-addon/bin/activation-arm64.node')
@@ -33,7 +33,7 @@ describe('loadActivation', () => {
   it('is a no-op without a path, and logs a failed load once', () => {
     expect(loadActivation(null, log).yieldActivation('x')).toBe(false)
     const a = loadActivation('/missing.node', log, () => { throw Object.assign(new Error('nope'), { code: 'ERR_DLOPEN_FAILED' }) })
-    expect([a.yieldActivation('com.load-secrets.helper'), a.activate()]).toEqual([false, false])
+    expect([a.yieldActivation('com.locket.helper'), a.activate()]).toEqual([false, false])
     expect(events).toContain('activation_unavailable:ERR_DLOPEN_FAILED')
   })
 
@@ -44,8 +44,8 @@ describe('loadActivation', () => {
     expect(a.yieldActivation('b')).toBe(false)
     expect(a.activate()).toBe(false)
     expect(calls).toBe(1)
-    const ok = loadActivation('/x.node', log, m => { m.exports = { yieldActivation: (id: string) => id === 'com.load-secrets.helper', activate: () => true } })
-    expect([ok.yieldActivation('com.load-secrets.helper'), ok.activate()]).toEqual([true, true])
+    const ok = loadActivation('/x.node', log, m => { m.exports = { yieldActivation: (id: string) => id === 'com.locket.helper', activate: () => true } })
+    expect([ok.yieldActivation('com.locket.helper'), ok.activate()]).toEqual([true, true])
   })
 
   const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64'

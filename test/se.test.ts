@@ -17,7 +17,7 @@ import { callerContextSchema, requestSchema } from '../src/schemas.js'
 import { PROTOCOL_VERSION } from '../src/protocol.js'
 import { helperEnv } from '../src/run/spawn.js'
 
-const REAL_HELPER = fileURLToPath(new URL('../native/helper/bin/load-secrets-helper', import.meta.url))
+const REAL_HELPER = fileURLToPath(new URL('../native/helper/bin/locket-helper', import.meta.url))
 const HAS_REAL_HELPER = process.platform === 'darwin' && fs.existsSync(REAL_HELPER)
 
 const hex = (s: string) => Buffer.from(s, 'hex')
@@ -26,7 +26,7 @@ const b64 = (b: Buffer) => b.toString('base64')
 /**
  * Known answer, computed with plain node:crypto exactly as native/helper/README.md's manual test does, and the shared
  * secret cross-checked with the Swift helper's `test-agree` in both directions (CryptoKit).
- * R = sha256("load-secrets se KAT recipient"), E = sha256("load-secrets se KAT ephemeral"), K = 00..1f, nonce = a0..ab.
+ * R = sha256("locket se KAT recipient"), E = sha256("locket se KAT ephemeral"), K = 00..1f, nonce = a0..ab.
  */
 const KAT = {
   recipient: hex('4fc26f4f054757dbcfe95df011d2dded1fb9e860763f3c717f888ae558753d27'),

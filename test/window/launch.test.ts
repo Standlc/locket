@@ -1,6 +1,6 @@
 /**
  * src/window/launch.ts: findWindow's resolution (docs/electron-app.md §5.3, §8.2) on temporary trees (a fake
- * `Load Secrets.app` holding the CLI, a fake checkout with the dev app), and launchWindow against a fake host on
+ * `Locket.app` holding the CLI, a fake checkout with the dev app), and launchWindow against a fake host on
  * window.sock with `open` replaced by a fake. Nothing here runs /usr/bin/open or shows a window.
  */
 import fs from 'node:fs'
@@ -37,10 +37,10 @@ function touch(file: string): string {
   return file
 }
 
-/** A release install: `<at>/Load Secrets.app` with the CLI's dist/window/launch.js inside. Returns [bundle, from]. */
+/** A release install: `<at>/Locket.app` with the CLI's dist/window/launch.js inside. Returns [bundle, from]. */
 function releaseInstall(at: string, app = WINDOW_APP): [string, string] {
   const bundle = path.join(at, app)
-  touch(path.join(bundle, 'Contents', 'MacOS', 'Load Secrets'))
+  touch(path.join(bundle, 'Contents', 'MacOS', 'Locket'))
   const module = touch(path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'window', 'launch.js'))
   return [bundle, pathToFileURL(module).href]
 }
@@ -49,7 +49,7 @@ function releaseInstall(at: string, app = WINDOW_APP): [string, string] {
 function checkout(repo: string, dev = true): string {
   const module = touch(path.join(repo, 'src', 'window', 'launch.ts'))
   if (dev) {
-    touch(path.join(repo, '.tmp-dist', 'electron-dev', 'Load Secrets Dev.app', 'Contents', 'MacOS', 'Electron'))
+    touch(path.join(repo, '.tmp-dist', 'electron-dev', 'Locket Dev.app', 'Contents', 'MacOS', 'Electron'))
     fs.mkdirSync(path.join(repo, '.tmp-dist', 'electron-dev', 'build'), { recursive: true })
   }
   return pathToFileURL(module).href
@@ -58,12 +58,12 @@ function checkout(repo: string, dev = true): string {
 const ON: NodeJS.ProcessEnv = {}
 
 describe('findWindow: resolution', () => {
-  it('LOAD_SECRETS_HELPER=none turns the window off, whatever is installed', () => {
+  it('LOCKET_HELPER=none turns the window off, whatever is installed', () => {
     const [, from] = releaseInstall(tmp())
-    expect(findWindow({ LOAD_SECRETS_HELPER: 'none' }, from)).toBeNull()
-    expect(resolveWindow({ LOAD_SECRETS_HELPER: 'none' }, from)).toEqual({ ok: false, why: expect.stringContaining('LOAD_SECRETS_HELPER=none') })
+    expect(findWindow({ LOCKET_HELPER: 'none' }, from)).toBeNull()
+    expect(resolveWindow({ LOCKET_HELPER: 'none' }, from)).toEqual({ ok: false, why: expect.stringContaining('LOCKET_HELPER=none') })
     // test/setup.ts sets it for the whole suite: the real windowAvailable() says so.
-    expect(windowAvailable()).toEqual({ ok: false, why: expect.stringContaining('LOAD_SECRETS_HELPER=none') })
+    expect(windowAvailable()).toEqual({ ok: false, why: expect.stringContaining('LOCKET_HELPER=none') })
   })
 
   it('in a release install, the window is the bundle the CLI runs from, with no file check', () => {
@@ -72,9 +72,9 @@ describe('findWindow: resolution', () => {
     // Nothing in the bundle is inspected: an extra file, a link or a missing executable change nothing.
     fs.writeFileSync(path.join(bundle, 'Contents', 'Resources', 'extra'), 'x')
     fs.symlinkSync('/etc/hosts', path.join(bundle, 'Contents', 'Resources', 'link'))
-    fs.rmSync(path.join(bundle, 'Contents', 'MacOS', 'Load Secrets'))
+    fs.rmSync(path.join(bundle, 'Contents', 'MacOS', 'Locket'))
     expect(findWindow(ON, from)?.path).toBe(bundle)
-    expect(WINDOW_BUNDLE_ID).toBe('com.load-secrets.app')
+    expect(WINDOW_BUNDLE_ID).toBe('com.locket.app')
   })
 
   it('the bundle comes from the real path of the module: a CLI reached through a link still finds its own bundle', () => {
@@ -86,17 +86,17 @@ describe('findWindow: resolution', () => {
   })
 
   it('a bundle with another name is not a release install', () => {
-    const [, from] = releaseInstall(tmp(), 'Load Secrets 2.app')
+    const [, from] = releaseInstall(tmp(), 'Locket 2.app')
     expect(findWindow(ON, from)).toBeNull()
   })
 
   it('in a checkout: the dev app, launched with its build directory, while both are inside .tmp-dist/electron-dev', () => {
     const repo = tmp()
     const from = checkout(repo)
-    const app = path.join(repo, '.tmp-dist', 'electron-dev', 'Load Secrets Dev.app')
+    const app = path.join(repo, '.tmp-dist', 'electron-dev', 'Locket Dev.app')
     const build = path.join(repo, '.tmp-dist', 'electron-dev', 'build')
     expect(findWindow(ON, from)).toEqual({ path: app, dev: true, bundleId: WINDOW_DEV_BUNDLE_ID, args: [build] })
-    expect(WINDOW_DEV_BUNDLE_ID).toBe('com.load-secrets.app.dev')
+    expect(WINDOW_DEV_BUNDLE_ID).toBe('com.locket.app.dev')
 
     fs.rmSync(build, { recursive: true })
     expect(resolveWindow(ON, from)).toEqual({ ok: false, why: `no ${path.join('.tmp-dist', 'electron-dev', 'build')} in this checkout (npm run dev builds it)` })
@@ -106,7 +106,7 @@ describe('findWindow: resolution', () => {
     fs.rmSync(build)
     fs.mkdirSync(build)
 
-    const elsewhere = path.join(tmp(), 'Load Secrets Dev.app')
+    const elsewhere = path.join(tmp(), 'Locket Dev.app')
     fs.mkdirSync(elsewhere)
     fs.rmSync(app, { recursive: true })
     fs.symlinkSync(elsewhere, app)
@@ -120,13 +120,13 @@ describe('findWindow: resolution', () => {
     const repo = tmp()
     const from = checkout(repo, false)
     fs.mkdirSync(path.join(repo, 'native', 'window', 'bin', WINDOW_APP), { recursive: true })
-    fs.mkdirSync(path.join(repo, 'node_modules', '@load-secrets', `darwin-${process.arch}`, 'app', WINDOW_APP), { recursive: true })
-    expect(resolveWindow(ON, from)).toEqual({ ok: false, why: `no ${path.join('.tmp-dist', 'electron-dev', 'Load Secrets Dev.app')} in this checkout (npm run dev makes it)` })
+    fs.mkdirSync(path.join(repo, 'node_modules', '@locket', `darwin-${process.arch}`, 'app', WINDOW_APP), { recursive: true })
+    expect(resolveWindow(ON, from)).toEqual({ ok: false, why: `no ${path.join('.tmp-dist', 'electron-dev', 'Locket Dev.app')} in this checkout (npm run dev makes it)` })
   })
 
   it('a module that does not exist resolves to nothing', () => {
     expect(resolveWindow(ON, pathToFileURL(path.join(tmp(), 'nope', 'dist', 'window', 'launch.js')).href))
-      .toEqual({ ok: false, why: 'cannot locate the load-secrets installation' })
+      .toEqual({ ok: false, why: 'cannot locate the Locket installation' })
   })
 })
 
@@ -157,13 +157,13 @@ function fakeHost(home: string, reply: (m: WindowShow) => unknown = () => ({ typ
   return new Promise(resolve => host.server.listen(path.join(home, 'window.sock'), () => resolve(host)))
 }
 
-const BUNDLE = '/Applications/Fake/Load Secrets.app'
-const DEV_APP = '/repo/.tmp-dist/electron-dev/Load Secrets Dev.app'
+const BUNDLE = '/Applications/Fake/Locket.app'
+const DEV_APP = '/repo/.tmp-dist/electron-dev/Locket Dev.app'
 const DEV_BUILD = '/repo/.tmp-dist/electron-dev/build'
 const LAUNCH = (home: string): WindowLaunch => ({
   home,
   selection: { kind: 'create', name: 'web', scope: { kind: 'repo', identity: 'github.com/acme/web' } },
-  agentCommand: ['/usr/local/bin/node', '/opt/load-secrets/dist/agent/main.js'],
+  agentCommand: ['/usr/local/bin/node', '/opt/locket/dist/agent/main.js'],
 })
 
 function deps(over: Partial<LaunchDeps> & { opened?: string[][]; agents?: string[] } = {}): LaunchDeps & { opened: string[][]; agents: string[] } {
@@ -256,7 +256,7 @@ describe('launchWindow', () => {
     const h1 = tmp()
     await fakeHost(h1, () => ({ type: 'error', message: 'invalid selection' }))
     expect((await ioError(launchWindowWith(LAUNCH(h1), deps()))).message)
-      .toBe('the load-secrets window did not start (the running window refused the request: invalid selection)')
+      .toBe('the Locket window did not start (the running window refused the request: invalid selection)')
 
     const h2 = tmp()
     await fakeHost(h2, () => undefined)
@@ -264,24 +264,24 @@ describe('launchWindow', () => {
 
     const h3 = tmp()
     const d3 = deps({ startWaitMs: 400 })
-    expect((await ioError(launchWindowWith(LAUNCH(h3), d3))).message).toBe(`the load-secrets window did not start (no answer on ${path.join(h3, 'window.sock')} within 1 s)`)
+    expect((await ioError(launchWindowWith(LAUNCH(h3), d3))).message).toBe(`the Locket window did not start (no answer on ${path.join(h3, 'window.sock')} within 1 s)`)
     expect(d3.opened).toHaveLength(1)
   })
 
   it('fails with io before any open when there is no window or the agent cannot start', async () => {
     const h1 = tmp()
-    const d1 = deps({ resolve: () => ({ ok: false, why: 'no .tmp-dist/electron-dev/Load Secrets Dev.app in this checkout (npm run dev makes it)' }) })
+    const d1 = deps({ resolve: () => ({ ok: false, why: 'no .tmp-dist/electron-dev/Locket Dev.app in this checkout (npm run dev makes it)' }) })
     expect((await ioError(launchWindowWith(LAUNCH(h1), d1))).message)
-      .toBe('the load-secrets window did not start (no .tmp-dist/electron-dev/Load Secrets Dev.app in this checkout (npm run dev makes it))')
+      .toBe('the Locket window did not start (no .tmp-dist/electron-dev/Locket Dev.app in this checkout (npm run dev makes it))')
     expect(d1.opened).toEqual([])
 
     const h2 = tmp()
     const d2 = deps({ startAgent: async () => { throw new SecretsError('agent_unavailable', 'could not start the agent') } })
-    expect((await ioError(launchWindowWith(LAUNCH(h2), d2))).message).toBe('the load-secrets window did not start (could not start the agent)')
+    expect((await ioError(launchWindowWith(LAUNCH(h2), d2))).message).toBe('the Locket window did not start (could not start the agent)')
     expect(d2.opened).toEqual([])
 
     const h3 = tmp()
     const d3 = deps({ open: async () => { throw new Error('LSOpenURLsWithRole() failed') } })
-    expect((await ioError(launchWindowWith(LAUNCH(h3), d3))).message).toBe('the load-secrets window did not start (open failed: LSOpenURLsWithRole() failed)')
+    expect((await ioError(launchWindowWith(LAUNCH(h3), d3))).message).toBe('the Locket window did not start (open failed: LSOpenURLsWithRole() failed)')
   })
 })

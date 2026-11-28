@@ -6,11 +6,11 @@ import Foundation
 /// (native/helper/Sources/Launcher.swift): `NODE ENTRY` with ENTRY's realpath the agent entry of this host's own
 /// installation, or for the dev bundle `NODE --import LOADER TS` with this repository's tsx loader and
 /// src/agent/main.ts. The installation is derived from the bundle's real path, never from input:
-///   `<root>/node_modules/@load-secrets/darwin-<arch>/app/Load Secrets.app` → `<root>/dist/agent/main.js`, or the
-///   hoisted `<prefix>/node_modules/load-secrets/dist/agent/main.js` (the same two the helper derives);
-///   the dev bundle `<repo>/native/window/bin/Load Secrets.app` → `<repo>/dist/agent/main.js`, or the tsx form.
+///   `<root>/node_modules/@locket/darwin-<arch>/app/Locket.app` → `<root>/dist/agent/main.js`, or the
+///   hoisted `<prefix>/node_modules/locket/dist/agent/main.js` (the same two the helper derives);
+///   the dev bundle `<repo>/native/window/bin/Locket.app` → `<repo>/dist/agent/main.js`, or the tsx form.
 /// The agent gets the allow-listed environment of helperEnv() (PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG, LC_*)
-/// plus LOAD_SECRETS_HOME, LOAD_SECRETS_AGENT_ORIGIN=gui and, only when it is `none`, LOAD_SECRETS_HELPER: never
+/// plus LOCKET_HOME, LOCKET_AGENT_ORIGIN=gui and, only when it is `none`, LOCKET_HELPER: never
 /// NODE_OPTIONS or a DYLD_ variable, which would make the helper refuse its panels. Detached (setsid), cwd `/`,
 /// stdin /dev/null, stdout and stderr appended to agent.log, no inherited descriptor (window.lock stays ours).
 enum AgentStart {
@@ -19,7 +19,7 @@ enum AgentStart {
     #else
     static let packageDir = "darwin-x64"
     #endif
-    static let bundleName = "Load Secrets.app"
+    static let bundleName = "Locket.app"
 
     struct Entries: Equatable {
         var js: [String]
@@ -29,10 +29,10 @@ enum AgentStart {
 
     /// The agent entries of the installation this bundle belongs to, from its real path; nil outside any layout.
     static func entries(forBundleAt bundle: String) -> Entries? {
-        let package = "/node_modules/@load-secrets/\(packageDir)/app/\(bundleName)"
+        let package = "/node_modules/@locket/\(packageDir)/app/\(bundleName)"
         if bundle.hasSuffix(package) {
             let root = String(bundle.dropLast(package.count))
-            return Entries(js: [root + "/dist/agent/main.js", root + "/node_modules/load-secrets/dist/agent/main.js"], ts: nil, loader: nil)
+            return Entries(js: [root + "/dist/agent/main.js", root + "/node_modules/locket/dist/agent/main.js"], ts: nil, loader: nil)
         }
         let dev = "/native/window/bin/\(bundleName)"
         if bundle.hasSuffix(dev) {
@@ -51,8 +51,8 @@ enum AgentStart {
     /// The argv to spawn for `command`, or why it is refused. Paths are compared by realpath; the argv run uses the
     /// verified real paths of the entry and the loader.
     static func decide(_ command: [String], bundle: String) -> Decision {
-        guard !command.isEmpty else { return .refuse("no agent command saved (run secrets window once from a terminal)") }
-        guard let entries = entries(forBundleAt: bundle) else { return .refuse("this window is not inside a load-secrets installation") }
+        guard !command.isEmpty else { return .refuse("no agent command saved (run locket window once from a terminal)") }
+        guard let entries = entries(forBundleAt: bundle) else { return .refuse("this window is not inside a Locket installation") }
         let node = command[0]
         guard node.hasPrefix("/"), isExecutableFile(node) else { return .refuse("the saved node is not an executable file") }
         // node's execPath, as the CLI saves it (process.execPath): never another interpreter given the entry.
@@ -108,9 +108,9 @@ enum AgentStart {
     static func environment(home: String, from env: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
         var out: [String: String] = [:]
         for (k, v) in env where allowedNames.contains(k) || isLocaleName(k) { out[k] = v }
-        out["LOAD_SECRETS_HOME"] = home
-        out["LOAD_SECRETS_AGENT_ORIGIN"] = "gui"
-        if env["LOAD_SECRETS_HELPER"] == "none" { out["LOAD_SECRETS_HELPER"] = "none" }
+        out["LOCKET_HOME"] = home
+        out["LOCKET_AGENT_ORIGIN"] = "gui"
+        if env["LOCKET_HELPER"] == "none" { out["LOCKET_HELPER"] = "none" }
         return out.keys.sorted().map { "\($0)=\(out[$0]!)" }
     }
 

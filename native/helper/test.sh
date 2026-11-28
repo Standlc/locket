@@ -1,7 +1,7 @@
 #!/bin/bash
-# Non-interactive checks for load-secrets-helper, helper protocol 2 (ARCHITECTURE §12, §18 "helper").
+# Non-interactive checks for locket-helper, helper protocol 2 (ARCHITECTURE §12, §18 "helper").
 #
-#   ./test.sh [path/to/load-secrets-helper]     (default: native/helper/bin/load-secrets-helper)
+#   ./test.sh [path/to/locket-helper]     (default: native/helper/bin/locket-helper)
 #
 # Never shows a window or panel, never takes focus, never prompts (no Secure Enclave private-key use: se-agree only
 # ever gets a bogus key blob, rejected before any UI, or is refused by the launcher check), never touches the general
@@ -14,13 +14,13 @@
 # what build-app.mjs bundles), both also given a dev window pin, which they must ignore; and the dev flavour without
 # TEAM, with the pin (the ad hoc dev window of §8.2) and without. The release launcher check and window attestation
 # reach the code-signing step and refuse there (nothing here is signed by that team). The pin is the CDHash of a
-# fixture bundle signed as the ad hoc dev app is (com.load-secrets.app.dev, hardened runtime,
+# fixture bundle signed as the ad hoc dev app is (com.locket.app.dev, hardened runtime,
 # packaging/entitlements/app-dev-adhoc.plist; a C program that only connects to a socket and waits, never a window),
 # so the pin variant's attestation is also checked end to end. LSH_SKIP_TEAM_BUILD=1 skips the variants.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-HELPER="${1:-$HERE/bin/load-secrets-helper}"
+HELPER="${1:-$HERE/bin/locket-helper}"
 if [ ! -x "$HELPER" ]; then
   echo "helper not found at $HELPER; run $HERE/build.sh first" >&2
   exit 2
@@ -31,7 +31,7 @@ command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
 
 # Short path: Unix socket paths are limited to 104 bytes.
 TMP="$(mktemp -d /tmp/lshXXXXXX)"
-PB_NAME="com.load-secrets.helper-test.$$.$RANDOM"
+PB_NAME="com.locket.helper-test.$$.$RANDOM"
 BG_PIDS=()
 cleanup() {
   for p in "${BG_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
@@ -46,7 +46,7 @@ PIN="0123456789abcdef0123456789abcdef01234567"
 PIN_FIXTURE=""
 ADHOC_ENTITLEMENTS="$HERE/../../packaging/entitlements/app-dev-adhoc.plist"
 if command -v cc >/dev/null && [ -f "$ADHOC_ENTITLEMENTS" ]; then
-  fixture="$TMP/pin-fixture/Load Secrets Dev.app"
+  fixture="$TMP/pin-fixture/Locket Dev.app"
   mkdir -p "$fixture/Contents/MacOS" "$fixture/Contents/Resources"
   cat >"$TMP/pin-window.c" <<'C'
 #include <stdlib.h>
@@ -72,9 +72,9 @@ C
 	<key>CFBundleExecutable</key>
 	<string>Electron</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.load-secrets.app.dev</string>
+	<string>com.locket.app.dev</string>
 	<key>CFBundleName</key>
-	<string>Load Secrets Dev</string>
+	<string>Locket Dev</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 </dict>
@@ -109,7 +109,7 @@ if [ "${LSH_SKIP_TEAM_BUILD:-}" != 1 ] && command -v swiftc >/dev/null && [ -d "
   # team_build <output> <log> <SigningTeam.swift> [swiftc flags…]
   team_build() {
     local out="$1" log="$2" signing="$3"; shift 3
-    swiftc -Onone -swift-version 6 -target "$(uname -m)-apple-macos13.0" -module-name LoadSecretsHelper "$@" \
+    swiftc -Onone -swift-version 6 -target "$(uname -m)-apple-macos13.0" -module-name LocketHelper "$@" \
       -module-cache-path "$out-mc" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$HERE/Info.plist" \
       -o "$out" "$TMP"/team-src/*.swift "$signing" >"$log" 2>&1
   }
@@ -706,7 +706,7 @@ console.log("# done");
 JS
 node_checks watchpid "$TMP/watchpid.mjs" "$HELPER" "$TMP"
 
-echo "# launcher check (se-agree and launcher-check): only the load-secrets agent of the helper's own installation"
+echo "# launcher check (se-agree and launcher-check): only the locket agent of the helper's own installation"
 # layout <helper-dir> <entry-dir>: a copy of the helper in <helper-dir> and the agent stand-in at <entry-dir>/main.js
 # (it runs LSH_HELPER LSH_SUB with LSH_REQ_FILE on stdin and prints the answer; without LSH_HELPER, the helper and
 # subcommand of lsh.json next to it, so that its environment can be exactly the agent's).
@@ -724,7 +724,7 @@ process.stderr.write(r.stderr);
 JS
 make_layout() {
   mkdir -p "$1" "$2"
-  cp "${3:-$HELPER}" "$1/load-secrets-helper"
+  cp "${3:-$HELPER}" "$1/locket-helper"
   cp "$TMP/main.js" "$2/main.js"
 }
 # Real paths throughout (/tmp is a link): the release entry is compared byte for byte with BUNDLE's real path.
@@ -735,22 +735,22 @@ cp "$TMP/main.js" "$L/repo/src/agent/main.ts"
 cp "$TMP/main.js" "$L/repo/dist/agent/other.js"
 printf 'export {}\n' >"$L/repo/node_modules/tsx/dist/loader.mjs"
 printf 'export {}\n' >"$L/evil-loader.mjs"
-# The release layout (§3): BUNDLE/Contents/Helpers/{load-secrets-helper,node}, Resources/cli/dist/agent/main.js.
-APPDIR="$L/rel/Applications/Load Secrets.app"
+# The release layout (§3): BUNDLE/Contents/Helpers/{locket-helper,node}, Resources/cli/dist/agent/main.js.
+APPDIR="$L/rel/Applications/Locket.app"
 make_layout "$APPDIR/Contents/Helpers" "$APPDIR/Contents/Resources/cli/dist/agent"
 ln -s "$(command -v node)" "$APPDIR/Contents/Helpers/node"
-REL="$APPDIR/Contents/Helpers/load-secrets-helper"
+REL="$APPDIR/Contents/Helpers/locket-helper"
 REL_ENTRY="$APPDIR/Contents/Resources/cli/dist/agent/main.js"
 # Old npm package layouts (0.4) are no installation any more.
-make_layout "$L/pkg/node_modules/@load-secrets/darwin-arm64/bin" "$L/pkg/dist/agent"
-make_layout "$L/renamed/Load Secrets 2.app/Contents/Helpers" "$L/renamed/Load Secrets 2.app/Contents/Resources/cli/dist/agent"
+make_layout "$L/pkg/node_modules/@locket/darwin-arm64/bin" "$L/pkg/dist/agent"
+make_layout "$L/renamed/Locket 2.app/Contents/Helpers" "$L/renamed/Locket 2.app/Contents/Resources/cli/dist/agent"
 make_layout "$L/nowhere/bin" "$L/nowhere/dist/agent"
 mkdir -p "$L/linked/native/helper/bin" "$L/linked/dist/agent"
-ln -s "$L/repo/native/helper/bin/load-secrets-helper" "$L/linked/native/helper/bin/load-secrets-helper"
+ln -s "$L/repo/native/helper/bin/locket-helper" "$L/linked/native/helper/bin/locket-helper"
 cp "$TMP/main.js" "$L/linked/dist/agent/main.js"
 ln -s "$L/repo/dist/agent/main.js" "$L/entry-link.js"
 ln -s "$REL_ENTRY" "$L/rel-entry-link.js"
-DEV="$L/repo/native/helper/bin/load-secrets-helper"
+DEV="$L/repo/native/helper/bin/locket-helper"
 
 # envexec <NAME=VALUE…> -- <exe> <args…>: exec exe with exactly that envp, empty strings included (env(1) cannot
 # pass an empty string). An empty string in envp hides what follows from a reader that stops there; getenv does not.
@@ -905,7 +905,7 @@ refused_why() { check "$1 → refused ($2)" "r.type === 'launcher' && r.ok === f
 NODE_BIN="$(command -v node)"
 # What src/agent/client.ts agentEnv() and src/app/main/agent-start.ts agentEnvironment() start the agent with.
 AGENT_ENV=(PATH="$PATH" HOME="$HOME" USER=u LOGNAME=u SHELL=/bin/zsh TMPDIR=/tmp/ LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
-  LC_CTYPE=UTF-8 LOAD_SECRETS_HOME=/tmp/lsh-home LOAD_SECRETS_AGENT_ORIGIN=gui LOAD_SECRETS_HELPER=none)
+  LC_CTYPE=UTF-8 LOCKET_HOME=/tmp/lsh-home LOCKET_AGENT_ORIGIN=gui LOCKET_HELPER=none)
 
 call launcher-check '{}'
 refused "launcher-check run from bash"
@@ -1011,12 +1011,12 @@ cd "$L/repo" && agent "$DEV" launcher-check - -- dist/agent/main.js;     cd "$HE
 agent "$DEV" launcher-check - -- --import "$L/evil-loader.mjs" "$L/repo/src/agent/main.ts"; refused "a loader other than the repo's tsx"
 agent "$DEV" launcher-check - -- --require "$L/repo/node_modules/tsx/dist/loader.mjs" "$L/repo/src/agent/main.ts"; refused "--require instead of --import"
 agent "$DEV" launcher-check - -- "$L/repo/src/agent/main.ts";              refused "the .ts entry without the loader"
-agent "$L/pkg/node_modules/@load-secrets/darwin-arm64/bin/load-secrets-helper" launcher-check - -- "$L/pkg/dist/agent/main.js"
+agent "$L/pkg/node_modules/@locket/darwin-arm64/bin/locket-helper" launcher-check - -- "$L/pkg/dist/agent/main.js"
 refused "an npm package layout (removed in 0.5)"
-agent "$L/renamed/Load Secrets 2.app/Contents/Helpers/load-secrets-helper" launcher-check - -- "$L/renamed/Load Secrets 2.app/Contents/Resources/cli/dist/agent/main.js"
-refused "a bundle not named Load Secrets.app"
-agent "$L/nowhere/bin/load-secrets-helper" launcher-check - -- "$L/nowhere/dist/agent/main.js"; refused "a helper outside any installation layout"
-agent "$L/linked/native/helper/bin/load-secrets-helper" launcher-check - -- "$L/linked/dist/agent/main.js"
+agent "$L/renamed/Locket 2.app/Contents/Helpers/locket-helper" launcher-check - -- "$L/renamed/Locket 2.app/Contents/Resources/cli/dist/agent/main.js"
+refused "a bundle not named Locket.app"
+agent "$L/nowhere/bin/locket-helper" launcher-check - -- "$L/nowhere/dist/agent/main.js"; refused "a helper outside any installation layout"
+agent "$L/linked/native/helper/bin/locket-helper" launcher-check - -- "$L/linked/dist/agent/main.js"
 refused "a symlinked helper: the entry is derived from its real path, not the link"
 agent "$DEV" launcher-check - LSH_VIA_SHELL=1 -- "$L/repo/dist/agent/main.js"; refused "started by a shell the agent ran (the parent is not the agent)"
 AGENT_NODE="$APPDIR/Contents/Helpers/node" agent "$REL" launcher-check - -- "$REL_ENTRY"
@@ -1031,32 +1031,32 @@ trust() {
 }
 # node -e … -- ARG: without the --, an ARG such as --inspect would be node's own option.
 js_str() { node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' -- "$1"; }
-APP_J="$(js_str "$(cd "$L/rel/Applications" && pwd -P)/Load Secrets.app")"
+APP_J="$(js_str "$(cd "$L/rel/Applications" && pwd -P)/Locket.app")"
 REPO_J="$(js_str "$(cd "$L/repo" && pwd -P)")"
 # The release flavour has no dev_window_cdhash (§8.2: the pin exists in the dev flavour only).
 RELEASE_TRUST_KEYS="type,flavor,installation,team,launcher,window,window_argv_ok,window_env_ok,agent_argv_why,agent_env_why,parent_env_why,bundle_ok,entitlements_ok,node_entitlements_ok,window_entitlements_ok"
 TRUST_KEYS="${RELEASE_TRUST_KEYS/team,/team,dev_window_cdhash,}"
 # The pin requirement of the dev candidate, as an expression over r (null when this build has no pin).
-PIN_REQ_J="(r.dev_window_cdhash === null ? null : 'identifier \"com.load-secrets.app.dev\" and cdhash H\"' + r.dev_window_cdhash + '\"')"
+PIN_REQ_J="(r.dev_window_cdhash === null ? null : 'identifier \"com.locket.app.dev\" and cdhash H\"' + r.dev_window_cdhash + '\"')"
 trust "$REL" '{}'
 check "release: installation, no team (ad hoc build), the node and entry of §5.1; this binary is the dev flavour" \
   "keys(r) === '$TRUST_KEYS' && r.flavor === 'development' && r.installation.kind === 'release' && r.installation.bundle === $APP_J && r.team === null
    && r.launcher.node === $APP_J + '/Contents/Helpers/node' && r.launcher.entry === $APP_J + '/Contents/Resources/cli/dist/agent/main.js' && r.launcher.requirement === null"
-check "release: one window candidate, BUNDLE/Contents/MacOS/Load Secrets as com.load-secrets.app, no requirement without TEAM (a pin is dev only)" \
-  "r.window.length === 1 && r.window[0].executable === $APP_J + '/Contents/MacOS/Load Secrets' && r.window[0].identifier === 'com.load-secrets.app'
+check "release: one window candidate, BUNDLE/Contents/MacOS/Locket as com.locket.app, no requirement without TEAM (a pin is dev only)" \
+  "r.window.length === 1 && r.window[0].executable === $APP_J + '/Contents/MacOS/Locket' && r.window[0].identifier === 'com.locket.app'
    && r.window[0].build === null && r.window[0].requirement === null && r.window[0].entitlements === null && r.window_argv_ok === null
    && r.window_env_ok === null && r.agent_argv_why === null && r.agent_env_why === null && r.parent_env_why === null && r.bundle_ok === null
    && r.entitlements_ok === null && r.window_entitlements_ok === null"
 trust "$REL" '{"bundle":true}'
 check "release without TEAM: no static validation of the bundle (bundle_ok null)" "r.bundle_ok === null"
 trust "$DEV" '{}'
-check "dev: the repo, the dev app's Electron as com.load-secrets.app.dev with the build directory" \
+check "dev: the repo, the dev app's Electron as com.locket.app.dev with the build directory" \
   "r.installation.kind === 'development' && r.installation.repo === $REPO_J && r.launcher.node === null && r.launcher.entry === $REPO_J + '/dist/agent/main.js'
-   && r.window.length === 1 && r.window[0].executable === $REPO_J + '/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS/Electron'
-   && r.window[0].identifier === 'com.load-secrets.app.dev' && r.window[0].build === $REPO_J + '/.tmp-dist/electron-dev/build'"
+   && r.window.length === 1 && r.window[0].executable === $REPO_J + '/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron'
+   && r.window[0].identifier === 'com.locket.app.dev' && r.window[0].build === $REPO_J + '/.tmp-dist/electron-dev/build'"
 check "dev without TEAM: the requirement is this build's pin, if it has one (else none)" \
   "r.team === null && (r.dev_window_cdhash === null || /^[0-9a-f]{40}$/.test(r.dev_window_cdhash)) && r.window[0].requirement === $PIN_REQ_J"
-for h in "$L/pkg/node_modules/@load-secrets/darwin-arm64/bin/load-secrets-helper" "$L/nowhere/bin/load-secrets-helper" "$L/renamed/Load Secrets 2.app/Contents/Helpers/load-secrets-helper"; do
+for h in "$L/pkg/node_modules/@locket/darwin-arm64/bin/locket-helper" "$L/nowhere/bin/locket-helper" "$L/renamed/Locket 2.app/Contents/Helpers/locket-helper"; do
   trust "$h" '{}'
   check "no installation at ${h#$L/}: no launcher, no window candidate" "r.installation === null && r.launcher === null && r.window.length === 0"
 done
@@ -1066,7 +1066,7 @@ window_argv() {
   trust "$1" "{\"window_argv\":$4}"
   check "window argv ($3) → $([ "$2" = true ] && echo permitted || echo refused)" "r.window_argv_ok === $2"
 }
-EXE='"/x/Load Secrets.app/Contents/MacOS/Load Secrets"'
+EXE='"/x/Locket.app/Contents/MacOS/Locket"'
 window_argv "$REL" true "release: the executable alone" "[$EXE]"
 window_argv "$REL" true "release: --home ABS" "[$EXE,\"--home\",\"/h\"]"
 window_argv "$REL" true "release: a -psn_ serial" "[$EXE,\"-psn_0_12345\"]"
@@ -1134,11 +1134,11 @@ agent_argv "$REL" "does not run" "release: the entry through /tmp (a link to /pr
 agent_argv "$REL" "does not run" "release: the entry with a ./ segment" "[\"node\",$(js_str "${REL_ENTRY%/main.js}/./main.js")]"
 agent_argv "$REL" "does not run" "release: the entry with a doubled /" "[\"node\",$(js_str "${REL_ENTRY%/main.js}//main.js")]"
 agent_argv "$DEV" "does not run" "dev: the release entry" "[\"node\",$REL_ENTRY_J]"
-mkdir -p "$L/swapped/Load Secrets.app/Contents/Helpers" "$L/swapped/Load Secrets.app/Contents/Resources/cli/dist/agent"
-cp "$HELPER" "$L/swapped/Load Secrets.app/Contents/Helpers/load-secrets-helper"
-ln -s "$L/evil-loader.mjs" "$L/swapped/Load Secrets.app/Contents/Resources/cli/dist/agent/main.js"
-agent_argv "$L/swapped/Load Secrets.app/Contents/Helpers/load-secrets-helper" "does not run" "release: BUNDLE's own entry is a link now" \
-  "[\"node\",$(js_str "$L/swapped/Load Secrets.app/Contents/Resources/cli/dist/agent/main.js")]"
+mkdir -p "$L/swapped/Locket.app/Contents/Helpers" "$L/swapped/Locket.app/Contents/Resources/cli/dist/agent"
+cp "$HELPER" "$L/swapped/Locket.app/Contents/Helpers/locket-helper"
+ln -s "$L/evil-loader.mjs" "$L/swapped/Locket.app/Contents/Resources/cli/dist/agent/main.js"
+agent_argv "$L/swapped/Locket.app/Contents/Helpers/locket-helper" "does not run" "release: BUNDLE's own entry is a link now" \
+  "[\"node\",$(js_str "$L/swapped/Locket.app/Contents/Resources/cli/dist/agent/main.js")]"
 
 # agent_env <helper> <expect: empty = accepted> <description> <env JSON>: the installation's agent rule; an empty
 # string ends the environment (the rest is trailing, as the kernel lays it out).
@@ -1172,7 +1172,7 @@ agent_env "$DEV" "" "dev: other variables (the dev rule refuses only NODE_ and D
 agent_env "$DEV" "a NODE_ variable" "dev: NODE_COMPILE_CACHE" '["PATH=/usr/bin","NODE_COMPILE_CACHE=/x"]'
 agent_env "$DEV" "a NODE_ variable" "dev: NODE_ICU_DATA hidden after an empty string" '["PATH=/usr/bin","","NODE_ICU_DATA=/x"]'
 agent_env "$DEV" "DYLD_" "dev: DYLD_LIBRARY_PATH" '["PATH=/usr/bin","DYLD_LIBRARY_PATH=/x"]'
-agent_env "$L/nowhere/bin/load-secrets-helper" "no installation" "no installation" '["PATH=/usr/bin"]'
+agent_env "$L/nowhere/bin/locket-helper" "no installation" "no installation" '["PATH=/usr/bin"]'
 
 # The rule applied to this helper's actual parent (the stand-in node, its kernel environment).
 printf '{"parent_env":true}' >"$TMP/parent-env.req"
@@ -1198,7 +1198,7 @@ window_env() {
   trust "$REL" "{\"window_env\":$3}"
   check "window env ($2) → $([ "$1" = true ] && echo permitted || echo refused)" "r.window_env_ok === $1"
 }
-LAUNCHD_J='"PATH=/usr/bin:/bin:/usr/sbin:/sbin","HOME=/Users/u","USER=u","LOGNAME=u","SHELL=/bin/zsh","TMPDIR=/var/folders/x/T/","SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.x/Listeners","XPC_SERVICE_NAME=application.com.load-secrets.app.1.2","XPC_FLAGS=0x0","__CFBundleIdentifier=com.load-secrets.app","__CF_USER_TEXT_ENCODING=0x1F5:0x0:0x0","COMMAND_MODE=unix2003","JAVA_HOME=/x","MallocNanoZone=0"'
+LAUNCHD_J='"PATH=/usr/bin:/bin:/usr/sbin:/sbin","HOME=/Users/u","USER=u","LOGNAME=u","SHELL=/bin/zsh","TMPDIR=/var/folders/x/T/","SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.x/Listeners","XPC_SERVICE_NAME=application.com.locket.app.1.2","XPC_FLAGS=0x0","__CFBundleIdentifier=com.locket.app","__CF_USER_TEXT_ENCODING=0x1F5:0x0:0x0","COMMAND_MODE=unix2003","JAVA_HOME=/x","MallocNanoZone=0"'
 window_env true "launchd's environment with the Info.plist's LSEnvironment" "[$LAUNCHD_J,\"NODE_DISABLE_COMPILE_CACHE=1\",$APPLE_J]"
 window_env true "launchd's environment without it (the dev app)" "[$LAUNCHD_J]"
 # NODE_EXTRA_CA_CERTS (a managed Mac's launchctl setenv) only adds CA certificates to Node's TLS, which the main process
@@ -1258,15 +1258,15 @@ team_variant() {
   wait "$1"; local status=$?
   if [ "$status" -ne 0 ] || [ ! -x "$2" ]; then not_ok "the $4 compiles" "$(tail -n 20 "$3")"; return 1; fi
   ok "the $4 compiles"
-  codesign --force --sign - --identifier com.load-secrets.helper --options runtime "$2" 2>/dev/null
+  codesign --force --sign - --identifier com.locket.helper --options runtime "$2" 2>/dev/null
 }
 if [ -n "$TEAM_RELEASE_BUILD_PID" ]; then
   echo "# the TEAM variant of the release flavour (TESTTEAM00, -D LS_RELEASE): what build-app.mjs bundles"
   if team_variant "$TEAM_RELEASE_BUILD_PID" "$TEAM_RELEASE_HELPER" "$TMP/team-release-build.log" "release-flavour TEAM variant"; then
-    TAPP="$L/trel/Load Secrets.app"
+    TAPP="$L/trel/Locket.app"
     make_layout "$TAPP/Contents/Helpers" "$TAPP/Contents/Resources/cli/dist/agent" "$TEAM_RELEASE_HELPER"
     # BUNDLE/Contents/Helpers/node: a stand-in with its own real path (a link to the node on PATH would pass the path
-    # check for that node too) that only starts the load-secrets-helper next to it with launcher-check, so that its
+    # check for that node too) that only starts the locket-helper next to it with launcher-check, so that its
     # environment can be exactly the agent's.
     cat >"$TMP/fake-node.c" <<'C'
 #include <limits.h>
@@ -1278,7 +1278,7 @@ extern char **environ;
 int main(int argc, char **argv) {
   char helper[PATH_MAX];
   const char *slash = argc > 0 ? strrchr(argv[0], '/') : NULL;
-  if (slash == NULL || snprintf(helper, sizeof helper, "%.*s/load-secrets-helper", (int)(slash - argv[0]), argv[0]) >= (int)sizeof helper) return 1;
+  if (slash == NULL || snprintf(helper, sizeof helper, "%.*s/locket-helper", (int)(slash - argv[0]), argv[0]) >= (int)sizeof helper) return 1;
   char *args[] = { helper, "launcher-check", NULL };
   pid_t pid;
   int status;
@@ -1287,16 +1287,16 @@ int main(int argc, char **argv) {
 }
 C
     cc -o "$TAPP/Contents/Helpers/node" "$TMP/fake-node.c"
-    TREL="$TAPP/Contents/Helpers/load-secrets-helper"
+    TREL="$TAPP/Contents/Helpers/locket-helper"
     TREL_ENTRY="$TAPP/Contents/Resources/cli/dist/agent/main.js"
     TAPP_J="$(js_str "$TAPP")"
     printf '{"helper":%s,"sub":"launcher-check"}' "$(js_str "$TREL")" >"$TAPP/Contents/Resources/cli/dist/agent/lsh.json"
     trust "$TREL" '{"bundle":true}'
     check "debug-trust: the release flavour, team TESTTEAM00 and the requirements of §5.1 and §5.2" \
       "r.flavor === 'release' && r.team === 'TESTTEAM00' && r.installation.bundle === $TAPP_J
-       && r.launcher.requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.load-secrets.node\"'
-       && r.window[0].requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.load-secrets.app\"'
-       && r.window[0].executable === $TAPP_J + '/Contents/MacOS/Load Secrets'"
+       && r.launcher.requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.locket.node\"'
+       && r.window[0].requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.locket.app\"'
+       && r.window[0].executable === $TAPP_J + '/Contents/MacOS/Locket'"
     check "debug-trust: the launcher's static validation of BUNDLE refuses a bundle TESTTEAM00 never signed" "r.bundle_ok === false"
     check "debug-trust: the release flavour has no dev_window_cdhash (its SigningTeam.swift carried a pin); the app's entitlements" \
       "keys(r) === '$RELEASE_TRUST_KEYS' && !('dev_window_cdhash' in r) && r.window[0].entitlements.join() === 'com.apple.security.cs.allow-jit'"
@@ -1331,16 +1331,16 @@ C
     refused_why "release: OPENSSL_CONF hidden after an empty envp string" "after an empty string"
     ln -s "$TREL_ENTRY" "$L/trel-entry-link.js"
     exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" "$L/trel-entry-link.js"
-    refused_why "release: the bundle's entry through a symlink" "does not run the load-secrets agent"
+    refused_why "release: the bundle's entry through a symlink" "does not run the locket agent"
     exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" "${TREL_ENTRY#/private}"
-    refused_why "release: the bundle's entry by a path that is not its real path" "does not run the load-secrets agent"
+    refused_why "release: the bundle's entry by a path that is not its real path" "does not run the locket agent"
     exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" "$TREL_ENTRY" extra
     refused_why "release: an extra argument, before any signature check" "not \`node"
 
-    TRDEV="$L/trrepo/native/helper/bin/load-secrets-helper"
+    TRDEV="$L/trrepo/native/helper/bin/locket-helper"
     make_layout "$L/trrepo/native/helper/bin" "$L/trrepo/dist/agent" "$TEAM_RELEASE_HELPER"
     agent "$TRDEV" launcher-check - -- "$L/trrepo/dist/agent/main.js"
-    refused_why "the release flavour (with TEAM) copied into a <x>/native/helper/bin layout: no dev rule" "not inside a load-secrets installation"
+    refused_why "the release flavour (with TEAM) copied into a <x>/native/helper/bin layout: no dev rule" "not inside a Locket installation"
     trust "$TRDEV" '{"agent_argv":["node","/x"]}'
     check "debug-trust: the release flavour in a dev layout is no installation (no launcher, no window candidate)" \
       "r.flavor === 'release' && r.installation === null && r.launcher === null && r.window.length === 0 && r.agent_argv_why === 'no installation'"
@@ -1350,13 +1350,13 @@ fi
 if [ -n "$TEAM_BUILD_PID" ]; then
   echo "# the TEAM variant of the dev flavour (TESTTEAM00): the dev app's attestation reaches code signing"
   if team_variant "$TEAM_BUILD_PID" "$TEAM_HELPER" "$TMP/team-build.log" "dev-flavour TEAM variant"; then
-    TDEV="$L/trepo/native/helper/bin/load-secrets-helper"
+    TDEV="$L/trepo/native/helper/bin/locket-helper"
     make_layout "$L/trepo/native/helper/bin" "$L/trepo/dist/agent" "$TEAM_HELPER"
     trust "$TDEV" '{}'
     check "debug-trust: the dev flavour with TEAM, in its dev layout" "r.flavor === 'development' && r.team === 'TESTTEAM00' && r.installation.kind === 'development'"
     check "debug-trust: the dev flavour with TEAM and a pin: TEAM's requirement and the app's entitlements; the pin is ignored" \
       "r.dev_window_cdhash === '$PIN'
-       && r.window[0].requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.load-secrets.app.dev\"'
+       && r.window[0].requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.locket.app.dev\"'
        && r.window[0].entitlements.join() === 'com.apple.security.cs.allow-jit'"
     window_entitlements "$TDEV" true "dev with TEAM: exactly allow-jit" "{$JIT:true}"
     window_entitlements "$TDEV" false "dev with TEAM: allow-jit and disable-library-validation (the pin's set)" "{$JIT:true,$DLV:true}"
@@ -1366,7 +1366,7 @@ if [ -n "$TEAM_BUILD_PID" ]; then
     refused_why "the dev flavour with TEAM: NODE_COMPILE_CACHE" "a NODE_ variable"
 
     # A process at the dev candidate path (a link to node) with the dev argv: argv and path pass, the signature not.
-    TDAPP="$L/trepo/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS"
+    TDAPP="$L/trepo/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS"
     mkdir -p "$TDAPP" "$L/trepo/.tmp-dist/electron-dev/build"
     ln -s "$(command -v node)" "$TDAPP/Electron"
     cat >"$L/trepo/.tmp-dist/electron-dev/build/index.js" <<'JS'
@@ -1398,7 +1398,7 @@ NDEV=""
 if [ -n "$NOPIN_BUILD_PID" ]; then
   echo "# the dev flavour without TEAM and without a pin: no window is attested"
   if team_variant "$NOPIN_BUILD_PID" "$NOPIN_HELPER" "$TMP/nopin-build.log" "dev-flavour variant without TEAM or pin"; then
-    NDEV="$L/nprepo/native/helper/bin/load-secrets-helper"
+    NDEV="$L/nprepo/native/helper/bin/locket-helper"
     make_layout "$L/nprepo/native/helper/bin" "$L/nprepo/dist/agent" "$NOPIN_HELPER"
     trust "$NDEV" "{\"entitlements\":{$JIT:true,$DLV:true}}"
     check "debug-trust: no TEAM, no pin: the dev candidate has no requirement and no entitlement set (never attested)" \
@@ -1411,16 +1411,16 @@ if [ -n "$PIN_BUILD_PID" ]; then
   echo "# the dev flavour without TEAM, with the dev app's CDHash pinned (§8.2): the ad hoc dev window"
   if team_variant "$PIN_BUILD_PID" "$PIN_HELPER" "$TMP/pin-build.log" "dev-flavour pin variant"; then
     PREPO="$L/prepo"
-    PDEV="$PREPO/native/helper/bin/load-secrets-helper"
+    PDEV="$PREPO/native/helper/bin/locket-helper"
     make_layout "$PREPO/native/helper/bin" "$PREPO/dist/agent" "$PIN_HELPER"
     mkdir -p "$PREPO/.tmp-dist/electron-dev/build"
     PREPO_J="$(js_str "$PREPO")"
     trust "$PDEV" '{}'
     check "debug-trust: no TEAM, the pin, and the dev candidate's requirement on it (identifier and cdhash) and entitlements" \
       "keys(r) === '$TRUST_KEYS' && r.flavor === 'development' && r.team === null && r.dev_window_cdhash === '$PIN'
-       && r.window.length === 1 && r.window[0].executable === $PREPO_J + '/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS/Electron'
-       && r.window[0].identifier === 'com.load-secrets.app.dev'
-       && r.window[0].requirement === 'identifier \"com.load-secrets.app.dev\" and cdhash H\"$PIN\"'
+       && r.window.length === 1 && r.window[0].executable === $PREPO_J + '/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron'
+       && r.window[0].identifier === 'com.locket.app.dev'
+       && r.window[0].requirement === 'identifier \"com.locket.app.dev\" and cdhash H\"$PIN\"'
        && r.window[0].entitlements.join() === 'com.apple.security.cs.allow-jit,com.apple.security.cs.disable-library-validation'"
     window_entitlements "$PDEV" true "pin: exactly allow-jit and disable-library-validation" "{$JIT:true,$DLV:true}"
     window_entitlements "$PDEV" true "pin: the same two, the other order" "{$DLV:true,$JIT:true}"
@@ -1440,9 +1440,9 @@ if [ -n "$PIN_BUILD_PID" ]; then
     trust "$PDEV" "{\"entitlements\":{$JIT:true,$DLV:true}}"
     check "pin: the app's and the node's entitlement sets are unchanged (disable-library-validation refused there)" \
       "r.entitlements_ok === false && r.node_entitlements_ok === false && r.window_entitlements_ok === true"
-    PRA="$L/prel/Load Secrets.app"
+    PRA="$L/prel/Locket.app"
     make_layout "$PRA/Contents/Helpers" "$PRA/Contents/Resources/cli/dist/agent" "$PIN_HELPER"
-    trust "$PRA/Contents/Helpers/load-secrets-helper" "{\"entitlements\":{$JIT:true,$DLV:true}}"
+    trust "$PRA/Contents/Helpers/locket-helper" "{\"entitlements\":{$JIT:true,$DLV:true}}"
     check "the pin variant in a release layout: no requirement for the release candidate (the pin is the dev candidate's only)" \
       "r.installation.kind === 'release' && r.window[0].requirement === null && r.window[0].entitlements === null && r.window_entitlements_ok === null"
     # The pin path keeps the dev argv rule, exactly.
@@ -1465,7 +1465,7 @@ if [ -n "$PIN_BUILD_PID" ]; then
       TPDEV="-"
       if [ -n "$TEAM_HELPER" ] && [ -x "$TEAM_HELPER" ]; then
         TPREPO="$L/tprepo"
-        TPDEV="$TPREPO/native/helper/bin/load-secrets-helper"
+        TPDEV="$TPREPO/native/helper/bin/locket-helper"
         make_layout "$TPREPO/native/helper/bin" "$TPREPO/dist/agent" "$TEAM_HELPER"
         pin_layout "$TPREPO"
       fi
@@ -1479,7 +1479,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { check, peer, server, sleep } from "./lib.mjs";
 const [dir, pinHelper, pinRepo, teamHelper, teamRepo, nopinHelper, nopinRepo, elsewhere, otherBuild] = process.argv.slice(2);
-const bundle = repo => path.join(repo, ".tmp-dist/electron-dev/Load Secrets Dev.app");
+const bundle = repo => path.join(repo, ".tmp-dist/electron-dev/Locket Dev.app");
 const exe = b => path.join(b, "Contents/MacOS/Electron");
 const dev = repo => [path.join(repo, ".tmp-dist/electron-dev/build"), "--home", "/tmp/lsh-home"];
 const url = ["--dev-url", "http://127.0.0.1:5173/dev.html"];
@@ -1492,7 +1492,7 @@ const cases = [
   { ...pin, desc: "pin: ELECTRON_RUN_AS_NODE=1 in its environment", env: { ELECTRON_RUN_AS_NODE: "1" }, expect: false },
   { ...pin, desc: "pin: NODE_OPTIONS in its environment", env: { NODE_OPTIONS: "--inspect" }, expect: false },
   { ...pin, desc: "pin: NODE_COMPILE_CACHE in its environment", env: { NODE_COMPILE_CACHE: "/tmp/lsh-cc" }, expect: false },
-  { ...pin, desc: "pin: the same bundle elsewhere (not the dev candidate path)", exe: exe(path.join(elsewhere, "Load Secrets Dev.app")), expect: false },
+  { ...pin, desc: "pin: the same bundle elsewhere (not the dev candidate path)", exe: exe(path.join(elsewhere, "Locket Dev.app")), expect: false },
   teamHelper !== "-" && { desc: "TEAM and the pin: the same fixture at that layout's dev path (TEAM's requirement, the pin ignored)",
     helper: teamHelper, exe: exe(bundle(teamRepo)), args: dev(teamRepo), expect: false },
   nopinHelper !== "-" && { desc: "no TEAM and no pin: the same fixture at that layout's dev path",
@@ -1879,8 +1879,8 @@ expect_error "copy clear_after_s 0" copy "{\"value\":\"eA==\",\"clear_after_s\":
 expect_error "copy refuses a system pasteboard name" copy '{"value":"eA==","clear_after_s":1,"pasteboard":"Apple CFPasteboard general"}' bad_request
 expect_error "debug-read-pasteboard requires a name" debug-read-pasteboard '{}' bad_request
 
-X86="$HERE/.build/x86_64/load-secrets-helper"
-if [ "$HELPER" = "$HERE/bin/load-secrets-helper" ] && [ -x "$X86" ] && [ "$(uname -m)" = arm64 ] && arch -x86_64 /usr/bin/true 2>/dev/null; then
+X86="$HERE/.build/x86_64/locket-helper"
+if [ "$HELPER" = "$HERE/bin/locket-helper" ] && [ -x "$X86" ] && [ "$(uname -m)" = arm64 ] && arch -x86_64 /usr/bin/true 2>/dev/null; then
   echo "# x86_64 build under Rosetta"
   OUT="$(printf '{}' | arch -x86_64 "$X86" version 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
   check "x86_64 version" "r.type === 'version' && r.version === '0.4.0' && r.protocol === 2"
@@ -1889,12 +1889,12 @@ if [ "$HELPER" = "$HERE/bin/load-secrets-helper" ] && [ -x "$X86" ] && [ "$(unam
   OUT="$(python3 "$TMP/fd3.py" "$X86" pair "$TMP/x" 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
   check "x86_64 peer: the same struct layout under Rosetta (complete chain)" "r.pid_is_me && r.complete === true && r.chain1_is_parent"
   make_layout "$L/x64/native/helper/bin" "$L/x64/dist/agent" "$X86"
-  agent "$L/x64/native/helper/bin/load-secrets-helper" launcher-check - -- "$L/x64/dist/agent/main.js"
+  agent "$L/x64/native/helper/bin/locket-helper" launcher-check - -- "$L/x64/dist/agent/main.js"
   accepted "x86_64 launcher check in a dev layout"
-  make_layout "$L/x64rel/Load Secrets.app/Contents/Helpers" "$L/x64rel/Load Secrets.app/Contents/Resources/cli/dist/agent" "$X86"
-  agent "$L/x64rel/Load Secrets.app/Contents/Helpers/load-secrets-helper" launcher-check - -- "$L/x64rel/Load Secrets.app/Contents/Resources/cli/dist/agent/main.js"
+  make_layout "$L/x64rel/Locket.app/Contents/Helpers" "$L/x64rel/Locket.app/Contents/Resources/cli/dist/agent" "$X86"
+  agent "$L/x64rel/Locket.app/Contents/Helpers/locket-helper" launcher-check - -- "$L/x64rel/Locket.app/Contents/Resources/cli/dist/agent/main.js"
   refused_why "x86_64 release layout without TEAM" "without a Team ID"
-  ENT_HELPER="$L/x64rel/Load Secrets.app/Contents/Helpers/load-secrets-helper"
+  ENT_HELPER="$L/x64rel/Locket.app/Contents/Helpers/locket-helper"
   entitlements true "x86_64: allow-jit" '{"com.apple.security.cs.allow-jit":true}' false
   entitlements false "x86_64: allow-jit and allow-unsigned-executable-memory" '{"com.apple.security.cs.allow-jit":true,"com.apple.security.cs.allow-unsigned-executable-memory":true}' true
   entitlements false "x86_64: and get-task-allow" '{"com.apple.security.cs.allow-jit":true,"com.apple.security.cs.allow-unsigned-executable-memory":true,"com.apple.security.get-task-allow":true}' false

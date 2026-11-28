@@ -2,7 +2,7 @@
  * Append-only JSONL audit log (ARCHITECTURE §10 "Audit"). Owner: agent module. Never contains a value, a passphrase or
  * a token string: an entry is written field by field from AuditEntry's keys only (anything else a caller attaches is
  * dropped), and every token-shaped substring (`lst_` + 43 base64url characters, e.g. in a command such as
- * `sh -c 'SECRETS_TOKEN=lst_… …'`) is replaced by `lst_[redacted]` before the line exists. Readers skip a trailing
+ * `sh -c 'LOCKET_TOKEN=lst_… …'`) is replaced by `lst_[redacted]` before the line exists. Readers skip a trailing
  * partial line and damaged lines; lines written by 0.3 (no project, chain or agent fields) still read, with project
  * null.
  */

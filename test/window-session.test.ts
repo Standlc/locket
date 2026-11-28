@@ -166,7 +166,7 @@ describe('native app edit session authorization', () => {
     if (field === 'pidversion') changed.peer.pidversion++
     h.peer.set(caller.pid, changed)
     expect((await status(h)).unlocked).toBe(false)
-    expectError(await h.core.handle(write()), 'denied', /Unlock Load Secrets before/)
+    expectError(await h.core.handle(write()), 'denied', /Unlock Locket before/)
     h.peer.set(caller.pid, trusted())
     expect((await status(h)).unlocked).toBe(false)
   })
@@ -175,10 +175,10 @@ describe('native app edit session authorization', () => {
     const h = await harness(world)
     trust(h)
     await unlock(h)
-    const other = { ...verified([{ pid: 7002, name: 'Load Secrets', path: WINDOW.chain[0]!.path }]), nativeWindow: true }
+    const other = { ...verified([{ pid: 7002, name: 'Locket', path: WINDOW.chain[0]!.path }]), nativeWindow: true }
     h.peer.set(caller.pid, other)
     expect((await status(h)).unlocked).toBe(false)
-    expectError(await h.core.handle(write()), 'denied', /Unlock Load Secrets before/)
+    expectError(await h.core.handle(write()), 'denied', /Unlock Locket before/)
     trust(h)
     expect((await status(h)).unlocked).toBe(true)
     const restarted = await harness(world)
@@ -189,12 +189,12 @@ describe('native app edit session authorization', () => {
   it('an expired or unopened session refuses edits without opening a per-edit approval panel', async () => {
     const h = await harness(world, { helper: true, agent: { exitWatcher: null } })
     trust(h)
-    expectError(await h.core.handle(write()), 'denied', /Unlock Load Secrets before/)
+    expectError(await h.core.handle(write()), 'denied', /Unlock Locket before/)
     expect(await approvals(h)).toHaveLength(0)
     await unlock(h, false)
     expect((await status(h)).expiresAt).toBe(h.clock.now + WINDOW_SESSION_FALLBACK_MS)
     h.clock.now += WINDOW_SESSION_FALLBACK_MS
-    expectError(await h.core.handle(write()), 'denied', /Unlock Load Secrets before/)
+    expectError(await h.core.handle(write()), 'denied', /Unlock Locket before/)
     expect(await approvals(h)).toHaveLength(1)
     expect((await status(h)).unlocked).toBe(false)
   })
@@ -242,7 +242,7 @@ describe('native app edit session lifetime', () => {
     expectType(await h.core.handle(rq('window_session_end', {}, caller)), 'window_session')
     expect((await status(h)).unlocked).toBe(false)
     expect(h.core.grantCount).toBe(1)
-    expectError(await h.core.handle(write()), 'denied', /Unlock Load Secrets before/)
+    expectError(await h.core.handle(write()), 'denied', /Unlock Locket before/)
     expectType(await h.core.handle(rq('window_session', {}, caller)), 'needs_unlock')
   })
 
@@ -302,7 +302,7 @@ describe('native app edit session lifetime', () => {
     expect((await status(h)).expiresAt).toBe(deadline)
     expectType(await h.core.handle(write()), 'project')
     h.clock.now++
-    expectError(await h.core.handle(write()), 'denied', /Unlock Load Secrets before/)
+    expectError(await h.core.handle(write()), 'denied', /Unlock Locket before/)
     expect(await approvals(h)).toHaveLength(1)
   })
 

@@ -31,7 +31,7 @@ describe('checkOptions', () => {
     expect(() => checkOptions(o, { platform: 'linux' })).toThrow('needs macOS')
     expect(() => checkOptions({ ...o, port: 0 }, { platform: 'darwin' })).toThrow('--port')
     expect(() => checkOptions({ ...o, port: 70000 }, { platform: 'darwin' })).toThrow('--port')
-    expect(() => checkOptions({ ...o, home: '/u/Library/Application Support/load-secrets' }, { platform: 'darwin', homedir: '/u' })).toThrow('not the normal vault')
+    expect(() => checkOptions({ ...o, home: '/u/Library/Application Support/locket' }, { platform: 'darwin', homedir: '/u' })).toThrow('not the normal vault')
     expect(() => checkOptions({ ...o, home: '/tmp/' + 'x'.repeat(100) }, { platform: 'darwin' })).toThrow('too long')
     expect(() => checkOptions(o, { platform: 'darwin', homedir: '/u' })).not.toThrow()
   })
@@ -40,18 +40,18 @@ describe('checkOptions', () => {
     const fakeHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-devcase-')))
     try {
       const variants = [
-        path.join(fakeHome, 'library', 'application support', 'LOAD-SECRETS'),
-        path.join(fakeHome, 'Library', 'Application Support', 'load-secrets') + '/',
-        `${fakeHome}//Library/./Application Support/x/../load-secrets`,
-        path.join(fakeHome.toUpperCase(), 'Library', 'Application Support', 'load-secrets'),
+        path.join(fakeHome, 'library', 'application support', 'LOCKET'),
+        path.join(fakeHome, 'Library', 'Application Support', 'locket') + '/',
+        `${fakeHome}//Library/./Application Support/x/../locket`,
+        path.join(fakeHome.toUpperCase(), 'Library', 'Application Support', 'locket'),
       ]
       for (const created of [false, true]) {
-        if (created) fs.mkdirSync(path.join(fakeHome, 'Library', 'Application Support', 'load-secrets'), { recursive: true })
+        if (created) fs.mkdirSync(path.join(fakeHome, 'Library', 'Application Support', 'locket'), { recursive: true })
         for (const home of variants) {
           expect(() => checkOptions({ home, port: 5173 }, { platform: 'darwin', homedir: fakeHome })).toThrow('not the normal vault')
         }
       }
-      expect(() => checkOptions({ home: '/u/library/application support/LOAD-SECRETS', port: 5173 }, { platform: 'darwin', homedir: '/u' })).toThrow('not the normal vault')
+      expect(() => checkOptions({ home: '/u/library/application support/LOCKET', port: 5173 }, { platform: 'darwin', homedir: '/u' })).toThrow('not the normal vault')
       expect(samePath(path.join(fakeHome, 'a'), path.join(fakeHome, 'b'))).toBe(false)
     } finally {
       fs.rmSync(fakeHome, { recursive: true, force: true })
@@ -61,14 +61,14 @@ describe('checkOptions', () => {
   it('refuses the default vault reached through a link followed by "..": realpath(3) of the raw path, as the kernel resolves it', () => {
     const fakeHome = fs.realpathSync(fs.mkdtempSync('/tmp/lsdlink'))
     try {
-      const vault = path.join(fakeHome, 'Library', 'Application Support', 'load-secrets')
+      const vault = path.join(fakeHome, 'Library', 'Application Support', 'locket')
       fs.mkdirSync(path.join(vault, 'sub'), { recursive: true })
       const links = path.join(fakeHome, 'links')
       fs.mkdirSync(links)
       fs.symlinkSync(vault, path.join(links, 'vault'))
       fs.symlinkSync(path.join(vault, 'sub'), path.join(links, 'sub'))
-      // path.resolve would make these <links>/load-secrets and <links>: not the vault, lexically.
-      for (const home of [path.join(links, 'vault') + '/../load-secrets/', path.join(links, 'sub') + '/..', path.join(links, 'sub') + '/../../load-secrets']) {
+      // path.resolve would make these <links>/locket and <links>: not the vault, lexically.
+      for (const home of [path.join(links, 'vault') + '/../locket/', path.join(links, 'sub') + '/..', path.join(links, 'sub') + '/../../locket']) {
         expect(() => checkOptions({ home, port: 5173 }, { platform: 'darwin', homedir: fakeHome }), home).toThrow('not the normal vault')
       }
       expect(() => checkOptions({ home: path.join(links, 'other'), port: 5173 }, { platform: 'darwin', homedir: fakeHome })).not.toThrow()
@@ -82,12 +82,12 @@ describe('checkOptions', () => {
     try {
       fs.mkdirSync(path.join(fakeHome, 'Library', 'Application Support'), { recursive: true })
       const support = path.join(fakeHome, 'Library', 'Application Support')
-      for (const home of [path.join(support, 'load-\u017fecrets'), path.join(support, 'LOAD-SECRET\u017f'), path.join(fakeHome, 'Library', 'Application \u017fupport', 'load-secrets')]) {
+      for (const home of [path.join(support, 'load-\u017fecrets'), path.join(support, 'LOAD-SECRET\u017f'), path.join(fakeHome, 'Library', 'Application \u017fupport', 'locket')]) {
         expect(() => checkOptions({ home, port: 5173 }, { platform: 'darwin', homedir: fakeHome }), home).toThrow('not the normal vault')
       }
-      expect(fs.existsSync(path.join(support, 'load-secrets')), 'nothing was created').toBe(false)
+      expect(fs.existsSync(path.join(support, 'locket')), 'nothing was created').toBe(false)
       expect(samePath(path.join(fakeHome, 'stra\u00dfe'), path.join(fakeHome, 'STRASSE'))).toBe(true)
-      expect(samePath(path.join(fakeHome, 'load-\u0455ecrets'), path.join(fakeHome, 'load-secrets')), 'a Cyrillic dze is another name').toBe(false)
+      expect(samePath(path.join(fakeHome, 'load-\u0455ecrets'), path.join(fakeHome, 'locket')), 'a Cyrillic dze is another name').toBe(false)
       expect(samePath(path.join(fakeHome, 'cafe\u0301'), path.join(fakeHome, 'CAF\u00c9')), 'NFD and NFC, any case').toBe(true)
       // $HOME pointed elsewhere for one run does not hide the vault under the user database's home directory.
       const userHome = path.join(fakeHome, 'user')
@@ -103,7 +103,7 @@ describe('prepareDevHome', () => {
   it('creates the dev home 0700, and refuses (removing what it created) a real path that is the default vault', () => {
     const fakeHome = fs.realpathSync(fs.mkdtempSync('/tmp/lsdprep'))
     try {
-      const vault = path.join(fakeHome, 'Library', 'Application Support', 'load-secrets')
+      const vault = path.join(fakeHome, 'Library', 'Application Support', 'locket')
       fs.mkdirSync(vault, { recursive: true, mode: 0o700 })
       fs.writeFileSync(path.join(vault, 'marker'), 'x')
       const home = path.join(fakeHome, 'dev', 'home')
@@ -118,7 +118,7 @@ describe('prepareDevHome', () => {
       expect(() => prepareDevHome(path.join(fakeHome, 'link'), { homedir: fakeHome })).toThrow()
       expect(fs.existsSync(vault)).toBe(false)
       fs.symlinkSync(path.dirname(vault), path.join(fakeHome, 'support'))
-      expect(() => prepareDevHome(path.join(fakeHome, 'support', 'load-secrets'), { homedir: fakeHome })).toThrow('not the normal vault')
+      expect(() => prepareDevHome(path.join(fakeHome, 'support', 'locket'), { homedir: fakeHome })).toThrow('not the normal vault')
       expect(fs.existsSync(vault)).toBe(false)
     } finally {
       fs.rmSync(fakeHome, { recursive: true, force: true })
@@ -160,8 +160,8 @@ describe('the native builds follow the dev app identity', () => {
 
   it("reads the CDHash line of codesign -dvvv as native/helper/build.sh does (40 lowercase hex digits)", () => {
     const out = [
-      'Executable=/x/Load Secrets Dev.app/Contents/MacOS/Electron',
-      'Identifier=com.load-secrets.app.dev',
+      'Executable=/x/Locket Dev.app/Contents/MacOS/Electron',
+      'Identifier=com.locket.app.dev',
       'CodeDirectory v=20500 size=441 flags=0x10002(adhoc,runtime) hashes=3+7 location=embedded',
       'CandidateCDHash sha256=0a962ea57ad1eafafe732d6546f48437dfc1f0b6',
       'CandidateCDHashFull sha256=0a962ea57ad1eafafe732d6546f48437dfc1f0b6ffff0000ffff0000ffff0000',
@@ -207,7 +207,7 @@ describe('dev app signing', () => {
     'signs libffmpeg before sealing its framework and applies app entitlements for %s', (id, plist) => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-devsign-'))
       try {
-        const app = path.join(tmp, 'Load Secrets Dev.app')
+        const app = path.join(tmp, 'Locket Dev.app')
         const frameworks = path.join(app, 'Contents', 'Frameworks')
         const framework = path.join(frameworks, 'Electron Framework.framework')
         const lib = path.join(framework, 'Versions/A/Libraries/libffmpeg.dylib')
@@ -243,7 +243,7 @@ describe('the script refuses before starting anything', () => {
   it('the default vault, a long home, a bad port and an unknown flag', () => {
     const fakeHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-devhome-')))
     try {
-      const vault = path.join(fakeHome, 'Library', 'Application Support', 'load-secrets')
+      const vault = path.join(fakeHome, 'Library', 'Application Support', 'locket')
       fs.mkdirSync(vault, { recursive: true })
       const before = fs.readdirSync(vault)
       for (const [args, message] of [

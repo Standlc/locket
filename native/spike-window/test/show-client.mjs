@@ -1,4 +1,4 @@
-// What the production CLI would do for a second `secrets` invocation: connect to <home>/window.sock (0600, owned by
+// What the production CLI would do for a second `locket` invocation: connect to <home>/window.sock (0600, owned by
 // the running window), send one `show` line, read one reply line. Exit 0 and print the reply when an instance
 // answered; exit 3 when nothing listens (the CLI would then launch the app).
 // Usage: node show-client.mjs <home> <cwd> [project]

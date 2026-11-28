@@ -19,22 +19,22 @@ describe('signing', () => {
   })
 
   it('the requirement of §5: anchor apple generic, the leaf OU and the identifier', () => {
-    expect(codeRequirement('com.load-secrets.helper', 'ABCDE12345'))
-      .toBe('anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345" and identifier "com.load-secrets.helper"')
-    expect(codeRequirement('com.load-secrets.helper', 'abcde12345')).toBeNull()
-    expect(codeRequirement('com.load-secrets.helper', 'ABCDE12345" or anchor apple generic and identifier "x')).toBeNull()
+    expect(codeRequirement('com.locket.helper', 'ABCDE12345'))
+      .toBe('anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345" and identifier "com.locket.helper"')
+    expect(codeRequirement('com.locket.helper', 'abcde12345')).toBeNull()
+    expect(codeRequirement('com.locket.helper', 'ABCDE12345" or anchor apple generic and identifier "x')).toBeNull()
     expect(codeRequirement('x" or true or identifier "y', 'ABCDE12345')).toBeNull()
     expect(codeRequirement('', 'ABCDE12345')).toBeNull()
   })
 
   it('codesign --verify --strict -R =REQUIREMENT FILE, for an absolute file only', () => {
-    expect(codesignVerifyArgs('/Applications/Load Secrets.app/Contents/Helpers/load-secrets-helper', 'com.load-secrets.helper', 'ABCDE12345')).toEqual([
+    expect(codesignVerifyArgs('/Applications/Locket.app/Contents/Helpers/locket-helper', 'com.locket.helper', 'ABCDE12345')).toEqual([
       '--verify', '--strict', '-R',
-      '=anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345" and identifier "com.load-secrets.helper"',
-      '/Applications/Load Secrets.app/Contents/Helpers/load-secrets-helper',
+      '=anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345" and identifier "com.locket.helper"',
+      '/Applications/Locket.app/Contents/Helpers/locket-helper',
     ])
-    expect(codesignVerifyArgs('-R', 'com.load-secrets.helper', 'ABCDE12345'), 'never an option in the file slot').toBeNull()
-    expect(codesignVerifyArgs('relative/helper', 'com.load-secrets.helper', 'ABCDE12345')).toBeNull()
-    expect(codesignVerifyArgs('/x', 'com.load-secrets.helper', 'nope')).toBeNull()
+    expect(codesignVerifyArgs('-R', 'com.locket.helper', 'ABCDE12345'), 'never an option in the file slot').toBeNull()
+    expect(codesignVerifyArgs('relative/helper', 'com.locket.helper', 'ABCDE12345')).toBeNull()
+    expect(codesignVerifyArgs('/x', 'com.locket.helper', 'nope')).toBeNull()
   })
 })

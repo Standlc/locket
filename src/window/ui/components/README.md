@@ -107,7 +107,7 @@ From the repository root:
 npm run dev
 ```
 
-Vite serves the React page inside **Load Secrets — Development** with Fast Refresh and live CSS updates. The
+Vite serves the React page inside **Locket — Development** with Fast Refresh and live CSS updates. The
 separate vault at `.tmp-dist/window-dev/` persists across restarts. Close the window or press Ctrl-C to stop.
 Swift and daemon edits need a restart; the launcher rebuilds changed Swift sources. Requires Node 22.12+.
 
@@ -123,7 +123,7 @@ bash native/window/build.sh
 `build:window` bundles only the page. `native/window/build.sh` puts it in the signed dev app and both package
 bundles, then updates `src/native/window-hashes.ts` and the helper's trusted window code pins. Build the helper
 after the window (`bash native/helper/build.sh`), then the CLI (`npm run build`). The dev launcher rebuilds the
-helper when its pins change. Quit and reopen Load Secrets to see a rebuilt app. The native
+helper when its pins change. Quit and reopen Locket to see a rebuilt app. The native
 test runner, `bash native/window/test.sh --no-build`, checks the host and bridge in temporary homes.
 
 Integration details:

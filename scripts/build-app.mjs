@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds Load Secrets.app, one per arch (docs/electron-app.md §3, §9.1):
+// Builds Locket.app, one per arch (docs/electron-app.md §3, §9.1):
 //
 //   node scripts/build-app.mjs [--arch arm64|x64|both] [--identity NAME | --allow-ad-hoc] [--allow-dirty] [--update-feed URL] [--no-addon]
 //
@@ -10,7 +10,7 @@
 //   --allow-dirty     build a working tree that differs from HEAD (see "Source"); recorded as dirty.
 //   --no-addon        build without the activation addon (§7.4 falls back to a click); verify-app must then be run
 //                     with --no-addon too. Without it, a missing addon fails the build.
-//   LOAD_SECRETS_NOTARY_PROFILE   the notarytool keychain profile (xcrun notarytool store-credentials); never in the
+//   LOCKET_NOTARY_PROFILE   the notarytool keychain profile (xcrun notarytool store-credentials); never in the
 //                     repository. Without it, or ad hoc, notarization is skipped, loudly.
 //
 // Source: the build reads the repository only through a staged copy (a fresh 0700 directory under the system's temporary
@@ -42,21 +42,21 @@
 //  4. @electron/packager (asar, no prune, no signing) and a check that Info.plist carries ElectronAsarIntegrity (and
 //     without Electron's ATS exception and privacy usage strings); packaging/Info.plist adds LSEnvironment
 //     NODE_DISABLE_COMPILE_CACHE=1 (node in the main process never loads a compile cache; Electron's MallocNanoZone=0
-//     kept); then Contents/Helpers/{load-secrets-helper,node}, Contents/Resources/cli (dist, package.json,
+//     kept); then Contents/Helpers/{locket-helper,node}, Contents/Resources/cli (dist, package.json,
 //     production node_modules from `npm ci --omit=dev --ignore-scripts`; no native module, no link),
-//     Contents/Resources/bin/secrets (0755), TEAM in the staged dist/native/signing.js, and the activation addon,
+//     Contents/Resources/bin/locket (0755), TEAM in the staged dist/native/signing.js, and the activation addon,
 //     rebuilt for the arch by SRC/native/app-addon/build.sh just before it is copied (Resources/addon/activation.node).
 //  5. @electron/fuses with §7.2's values, then explicit codesign calls, inside out: every Mach-O inside Electron's
-//     frameworks, the frameworks, the Electron helper apps (app.plist), Helpers/node (com.load-secrets.node,
-//     node.plist, node-x64.plist for x64), Helpers/load-secrets-helper (com.load-secrets.helper), the addon, then the
-//     app (com.load-secrets.app, app.plist). Every signature has the hardened runtime and --timestamp with a real
+//     frameworks, the frameworks, the Electron helper apps (app.plist), Helpers/node (com.locket.node,
+//     node.plist, node-x64.plist for x64), Helpers/locket-helper (com.locket.helper), the addon, then the
+//     app (com.locket.app, app.plist). Every signature has the hardened runtime and --timestamp with a real
 //     identity. Ad hoc, Electron's code (the app, its helper apps, frameworks and the addon) is signed without the
 //     runtime: its library validation needs a Team ID, so a hardened ad hoc app cannot load its own framework
 //     (native/spike-electron/README.md); node and the helper keep it. Explicit calls rather than @electron/osx-sign:
 //     each binary's identifier and entitlements are stated here once, in order, and any code in an unexpected place
 //     stops the build (verify-app.mjs's table).
 //  6. @electron/notarize (notarytool, which also staples), then xcrun stapler validate.
-//  7. Load Secrets-<version>-<arch>.zip (ditto -c -k --keepParent, for updates) and .dmg (hdiutil create -srcfolder,
+//  7. Locket-<version>-<arch>.zip (ditto -c -k --keepParent, for updates) and .dmg (hdiutil create -srcfolder,
 //     HFS+, UDZO: no Finder information on the files, so the app inside passes a strict validation; signed,
 //     notarized and stapled with a real identity).
 //  8. SRC's scripts/verify-app.mjs on the app and both archives, then build-info.json.
@@ -121,7 +121,7 @@ function sha256(file) {
 
 export function parseArgs(argv, env = process.env) {
   const host = process.arch === 'arm64' ? 'arm64' : 'x64'
-  const o = { archs: [host], identity: env['CODESIGN_IDENTITY'] ?? null, allowAdHoc: false, allowDirty: false, noAddon: false, updateFeed: env['LOAD_SECRETS_UPDATE_FEED'] ?? '' }
+  const o = { archs: [host], identity: env['CODESIGN_IDENTITY'] ?? null, allowAdHoc: false, allowDirty: false, noAddon: false, updateFeed: env['LOCKET_UPDATE_FEED'] ?? env['LOAD_SECRETS_UPDATE_FEED'] ?? '' }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--arch') {
@@ -378,7 +378,7 @@ async function packageApp({ src, electronVersion, arch, stage, appCode, team, he
   const [dir] = await packager({
     dir: appCode, out, tmpdir, platform: 'darwin', arch, electronVersion,
     asar: true, prune: false, overwrite: true, quiet: true, junk: true, derefSymlinks: true,
-    name: 'Load Secrets', executableName: 'Load Secrets', appBundleId: APP_ID, appVersion: pkg.version, buildVersion: pkg.version,
+    name: 'Locket', executableName: 'Locket', appBundleId: APP_ID, appVersion: pkg.version, buildVersion: pkg.version,
     appCategoryType: 'public.app-category.developer-tools', icon: path.join(src, 'packaging', 'AppIcon.icns'),
     extendInfo: { ...readPlist(path.join(src, 'packaging', 'Info.plist')), CFBundleIconFile: 'AppIcon.icns' },
   })
@@ -395,9 +395,9 @@ async function packageApp({ src, electronVersion, arch, stage, appCode, team, he
   if (!fs.existsSync(path.join(contents, 'Resources', 'AppIcon.icns'))) throw new Fail('packager did not install AppIcon.icns')
 
   fs.mkdirSync(path.join(contents, 'Helpers'), { recursive: true })
-  const helper = path.join(helperDir, SWIFT_ARCH[arch], 'load-secrets-helper')
-  fs.copyFileSync(helper, path.join(contents, 'Helpers', 'load-secrets-helper'))
-  fs.chmodSync(path.join(contents, 'Helpers', 'load-secrets-helper'), 0o755)
+  const helper = path.join(helperDir, SWIFT_ARCH[arch], 'locket-helper')
+  fs.copyFileSync(helper, path.join(contents, 'Helpers', 'locket-helper'))
+  fs.chmodSync(path.join(contents, 'Helpers', 'locket-helper'), 0o755)
   await fetchNode(arch, path.join(contents, 'Helpers', 'node'))
 
   const cli = path.join(contents, 'Resources', 'cli')
@@ -405,8 +405,8 @@ async function packageApp({ src, electronVersion, arch, stage, appCode, team, he
   const signing = path.join(cli, 'dist', 'native', 'signing.js')
   fs.writeFileSync(signing, withTeam(fs.readFileSync(signing, 'utf8'), team))
   fs.mkdirSync(path.join(contents, 'Resources', 'bin'), { recursive: true })
-  fs.copyFileSync(path.join(src, 'packaging', 'bin', 'secrets'), path.join(contents, 'Resources', 'bin', 'secrets'))
-  fs.chmodSync(path.join(contents, 'Resources', 'bin', 'secrets'), 0o755)
+  fs.copyFileSync(path.join(src, 'packaging', 'bin', 'locket'), path.join(contents, 'Resources', 'bin', 'locket'))
+  fs.chmodSync(path.join(contents, 'Resources', 'bin', 'locket'), 0o755)
 
   const addon = buildAddon(src, arch, identity, noAddon)
   if (addon !== null) {
@@ -430,16 +430,16 @@ async function fuseAndSign(src, app, arch, identity, adHoc) {
   const signElectron = (file, extra = {}) => sign(file, { runtime: !adHoc, ...extra })
   const contents = path.join(app, 'Contents')
   const covered = new Set()
-  for (const { file, executable } of electronSigningTargets(app, 'Load Secrets Helper')) {
+  for (const { file, executable } of electronSigningTargets(app, 'Locket Helper')) {
     signElectron(file, file.endsWith('.app') ? { entitlements: ENTITLEMENTS.app } : {})
     covered.add(path.relative(app, executable))
   }
   sign(path.join(contents, 'Helpers', 'node'), { identifier: NODE_ID, entitlements: ENTITLEMENTS.node[arch] })
-  sign(path.join(contents, 'Helpers', 'load-secrets-helper'), { identifier: HELPER_ID })
-  covered.add('Contents/Helpers/node').add('Contents/Helpers/load-secrets-helper')
+  sign(path.join(contents, 'Helpers', 'locket-helper'), { identifier: HELPER_ID })
+  covered.add('Contents/Helpers/node').add('Contents/Helpers/locket-helper')
   const addon = path.join(contents, 'Resources', 'addon', 'activation.node')
   if (fs.existsSync(addon)) { signElectron(addon, { identifier: ADDON_ID }); covered.add('Contents/Resources/addon/activation.node') }
-  covered.add('Contents/MacOS/Load Secrets')
+  covered.add('Contents/MacOS/Locket')
   for (const e of walk(app)) {
     if (e.kind === 'file' && isMachO(e.abs) && (!covered.has(e.rel) || expectedCode(e.rel, arch) === null)) {
       throw new Fail(`unexpected code at ${e.rel}: not signed by this build`)
@@ -460,7 +460,7 @@ async function notarizeAndStaple(src, target, profile) {
 /** Step 7: the zip and the dmg next to the app. */
 async function archives({ src, app, outDir, arch, identity, adHoc, profile }) {
   const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'))
-  const base = `Load Secrets-${pkg.version}-${arch}`
+  const base = `Locket-${pkg.version}-${arch}`
   const zip = path.join(outDir, `${base}.zip`)
   fs.rmSync(zip, { force: true })
   run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip])
@@ -473,7 +473,7 @@ async function archives({ src, app, outDir, arch, identity, adHoc, profile }) {
   const dmg = path.join(outDir, `${base}.dmg`)
   fs.rmSync(dmg, { force: true })
   // Not makehybrid: its HFS side gives every file a com.apple.FinderInfo, which strict validation refuses.
-  run('/usr/bin/hdiutil', ['create', '-quiet', '-srcfolder', dmgSrc, '-volname', 'Load Secrets', '-fs', 'HFS+', '-format', 'UDZO', dmg])
+  run('/usr/bin/hdiutil', ['create', '-quiet', '-srcfolder', dmgSrc, '-volname', 'Locket', '-fs', 'HFS+', '-format', 'UDZO', dmg])
   fs.rmSync(dmgSrc, { recursive: true, force: true })
   if (!adHoc) {
     run('/usr/bin/codesign', ['--force', '--sign', identity, '--timestamp', dmg], { capture: true })
@@ -486,7 +486,7 @@ async function archives({ src, app, outDir, arch, identity, adHoc, profile }) {
 /** build-info.json's content for one arch (see "Source" in the header). */
 export function buildInfo({ state, o, team, arch, version, electronVersion, lockfile, cdhash, files, notarized }) {
   return {
-    name: 'Load Secrets', version, arch,
+    name: 'Locket', version, arch,
     commit: state.commit, dirty: state.dirty, ...(state.dirty ? { changes: state.changes, dirtyAllowedBy: o.dirtyAllowed } : {}),
     packageLock: { sha256: lockfile },
     node: NODE_VERSION, electron: electronVersion,
@@ -497,8 +497,8 @@ export function buildInfo({ state, o, team, arch, version, electronVersion, lock
 }
 
 export async function buildApp(o) {
-  log(`Load Secrets.app ${o.archs.join(' + ')}, identity ${o.adHoc ? 'ad hoc' : o.identity}`)
-  const profile = process.env['LOAD_SECRETS_NOTARY_PROFILE'] ?? ''
+  log(`Locket.app ${o.archs.join(' + ')}, identity ${o.adHoc ? 'ad hoc' : o.identity}`)
+  const profile = process.env['LOCKET_NOTARY_PROFILE'] ?? process.env['LOAD_SECRETS_NOTARY_PROFILE'] ?? ''
   const state = sourceState()
   checkSource(state, o)
   if (state.dirty) {
@@ -544,7 +544,7 @@ export async function buildApp(o) {
       if (notarized) {
         await notarizeAndStaple(src, app, profile)
       } else {
-        console.log(`!! NOT NOTARIZED: ${o.adHoc ? 'the build is ad hoc' : 'LOAD_SECRETS_NOTARY_PROFILE is not set'}. Gatekeeper will refuse this app on another Mac.`)
+        console.log(`!! NOT NOTARIZED: ${o.adHoc ? 'the build is ad hoc' : 'LOCKET_NOTARY_PROFILE is not set'}. Gatekeeper will refuse this app on another Mac.`)
       }
       // 7, 8.
       const files = await archives({ src, app, outDir, arch, identity: o.identity, adHoc: o.adHoc, profile })

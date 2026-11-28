@@ -55,7 +55,7 @@ describe('build-app.mjs options', () => {
     expect(text).toContain("'build.sh'), '--release', '--out', helperDir]")
     expect(text).not.toMatch(/'native', 'helper', '\.build'|'native', 'helper', 'bin'|Sources', 'SigningTeam\.swift'/)
     expect(text).toContain("path.join(src, 'native', 'app-addon', 'build.sh')")
-    expect(text).toContain("['create', '-quiet', '-srcfolder', dmgSrc, '-volname', 'Load Secrets', '-fs', 'HFS+', '-format', 'UDZO', dmg]")
+    expect(text).toContain("['create', '-quiet', '-srcfolder', dmgSrc, '-volname', 'Locket', '-fs', 'HFS+', '-format', 'UDZO', dmg]")
     expect(text).not.toMatch(/'makehybrid'/)
   })
 
@@ -100,8 +100,8 @@ describe('signing', () => {
   it('codesign argv: the hardened runtime unless turned off, --timestamp only with a real identity', () => {
     expect(codesignArgs({ identity: '-', file: '/a/b' })).toEqual(['--force', '--sign', '-', '--options', 'runtime', '/a/b'])
     expect(codesignArgs({ identity: '-', runtime: false, file: '/a/b' })).toEqual(['--force', '--sign', '-', '/a/b'])
-    expect(codesignArgs({ identity: 'Developer ID Application: X', identifier: 'com.load-secrets.node', entitlements: '/e.plist', file: '/n' }))
-      .toEqual(['--force', '--sign', 'Developer ID Application: X', '--options', 'runtime', '--timestamp', '--identifier', 'com.load-secrets.node', '--entitlements', '/e.plist', '/n'])
+    expect(codesignArgs({ identity: 'Developer ID Application: X', identifier: 'com.locket.node', entitlements: '/e.plist', file: '/n' }))
+      .toEqual(['--force', '--sign', 'Developer ID Application: X', '--options', 'runtime', '--timestamp', '--identifier', 'com.locket.node', '--entitlements', '/e.plist', '/n'])
   })
 
   it('TEAM comes from the helper build: a Team ID or nil, nothing else', () => {
@@ -128,20 +128,20 @@ describe('signing', () => {
 
 describe('the expected bundle (§3, §7.2)', () => {
   it('identifiers and entitlements per place; nothing elsewhere', () => {
-    expect(expectedCode('Contents/MacOS/Load Secrets', 'arm64')).toEqual({ identifier: 'com.load-secrets.app', entitlements: JIT, electron: true })
-    expect(expectedCode('Contents/Helpers/node', 'arm64')).toEqual({ identifier: 'com.load-secrets.node', entitlements: JIT, electron: false })
-    expect(expectedCode('Contents/Helpers/node', 'x64')).toEqual({ identifier: 'com.load-secrets.node', entitlements: NODE_ENTITLEMENTS.x64, electron: false })
+    expect(expectedCode('Contents/MacOS/Locket', 'arm64')).toEqual({ identifier: 'com.locket.app', entitlements: JIT, electron: true })
+    expect(expectedCode('Contents/Helpers/node', 'arm64')).toEqual({ identifier: 'com.locket.node', entitlements: JIT, electron: false })
+    expect(expectedCode('Contents/Helpers/node', 'x64')).toEqual({ identifier: 'com.locket.node', entitlements: NODE_ENTITLEMENTS.x64, electron: false })
     expect(expectedCode('Contents/Helpers/node', 'universal')?.entitlements, 'no set for another arch').toBeNull()
-    expect(expectedCode('Contents/Helpers/load-secrets-helper', 'arm64')).toEqual({ identifier: 'com.load-secrets.helper', entitlements: {}, electron: false })
-    expect(expectedCode('Contents/Resources/addon/activation.node', 'x64')).toEqual({ identifier: 'com.load-secrets.app.activation', entitlements: {}, electron: true })
+    expect(expectedCode('Contents/Helpers/locket-helper', 'arm64')).toEqual({ identifier: 'com.locket.helper', entitlements: {}, electron: false })
+    expect(expectedCode('Contents/Resources/addon/activation.node', 'x64')).toEqual({ identifier: 'com.locket.app.activation', entitlements: {}, electron: true })
     for (const s of ['', ' (GPU)', ' (Plugin)', ' (Renderer)']) {
-      expect(expectedCode(`Contents/Frameworks/Load Secrets Helper${s}.app/Contents/MacOS/Load Secrets Helper${s}`, 'x64'))
-        .toEqual({ identifier: 'com.load-secrets.app.helper', entitlements: JIT, electron: true })
+      expect(expectedCode(`Contents/Frameworks/Locket Helper${s}.app/Contents/MacOS/Locket Helper${s}`, 'x64'))
+        .toEqual({ identifier: 'com.locket.app.helper', entitlements: JIT, electron: true })
     }
     expect(expectedCode('Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libEGL.dylib', 'arm64')).toEqual({ identifier: null, entitlements: {}, electron: true })
     expect(expectedCode('Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt', 'arm64')).toEqual({ identifier: null, entitlements: {}, electron: true })
     for (const rel of ['Contents/Resources/cli/node_modules/x/build/x.node', 'Contents/Resources/x.dylib', 'Contents/MacOS/Electron',
-      'Contents/Frameworks/Other.framework/Versions/A/Other', 'Contents/Frameworks/Load Secrets Helper (EH).app/Contents/MacOS/Load Secrets Helper (EH)',
+      'Contents/Frameworks/Other.framework/Versions/A/Other', 'Contents/Frameworks/Locket Helper (EH).app/Contents/MacOS/Locket Helper (EH)',
       'Contents/Helpers/other', 'Contents/Library/LoginItems/x.app/Contents/MacOS/x']) {
       expect(expectedCode(rel, 'arm64'), rel).toBeNull()
     }
@@ -195,7 +195,7 @@ describe('build-app.mjs: the source is a commit, or a tree recorded as dirty', (
     write(root, 'tsconfig.json', '{}\n')
     write(root, 'src/a.ts', 'export const a = 1\n')
     write(root, 'scripts/x.mjs', 'export {}\n')
-    write(root, 'packaging/bin/secrets', '#!/bin/sh\n', 0o755)
+    write(root, 'packaging/bin/locket', '#!/bin/sh\n', 0o755)
     write(root, 'native/helper/build.sh', '#!/bin/bash\n', 0o755)
     write(root, 'native/helper/Sources/A.swift', 'let a = 1\n')
     write(root, 'native/window/W.swift', 'let w = 1\n')
@@ -208,7 +208,7 @@ describe('build-app.mjs: the source is a commit, or a tree recorded as dirty', (
     const out = fs.mkdtempSync(path.join(path.dirname(root), 'stage-'))
     return { files: stageSource(root, out, state) as string[], dir: out }
   }
-  const CLEAN = ['native/helper/Sources/A.swift', 'native/helper/build.sh', 'package-lock.json', 'package.json', 'packaging/bin/secrets', 'scripts/x.mjs', 'src/a.ts', 'tsconfig.json']
+  const CLEAN = ['native/helper/Sources/A.swift', 'native/helper/build.sh', 'package-lock.json', 'package.json', 'packaging/bin/locket', 'scripts/x.mjs', 'src/a.ts', 'tsconfig.json']
 
   it('a clean tree: exactly the commit\'s files under SOURCE_PATHS (no ignored file, nothing else), checked blob by blob', () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-source-')))
@@ -256,7 +256,7 @@ describe('build-app.mjs: the source is a commit, or a tree recorded as dirty', (
       state = sourceState(root)
       expect(state.changes.sort()).toEqual([' D scripts/x.mjs', ' M src/a.ts', '?? native/helper/Sources/Experiment.swift'])
       const { files, dir: out } = staged(root, state)
-      expect(files).toEqual(['native/helper/Sources/A.swift', 'native/helper/Sources/Experiment.swift', 'native/helper/build.sh', 'package-lock.json', 'package.json', 'packaging/bin/secrets', 'src/a.ts', 'tsconfig.json'])
+      expect(files).toEqual(['native/helper/Sources/A.swift', 'native/helper/Sources/Experiment.swift', 'native/helper/build.sh', 'package-lock.json', 'package.json', 'packaging/bin/locket', 'src/a.ts', 'tsconfig.json'])
       expect(fs.readFileSync(path.join(out, 'src/a.ts'), 'utf8')).toBe('export const a = 3\n')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
@@ -289,14 +289,14 @@ describe('build-app.mjs: the source is a commit, or a tree recorded as dirty', (
   it('build-info.json: the commit, the dirty flag and its changes, the lockfile, the signer and the archives\' SHA-256', () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-info-')))
     try {
-      const zip = path.join(dir, 'Load Secrets-1.0.0-arm64.zip')
+      const zip = path.join(dir, 'Locket-1.0.0-arm64.zip')
       fs.writeFileSync(zip, 'zip')
       const base = { o: parseArgs(['--allow-ad-hoc'], {}), team: null, arch: 'arm64', version: '1.0.0', electronVersion: '45.4.1', lockfile: 'f'.repeat(64), cdhash: 'c'.repeat(40), files: { zip }, notarized: false }
       const clean = buildInfo({ ...base, state: { commit: 'a'.repeat(40), dirty: false, changes: [] } })
       expect(clean).toEqual({
-        name: 'Load Secrets', version: '1.0.0', arch: 'arm64', commit: 'a'.repeat(40), dirty: false, packageLock: { sha256: 'f'.repeat(64) },
+        name: 'Locket', version: '1.0.0', arch: 'arm64', commit: 'a'.repeat(40), dirty: false, packageLock: { sha256: 'f'.repeat(64) },
         node: NODE_VERSION, electron: '45.4.1', identity: 'ad hoc', team: null, notarized: false, app: { cdhash: 'c'.repeat(40) },
-        archives: { zip: { file: 'Load Secrets-1.0.0-arm64.zip', sha256: crypto.createHash('sha256').update('zip').digest('hex') } },
+        archives: { zip: { file: 'Locket-1.0.0-arm64.zip', sha256: crypto.createHash('sha256').update('zip').digest('hex') } },
       })
       const dirty = buildInfo({ ...base, state: { commit: 'a'.repeat(40), dirty: true, changes: [' M src/a.ts'] } })
       expect(dirty).toMatchObject({ dirty: true, changes: [' M src/a.ts'], dirtyAllowedBy: '--allow-ad-hoc' })
@@ -309,13 +309,13 @@ describe('build-app.mjs: the source is a commit, or a tree recorded as dirty', (
 describe('verify-app.mjs: the app in the archives is a real directory, alone at the top', () => {
   /** A scratch bundle signed ad hoc (a copy of /usr/bin/true as its executable), so codesign and cdhashOf work on it. */
   const scratchApp = (dir: string): string => {
-    const app = path.join(dir, 'built', 'Load Secrets.app')
+    const app = path.join(dir, 'built', 'Locket.app')
     fs.mkdirSync(path.join(app, 'Contents', 'MacOS'), { recursive: true })
     fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'), [
       '<?xml version="1.0" encoding="UTF-8"?>',
       '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
       '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>x</string><key>CFBundleIdentifier</key>',
-      '<string>com.load-secrets.test.archive</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>', '',
+      '<string>com.locket.test.archive</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>', '',
     ].join('\n'))
     fs.copyFileSync('/usr/bin/true', path.join(app, 'Contents', 'MacOS', 'x'))
     execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', app], { stdio: 'ignore' })
@@ -333,7 +333,7 @@ describe('verify-app.mjs: the app in the archives is a real directory, alone at 
     return { failed: c.failed, lines }
   }
 
-  it('the zip: the build passes; a link named Load Secrets.app to the built app, or another entry beside it, fails', () => {
+  it('the zip: the build passes; a link named Locket.app to the built app, or another entry beside it, fails', () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-archive-')))
     try {
       const app = scratchApp(dir)
@@ -344,17 +344,17 @@ describe('verify-app.mjs: the app in the archives is a real directory, alone at 
       // codesign --verify and cdhashOf follow the link to the built app, so only an lstat of the entry tells.
       const linkRoot = path.join(dir, 'link-root')
       fs.mkdirSync(linkRoot)
-      fs.symlinkSync(app, path.join(linkRoot, 'Load Secrets.app'))
+      fs.symlinkSync(app, path.join(linkRoot, 'Locket.app'))
       const linked = verifyZip(app, zipOf(linkRoot, path.join(dir, 'link.zip')))
       expect(linked.failed).toBeGreaterThan(0)
-      expect(linked.lines.join('\n')).toMatch(/FAIL link\.zip: the top level is exactly Load Secrets\.app, a directory/)
+      expect(linked.lines.join('\n')).toMatch(/FAIL link\.zip: the top level is exactly Locket\.app, a directory/)
 
       const extraRoot = path.join(dir, 'extra-root')
       fs.mkdirSync(extraRoot)
-      execFileSync('/usr/bin/ditto', [app, path.join(extraRoot, 'Load Secrets.app')])
+      execFileSync('/usr/bin/ditto', [app, path.join(extraRoot, 'Locket.app')])
       fs.writeFileSync(path.join(extraRoot, 'README'), 'x')
       const extra = verifyZip(app, zipOf(extraRoot, path.join(dir, 'extra.zip')))
-      expect(extra.lines.filter(l => l.startsWith('FAIL'))).toEqual([expect.stringMatching(/^FAIL extra\.zip: the top level is exactly Load Secrets\.app/)])
+      expect(extra.lines.filter(l => l.startsWith('FAIL'))).toEqual([expect.stringMatching(/^FAIL extra\.zip: the top level is exactly Locket\.app/)])
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -374,20 +374,20 @@ describe('verify-app.mjs: the app in the archives is a real directory, alone at 
         return root
       }
       fs.mkdirSync(path.join(dir, 'elsewhere.app'))
-      expect(archiveRootFailures(make('ok', { 'Load Secrets.app': 'dir', Applications: '/Applications' }), 'dmg')).toEqual([])
-      expect(archiveRootFailures(make('ok-zip', { 'Load Secrets.app': 'dir' }), 'zip')).toEqual([])
+      expect(archiveRootFailures(make('ok', { 'Locket.app': 'dir', Applications: '/Applications' }), 'dmg')).toEqual([])
+      expect(archiveRootFailures(make('ok-zip', { 'Locket.app': 'dir' }), 'zip')).toEqual([])
       for (const [name, entries, kind] of [
-        ['link', { 'Load Secrets.app': path.join(dir, 'elsewhere.app'), Applications: '/Applications' }, 'dmg'],
-        ['dangling', { 'Load Secrets.app': '/nonexistent/Load Secrets.app', Applications: '/Applications' }, 'dmg'],
-        ['file', { 'Load Secrets.app': 'file', Applications: '/Applications' }, 'dmg'],
+        ['link', { 'Locket.app': path.join(dir, 'elsewhere.app'), Applications: '/Applications' }, 'dmg'],
+        ['dangling', { 'Locket.app': '/nonexistent/Locket.app', Applications: '/Applications' }, 'dmg'],
+        ['file', { 'Locket.app': 'file', Applications: '/Applications' }, 'dmg'],
         ['missing', { Applications: '/Applications' }, 'dmg'],
-        ['extra', { 'Load Secrets.app': 'dir', Applications: '/Applications', '.background': 'dir' }, 'dmg'],
-        ['no-applications', { 'Load Secrets.app': 'dir' }, 'dmg'],
-        ['applications-elsewhere', { 'Load Secrets.app': 'dir', Applications: '/tmp' }, 'dmg'],
-        ['applications-dir', { 'Load Secrets.app': 'dir', Applications: 'dir' }, 'dmg'],
-        ['zip-link', { 'Load Secrets.app': path.join(dir, 'elsewhere.app') }, 'zip'],
-        ['zip-applications', { 'Load Secrets.app': 'dir', Applications: '/Applications' }, 'zip'],
-        ['zip-macosx', { 'Load Secrets.app': 'dir', __MACOSX: 'dir' }, 'zip'],
+        ['extra', { 'Locket.app': 'dir', Applications: '/Applications', '.background': 'dir' }, 'dmg'],
+        ['no-applications', { 'Locket.app': 'dir' }, 'dmg'],
+        ['applications-elsewhere', { 'Locket.app': 'dir', Applications: '/tmp' }, 'dmg'],
+        ['applications-dir', { 'Locket.app': 'dir', Applications: 'dir' }, 'dmg'],
+        ['zip-link', { 'Locket.app': path.join(dir, 'elsewhere.app') }, 'zip'],
+        ['zip-applications', { 'Locket.app': 'dir', Applications: '/Applications' }, 'zip'],
+        ['zip-macosx', { 'Locket.app': 'dir', __MACOSX: 'dir' }, 'zip'],
       ] as const) {
         expect(archiveRootFailures(make(name, entries), kind), name).not.toEqual([])
       }
@@ -408,10 +408,10 @@ describe('packaging files', () => {
       .toContain('static let disableCompileCache = "NODE_DISABLE_COMPILE_CACHE=1"')
   })
 
-  it('the cask: the app, the secrets binary inside it, auto_updates, macOS 13+, no zap of the vault', () => {
-    const cask = fs.readFileSync(path.resolve('packaging', 'homebrew', 'load-secrets.rb'), 'utf8')
-    expect(cask).toMatch(/^\s*app "Load Secrets\.app"$/m)
-    expect(cask).toMatch(/^\s*binary "#\{appdir\}\/Load Secrets\.app\/Contents\/Resources\/bin\/secrets"$/m)
+  it('the cask: the app, the locket binary inside it, auto_updates, macOS 13+, no zap of the vault', () => {
+    const cask = fs.readFileSync(path.resolve('packaging', 'homebrew', 'locket.rb'), 'utf8')
+    expect(cask).toMatch(/^\s*app "Locket\.app"$/m)
+    expect(cask).toMatch(/^\s*binary "#\{appdir\}\/Locket\.app\/Contents\/Resources\/bin\/locket"$/m)
     expect(cask).toMatch(/^\s*auto_updates true$/m)
     expect(cask).toMatch(/^\s*depends_on macos: ">= :ventura"$/m)
     expect(cask).not.toMatch(/^\s*zap /m)

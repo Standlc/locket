@@ -16,7 +16,7 @@ function App() {
   const [status, setStatus] = useState('')
   const [pushes, setPushes] = useState(0)
 
-  // Native -> JS pushes (e.g. a second `secrets` invocation selected another project).
+  // Native -> JS pushes (e.g. a second `locket` invocation selected another project).
   useEffect(() => bridge.onPush(msg => {
     setPushes(n => n + 1)
     if (msg && msg.type === 'select') {

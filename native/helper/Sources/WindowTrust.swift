@@ -6,9 +6,9 @@ import Security
 /// of `se-agree`'s `window_auth`. It attests running code, never a client label or an executable's current bytes:
 ///
 /// - The candidate comes only from the helper's own real path (Installation.swift); requests never supply an
-///   executable or a requirement. Release: `BUNDLE/Contents/MacOS/Load Secrets`, identifier `com.load-secrets.app`.
-///   The dev build: `<repo>/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS/Electron`, identifier
-///   `com.load-secrets.app.dev`. The process's executable (proc_pidpath, real path) must be the candidate.
+///   executable or a requirement. Release: `BUNDLE/Contents/MacOS/Locket`, identifier `com.locket.app`.
+///   The dev build: `<repo>/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron`, identifier
+///   `com.locket.app.dev`. The process's executable (proc_pidpath, real path) must be the candidate.
 /// - Its complete kernel argv must be one the app runs with (permitted): release `[exe]`, then optionally `--home ABS`
 ///   and a `-psn_` serial, each at most once; dev exactly `[exe, <repo>/.tmp-dist/electron-dev/build (by real path),
 ///   --home ABS]` plus optionally `--dev-url http://127.0.0.1:PORT/dev.html`. Every other argument (every Chromium
@@ -24,7 +24,7 @@ import Security
 ///   same requirement with every sealed resource (CodeSigning.staticFlags); it is valid again after that.
 /// - Dev only (§8.2): the dev flavour built without TEAM has no Team ID to check, so its dev candidate is pinned
 ///   instead to the ad hoc dev app's CDHash that build.sh read from the app it found (SigningTeam.devWindowCDHash):
-///   `identifier "com.load-secrets.app.dev" and cdhash H"PIN"`, entitlements exactly CodeSigning.devAdhocEntitlements
+///   `identifier "com.locket.app.dev" and cdhash H"PIN"`, entitlements exactly CodeSigning.devAdhocEntitlements
 ///   (allow-jit and disable-library-validation), and every other rule above unchanged. With TEAM the pin is ignored;
 ///   the release flavour has no pin path at all. A helper with neither TEAM nor a pin attests nothing.
 /// - The process tuple (pid, pidversion, uniqueid, start, uid, not a zombie) and its executable path are checked

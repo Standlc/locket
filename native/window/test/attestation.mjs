@@ -8,9 +8,9 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process'
 
 const [root, work] = process.argv.slice(2)
 if (!root || !work) throw new Error('usage: attestation.mjs <repo> <temporary directory>')
-const helper = path.join(root, 'native/helper/bin/load-secrets-helper')
-const appName = 'Load Secrets.app'
-const relativeExe = 'Contents/MacOS/load-secrets-window'
+const helper = path.join(root, 'native/helper/bin/locket-helper')
+const appName = 'Locket.app'
+const relativeExe = 'Contents/MacOS/locket-window'
 const dev = path.join(root, 'native/window/bin', appName)
 const release = arch => path.join(root, 'packages/darwin-' + arch + '/app', appName)
 let sequence = 0, failures = 0
@@ -70,7 +70,7 @@ async function probe({ app = dev, helperPath = helper, flags = [], mode = 'serve
     if (node) {
       child = spawn(process.execPath, ['-e', `const s=require('node:net').connect(process.argv[1]);s.on('connect',()=>s.write(JSON.stringify({v:2,type:'window_session',caller:{client:'window',gui:true}})+String.fromCharCode(10)));s.on('error',()=>{});`, socketPath], { stdio: ['ignore', 'ignore', 'pipe'] })
     } else {
-      child = spawn(path.join(app, relativeExe), [mode, '--home', home, '--offscreen', ...flags], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, LOAD_SECRETS_HELPER: 'none' } })
+      child = spawn(path.join(app, relativeExe), [mode, '--home', home, '--offscreen', ...flags], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, LOCKET_HELPER: 'none' } })
     }
     children.add(child)
     child.stderr.on('data', d => stderr += d)
@@ -116,7 +116,7 @@ try {
   // asks for status; production applications cannot select an alternate origin at all.
   const web = http.createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' })
-    res.end('<script>window.webkit.messageHandlers.secrets.postMessage({call:"window_session",action:"status"});</script>')
+    res.end('<script>window.webkit.messageHandlers.locket.postMessage({call:"window_session",action:"status"});</script>')
   })
   await new Promise(resolve => web.listen(0, '127.0.0.1', resolve))
   try {
@@ -128,7 +128,7 @@ try {
   // Work only on copied bundles/helper in a disposable installation. Keep a process with a different running
   // signature alive, restore the authentic executable on disk, then attest: the dynamic code must still fail.
   const layout = path.join(work, 'installation')
-  const copiedHelper = path.join(layout, 'native/helper/bin/load-secrets-helper')
+  const copiedHelper = path.join(layout, 'native/helper/bin/locket-helper')
   const copiedApp = path.join(layout, 'native/window/bin', appName)
   fs.mkdirSync(path.dirname(copiedHelper), { recursive: true })
   fs.mkdirSync(path.dirname(copiedApp), { recursive: true })
@@ -144,7 +144,7 @@ try {
     app: copiedRelease, helperPath: copiedHelper,
     beforePeer() { fs.appendFileSync(path.join(copiedRelease, 'Contents/Resources/web/app.js'), '\n/* modified after page load */\n') },
   }, false)
-  execFileSync('codesign', ['--force', '--sign', '-', '--identifier', 'com.load-secrets.window.rogue', '--options', 'runtime', copiedApp], { stdio: 'pipe' })
+  execFileSync('codesign', ['--force', '--sign', '-', '--identifier', 'com.locket.window.rogue', '--options', 'runtime', copiedApp], { stdio: 'pipe' })
   await expect('different-running-code-restored-disk', {
     app: copiedApp, helperPath: copiedHelper,
     beforePeer() {

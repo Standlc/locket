@@ -23,7 +23,7 @@ enum Log {
     }
 
     static func diag(_ text: String) {
-        FileHandle.standardError.write(Data(("load-secrets-window: " + text + "\n").utf8))
+        FileHandle.standardError.write(Data(("locket-window: " + text + "\n").utf8))
     }
 
     /// JSON-safe copy of whatever WebKit handed back (NSNumber, NSString, NSDictionary, NSArray, NSNull).

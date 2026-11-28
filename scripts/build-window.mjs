@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Bundle the window UI (src/window/ui) into index.html + app.js + app.css for the Swift `Load Secrets.app`
+// Bundle the window UI (src/window/ui) into index.html + app.js + app.css for the Swift `Locket.app`
 // (ARCHITECTURE §15.1). native/window/build.sh copies the output into Contents/Resources/web/. The Electron app
 // builds the same page with scripts/build-app-code.mjs (docs/electron-app.md §8.1).
 //

@@ -45,7 +45,7 @@ struct Options {
         if let m = positional.first { o.mode = m }
         o.rest = Array(positional.dropFirst())
         // Never default to the real state directory: the spike needs an explicit home.
-        if o.home == nil, let env = ProcessInfo.processInfo.environment["LOAD_SECRETS_HOME"], !env.isEmpty { o.home = env }
+        if o.home == nil, let env = ProcessInfo.processInfo.environment["LOCKET_HOME"], !env.isEmpty { o.home = env }
         return o
     }
 

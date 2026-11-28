@@ -28,6 +28,7 @@
 import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
+import { vaultHomeLocations } from '../../paths.js'
 import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContents, WebFrameMain } from 'electron'
 import type {
   AgentFailure, AgentLink, AgentResult, ApprovalUi, BridgeApi, BuildKind, Logger, Presenter, StatePaths, WindowSelection,
@@ -68,8 +69,8 @@ const SHUTDOWN_TIMEOUT_MS = 3_000
 
 const ONLY_OWN_PAGE = "only the window's own page may call the host"
 const STALE = 'the page is no longer current'
-const LOCKED_EDIT = 'Unlock Load Secrets to edit your vault.'
-const LOCKED_IMPORT = 'Unlock Load Secrets to import secrets.'
+const LOCKED_EDIT = 'Unlock Locket to edit your vault.'
+const LOCKED_IMPORT = 'Unlock Locket to import secrets.'
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
 const KNOWN_CALLS: ReadonlySet<string> = new Set([
@@ -103,7 +104,7 @@ function unlockedIn(reply: Reply): boolean {
   return reply['ok'] === true && isObject(session) && session['unlocked'] === true
 }
 
-/** The default vault home of this user (paths.ts homeDir without LOAD_SECRETS_HOME), by $HOME and by the user database. */
+/** The default vault home of this user (paths.ts homeDir without LOCKET_HOME), by $HOME and by the user database. */
 function defaultHomes(): string[] {
   const homes = [os.homedir()]
   try {
@@ -111,7 +112,7 @@ function defaultHomes(): string[] {
   } catch {
     // no user database entry: $HOME alone
   }
-  return [...new Set(homes.filter(h => path.isAbsolute(h)).map(h => path.join(h, 'Library', 'Application Support', 'load-secrets')))]
+  return [...new Set(homes.filter(h => path.isAbsolute(h)).flatMap(vaultHomeLocations))]
 }
 
 export class Bridge implements BridgeApi {

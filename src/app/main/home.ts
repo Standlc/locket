@@ -2,8 +2,8 @@
  * The home the app serves (0.4 HomePaths in Options.swift) and Electron's userData inside it (docs/electron-app.md
  * §7.2). No `electron` import: unit-tested under vitest.
  *
- * - The default home is `~/Library/Application Support/load-secrets`, `~` being $HOME when it is absolute, else the
- *   user's home directory (as Node's os.homedir() and the CLI read it). LOAD_SECRETS_HOME is not consulted: the app
+ * - The default home is `~/Library/Application Support/locket`, `~` being $HOME when it is absolute, else the
+ *   user's home directory (as Node's os.homedir() and the CLI read it). LOCKET_HOME is not consulted: the app
  *   takes its home from --home only.
  * - isDefaultHome compares canonical paths (0.4 compared realpath(3) results): realpath(3) of the path as given, which
  *   gives the on-disk case (Node's JS realpath keeps the typed case) and resolves a link before the `..` after it, as
@@ -23,18 +23,20 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { defaultVaultHome, vaultHomeLocations } from '../../paths.js'
 
 export class HomeError extends Error {}
 
 /** sun_path is 104 bytes on macOS, NUL included. */
 export const MAX_SOCKET_PATH = 103
 
-const DEFAULT_HOME_IN = ['Library', 'Application Support', 'load-secrets'] as const
+function userHome(): string {
+  const env = process.env['HOME'] ?? ''
+  return env.startsWith('/') ? env : os.userInfo().homedir
+}
 
 export function defaultHome(): string {
-  const env = process.env['HOME'] ?? ''
-  const home = env.startsWith('/') ? env : os.userInfo().homedir
-  return path.join(home, ...DEFAULT_HOME_IN)
+  return defaultVaultHome(userHome())
 }
 
 /** The kernel's limit on links followed in one lookup (MAXSYMLINKS). */
@@ -87,14 +89,14 @@ export function samePath(a: string, b: string): boolean {
 
 /** The default home, under $HOME or under the user's home directory from the user database (when there is one). */
 export function isDefaultHome(home: string): boolean {
-  if (samePath(home, defaultHome())) return true
+  if (vaultHomeLocations(userHome()).some(p => samePath(home, p))) return true
   let userDb: string
   try {
     userDb = os.userInfo().homedir
   } catch {
     return false
   }
-  return userDb.startsWith('/') && samePath(home, path.join(userDb, ...DEFAULT_HOME_IN))
+  return userDb.startsWith('/') && vaultHomeLocations(userDb).some(p => samePath(home, p))
 }
 
 function uid(): number {

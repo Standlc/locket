@@ -68,7 +68,7 @@ export function ProjectSettings({ project, projects, busy, actions, onClose }: {
 
         {showDefaultEnvironment && <section className="settings-section">
           <h3 className="section-heading"><label htmlFor="settings-default-env">Default environment</label></h3>
-          <p className="section-description" id="settings-default-description">Used by <code>secrets run</code> when you don’t pass <code>--env</code>.</p>
+          <p className="section-description" id="settings-default-description">Used by <code>locket run</code> when you don’t pass <code>--env</code>.</p>
           <Select value={project.default_env ?? ':none:'} disabled={busy} onValueChange={value => {
               const env = value === ':none:' ? null : value
               void actions.request({ type: 'env_default', project: { id }, env })

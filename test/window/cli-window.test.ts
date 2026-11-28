@@ -1,5 +1,5 @@
 /**
- * Integration: bare `secrets` and `secrets window` (src/cli/commands/window.ts) through the REAL src/window/launch.ts
+ * Integration: bare `locket` and `locket window` (src/cli/commands/window.ts) through the REAL src/window/launch.ts
  * (resolveWindow over a temporary checkout holding the dev app, launchWindowWith, sendShow), with only `open` and the
  * agent start replaced, and a fake host on <home>/window.sock. The real `agentCommand()` is what the host receives.
  * Nothing here runs /usr/bin/open, starts an agent or shows a window.
@@ -15,9 +15,9 @@ import { agentCommand } from '../../src/cli/context.js'
 import { launchWindowWith, resolveWindow, WINDOW_DEV_BUNDLE_ID, type LaunchDeps } from '../../src/window/launch.js'
 import { IN_API, IN_NEW, cleanupHomes, fake, startCapture, stderr, stopCapture } from '../helpers/cli.js'
 
-/** A checkout with the dev app (§8.2): <repo>/src/window/launch.ts, .tmp-dist/electron-dev/{Load Secrets Dev.app,build}. */
+/** A checkout with the dev app (§8.2): <repo>/src/window/launch.ts, .tmp-dist/electron-dev/{Locket Dev.app,build}. */
 const REPO = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-co-')))
-const DEV_BUNDLE = path.join(REPO, '.tmp-dist', 'electron-dev', 'Load Secrets Dev.app')
+const DEV_BUNDLE = path.join(REPO, '.tmp-dist', 'electron-dev', 'Locket Dev.app')
 const DEV_BUILD = path.join(REPO, '.tmp-dist', 'electron-dev', 'build')
 fs.mkdirSync(path.join(DEV_BUNDLE, 'Contents', 'MacOS'), { recursive: true })
 fs.mkdirSync(DEV_BUILD, { recursive: true })
@@ -52,7 +52,7 @@ function fakeHost(home: string): Promise<{ shows: WindowShow[] }> {
   return new Promise(resolve => server.listen(path.join(home, 'window.sock'), () => resolve(host)))
 }
 
-/** The real resolution with the native switch on (the suite runs with LOAD_SECRETS_HELPER=none). */
+/** The real resolution with the native switch on (the suite runs with LOCKET_HELPER=none). */
 const realResolve = () => resolveWindow({}, LAUNCH_URL)
 
 function launchDeps(home: string, onOpen: (args: string[]) => Promise<void>): LaunchDeps & { opened: string[][]; agents: string[] } {
@@ -68,12 +68,12 @@ function launchDeps(home: string, onOpen: (args: string[]) => Promise<void>): La
   }
 }
 
-describe.skipIf(process.platform !== 'darwin')('secrets → the real launch.ts (fake open, fake host)', () => {
+describe.skipIf(process.platform !== 'darwin')('locket → the real launch.ts (fake open, fake host)', () => {
   it('windowAvailable() finds the dev app of the checkout under the dev bundle id, with its build directory', () => {
     expect(realResolve()).toEqual({ ok: true, bundle: { path: DEV_BUNDLE, dev: true, bundleId: WINDOW_DEV_BUNDLE_ID, args: [DEV_BUILD] } })
   })
 
-  it('bare secrets in a repo with no project: no host yet → the agent, open -n -a <app> --args <build> --home, then the show', async () => {
+  it('bare locket in a repo with no project: no host yet → the agent, open -n -a <app> --args <build> --home, then the show', async () => {
     const f = fake({ stdoutTty: true, caller: IN_NEW })
     let host: { shows: WindowShow[] } | null = null
     const d = launchDeps(f.home, async () => { host = await fakeHost(f.home) })
@@ -95,7 +95,7 @@ describe.skipIf(process.platform !== 'darwin')('secrets → the real launch.ts (
     expect(stderr()).toBe('')
   })
 
-  it('secrets window with a host running: the show selects the project, no open for a non-default home (focused)', async () => {
+  it('locket window with a host running: the show selects the project, no open for a non-default home (focused)', async () => {
     const f = fake({ caller: IN_API })
     const host = await fakeHost(f.home)
     const d = launchDeps(f.home, async () => undefined)
@@ -105,12 +105,12 @@ describe.skipIf(process.platform !== 'darwin')('secrets → the real launch.ts (
     expect(d.agents).toEqual([])
   })
 
-  it('secrets window when the host never comes up: io "the load-secrets window did not start (…)", exit 1', async () => {
+  it('locket window when the host never comes up: io "the Locket window did not start (…)", exit 1', async () => {
     const f = fake({ caller: IN_API })
     const d = launchDeps(f.home, async () => undefined)
     d.startWaitMs = 300
     expect(await f.run(['window'], { windowAvailable: realResolve, agentCommand, launchWindow: l => launchWindowWith(l, d) })).toBe(1)
-    expect(stderr()).toMatch(/the load-secrets window did not start \(no answer on .+window\.sock within 1 s\)/)
+    expect(stderr()).toMatch(/the Locket window did not start \(no answer on .+window\.sock within 1 s\)/)
     expect(d.opened).toHaveLength(1)
   })
 })

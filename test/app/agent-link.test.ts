@@ -96,10 +96,10 @@ describe('framing', () => {
     mode = 'notype'
     expect(await l.send({ type: 'status' }, 2_000)).toEqual(unreadable)
     mode = 'close'
-    expect(await l.send({ type: 'status' }, 2_000)).toEqual({ ok: false, failure: { code: 'agent_unavailable', message: 'the agent stopped while handling the request', hints: ['secrets doctor'] } })
+    expect(await l.send({ type: 'status' }, 2_000)).toEqual({ ok: false, failure: { code: 'agent_unavailable', message: 'the agent stopped while handling the request', hints: ['locket doctor'] } })
     mode = 'silent'
     const t0 = Date.now()
-    expect(await l.send({ type: 'status' }, 300)).toEqual({ ok: false, failure: { code: 'agent_unavailable', message: 'the agent did not answer within 1 s', hints: ['secrets doctor'] } })
+    expect(await l.send({ type: 'status' }, 300)).toEqual({ ok: false, failure: { code: 'agent_unavailable', message: 'the agent did not answer within 1 s', hints: ['locket doctor'] } })
     expect(Date.now() - t0).toBeLessThan(2_000)
     const long = createAgentLink({ paths: pathsFor(dir + '/' + 'x'.repeat(100)), build: 'test', log: new FakeLog(), state: new FakeState(), execPath: '/x', spawn: () => null })
     expect(await long.send({ type: 'status' }, 1_000)).toMatchObject({ ok: false, failure: { message: 'the agent stopped while handling the request' } })
@@ -122,7 +122,7 @@ describe('up and down', () => {
     const states: string[] = []
     l.onState(s => states.push(s))
     const down = await l.send({ type: 'status' }, 1_000)
-    expect(down).toEqual({ ok: false, failure: { code: 'agent_unavailable', message: 'the agent is not running; start it once from a terminal: secrets window', hints: ['secrets window'] } })
+    expect(down).toEqual({ ok: false, failure: { code: 'agent_unavailable', message: 'the agent is not running; start it once from a terminal: locket window', hints: ['locket window'] } })
     await l.send({ type: 'status' }, 1_000)
     expect(states).toEqual(['down'])
     expect(spawn).not.toHaveBeenCalled()
@@ -136,7 +136,7 @@ describe('up and down', () => {
 
   it('release builds outside a bundle do not start anything and say so', async () => {
     const { link: l, spawn } = link(dir, { build: 'release' })
-    expect(await l.send({ type: 'status' }, 1_000)).toEqual({ ok: false, failure: { code: 'agent_unavailable', message: 'the agent is not running and this app cannot start it', hints: ['secrets doctor'] } })
+    expect(await l.send({ type: 'status' }, 1_000)).toEqual({ ok: false, failure: { code: 'agent_unavailable', message: 'the agent is not running and this app cannot start it', hints: ['locket doctor'] } })
     expect(spawn).not.toHaveBeenCalled()
   })
 })
@@ -158,7 +158,7 @@ describe('starting the agent', () => {
     vi.stubEnv('NODE_OPTIONS', '--no-warnings')
     vi.stubEnv('DYLD_TEST_MARKER', '1')
     vi.stubEnv('SECRET_IN_HOST_ENV', 'do-not-pass')
-    vi.stubEnv('LOAD_SECRETS_HELPER', 'none')
+    vi.stubEnv('LOCKET_HELPER', 'none')
     const r = devRepo()
     const socket = pathsFor(dir).socket
     const { link: l, state, spawn, log } = link(dir, { execPath: r.exe, timing: { startWindowMs: 2_000, retryMs: 20 } })
@@ -173,10 +173,10 @@ describe('starting the agent', () => {
     const [argv, env, logPath] = spawn.mock.calls[0] as [string[], Record<string, string>, string]
     expect(argv).toEqual([process.execPath, r.entry])
     expect(logPath).toBe(pathsFor(dir).agentLog)
-    expect(env['LOAD_SECRETS_HOME']).toBe(dir)
-    expect(env['LOAD_SECRETS_AGENT_ORIGIN']).toBe('gui')
-    expect(env['LOAD_SECRETS_HELPER']).toBe('none')
-    expect(Object.keys(env).filter(k => !/^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_[A-Z_]+|LOAD_SECRETS_HOME|LOAD_SECRETS_AGENT_ORIGIN|LOAD_SECRETS_HELPER)$/.test(k))).toEqual([])
+    expect(env['LOCKET_HOME']).toBe(dir)
+    expect(env['LOCKET_AGENT_ORIGIN']).toBe('gui')
+    expect(env['LOCKET_HELPER']).toBe('none')
+    expect(Object.keys(env).filter(k => !/^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_[A-Z_]+|LOCKET_HOME|LOCKET_AGENT_ORIGIN|LOCKET_HELPER)$/.test(k))).toEqual([])
     expect(log.lines.find(x => x.includes('agent_started'))).toContain('"argc":2')
     expect(l.startsAttempted).toBe(1)
   })
@@ -199,7 +199,7 @@ describe('starting the agent', () => {
     spawn.mockImplementation(() => 4242)
     const [a, b] = await Promise.all([l.send({ type: 'status' }, 1_000), l.send({ type: 'list' }, 1_000)])
     expect(spawn).toHaveBeenCalledTimes(1)
-    const didNotStart = { ok: false, failure: { code: 'agent_unavailable', message: 'the agent did not start', hints: [`tail -n 40 '${pathsFor(dir).agentLog}'`, 'secrets doctor'] } }
+    const didNotStart = { ok: false, failure: { code: 'agent_unavailable', message: 'the agent did not start', hints: [`tail -n 40 '${pathsFor(dir).agentLog}'`, 'locket doctor'] } }
     expect(a).toEqual(didNotStart)
     expect(b).toEqual(didNotStart)
     await l.send({ type: 'status' }, 1_000)
@@ -223,9 +223,9 @@ describe('starting the agent', () => {
 describe('the start rules', () => {
   it('derives the repository only from the two development executables', () => {
     expect(devRepoOf('/r/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron')).toBe('/r')
-    expect(devRepoOf('/r/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS/Electron')).toBe('/r')
-    for (const p of ['/Applications/Load Secrets.app/Contents/MacOS/Load Secrets', '/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron',
-      'r/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', '/r/native/window/bin/Load Secrets.app/Contents/MacOS/Load Secrets']) {
+    expect(devRepoOf('/r/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron')).toBe('/r')
+    for (const p of ['/Applications/Locket.app/Contents/MacOS/Locket', '/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron',
+      'r/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', '/r/native/window/bin/Locket.app/Contents/MacOS/Locket']) {
       expect(devRepoOf(p), p).toBeNull()
     }
   })
@@ -248,7 +248,7 @@ describe('the start rules', () => {
       [],
     ]
     for (const c of refused) expect(decideDev(c, e).kind, JSON.stringify(c)).toBe('refuse')
-    expect(decideDev([node, r.entry], null)).toEqual({ kind: 'refuse', why: 'this window is not inside a load-secrets installation' })
+    expect(decideDev([node, r.entry], null)).toEqual({ kind: 'refuse', why: 'this window is not inside a Locket installation' })
     expect(decideDev([node, r.entry], e)).toEqual({ kind: 'run', argv: [node, fs.realpathSync(r.entry)] })
     expect(decideDev([node, '--import', pathToFileURL(r.loader).href, r.ts], e)).toEqual({ kind: 'run', argv: [node, '--import', r.loader, r.ts] })
     expect(decideDev([node, '--import', r.loader, r.ts], e).kind).toBe('run')
@@ -260,8 +260,8 @@ describe('the start rules', () => {
   })
 
   it('release: the bundle\'s own Node and agent entry, never a saved command', () => {
-    const bundle = path.join(dir, 'Load Secrets.app')
-    const exe = path.join(bundle, 'Contents', 'MacOS', 'Load Secrets')
+    const bundle = path.join(dir, 'Locket.app')
+    const exe = path.join(bundle, 'Contents', 'MacOS', 'Locket')
     const node = path.join(bundle, 'Contents', 'Helpers', 'node')
     const entry = path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'agent', 'main.js')
     for (const f of [exe, node, entry]) {
@@ -271,7 +271,7 @@ describe('the start rules', () => {
     expect(decideRelease(exe)).toEqual({ kind: 'refuse', why: 'the bundle has no agent to start' })
     fs.chmodSync(node, 0o755)
     expect(decide('release', exe, ['/usr/bin/evil'])).toEqual({ kind: 'run', argv: [node, entry] })
-    expect(decideRelease(path.join(dir, 'Other.app', 'Contents', 'MacOS', 'Load Secrets')).kind).toBe('refuse')
+    expect(decideRelease(path.join(dir, 'Other.app', 'Contents', 'MacOS', 'Locket')).kind).toBe('refuse')
     expect(decideRelease(null).kind).toBe('refuse')
     const r = devRepo()
     expect(decide('release', r.exe, [process.execPath, r.entry]).kind).toBe('refuse')
@@ -284,13 +284,13 @@ describe('the start rules', () => {
     for (const s of ['file://evil/a.mjs', 'a/b.mjs', 'data:text/javascript,1', 'file:///a%2Fb']) expect(loaderPath(s), s).toBeNull()
   })
 
-  it('agentEnvironment: helperEnv plus the agent\'s variables, LOAD_SECRETS_HELPER only when none', () => {
+  it('agentEnvironment: helperEnv plus the agent\'s variables, LOCKET_HELPER only when none', () => {
     vi.stubEnv('NODE_OPTIONS', '--inspect')
-    vi.stubEnv('LOAD_SECRETS_HELPER', '/evil/helper')
+    vi.stubEnv('LOCKET_HELPER', '/evil/helper')
     const env = agentEnvironment('/h')
     expect(env['NODE_OPTIONS']).toBeUndefined()
-    expect(env['LOAD_SECRETS_HELPER']).toBeUndefined()
-    expect(env).toMatchObject({ LOAD_SECRETS_HOME: '/h', LOAD_SECRETS_AGENT_ORIGIN: 'gui' })
-    expect(agentEnvironment('/h', { LOAD_SECRETS_HELPER: 'none' })['LOAD_SECRETS_HELPER']).toBe('none')
+    expect(env['LOCKET_HELPER']).toBeUndefined()
+    expect(env).toMatchObject({ LOCKET_HOME: '/h', LOCKET_AGENT_ORIGIN: 'gui' })
+    expect(agentEnvironment('/h', { LOCKET_HELPER: 'none' })['LOCKET_HELPER']).toBe('none')
   })
 })

@@ -94,7 +94,7 @@ export interface CreateMissing {
 export interface CreateSuggestion { name: string; scope: ScopeRule }
 
 export type Request =
-  /** `whoami` (sent by `secrets doctor`): also read this connection's identity and answer `requester`. */
+  /** `whoami` (sent by `locket doctor`): also read this connection's identity and answer `requester`. */
   | { type: 'status'; v: typeof PROTOCOL_VERSION; whoami?: boolean }
   | { type: 'shutdown'; v: typeof PROTOCOL_VERSION }
   /** Freshly authenticate a native app edit session. Requires helper attestation; never authorized by caller flags. */
@@ -122,7 +122,7 @@ export type Request =
   /** Local checkout hint for the native import picker; metadata only, never a scope change. */
   | ({ type: 'project_directory'; project: { id: string } } & Base)
   /**
-   * Inject entries of (project, env). `token` = the client's SECRETS_TOKEN, sent only by `run`: then the token is the
+   * Inject entries of (project, env). `token` = the client's LOCKET_TOKEN, sent only by `run`: then the token is the
    * only authorization path (covered, or `error token_invalid` / `token_mismatch`; never needs_unlock), and absent
    * `project`/`env`/`only` default to the token's project, env and names. A named project (or the token's) loads from
    * any directory; without one, cwd resolves it.
@@ -162,7 +162,7 @@ export type Request =
   | ({ type: 'project_rename'; project: ProjectRef; to: string } & Base)
   /** Refused while it has entries unless `deleteEntries`. Revokes its grants and tokens. */
   | ({ type: 'project_remove'; project: ProjectRef; deleteEntries?: boolean } & Base)
-  /** `create.project` as for set (so `secrets env add staging` works in a fresh repo). */
+  /** `create.project` as for set (so `locket env add staging` works in a fresh repo). */
   | ({ type: 'env_add'; project?: ProjectRef; name: string; inject_as?: string; create?: Pick<CreateMissing, 'project'> } & Base)
   /** `inject_as: null` removes it. */
   | ({ type: 'env_update'; project?: ProjectRef; name: string; inject_as: string | null } & Base)
@@ -173,7 +173,7 @@ export type Request =
   /** `env: null` clears the default. */
   | ({ type: 'env_default'; project?: ProjectRef; env: string | null } & Base)
   /**
-   * `secrets request`: blocks on the token panel (the Secure Enclave protector: Touch ID or the login password; 60 s).
+   * `locket request`: blocks on the token panel (the Secure Enclave protector: Touch ID or the login password; 60 s).
    * `env` is required. Every name must have an entry in (project, env). `duration` is the agent's wish; the user may
    * change it to anything up to MAX_TOKEN_MINUTES or "until this session exits", and untick names. Needs a verified
    * identity whose session root is an agent process found by executable, or (no agent) the requester's parent.
@@ -224,7 +224,7 @@ export interface EntrySummary {
   /** Present when the stored value is zero bytes long. */
   empty?: true
   /**
-   * What `secrets run` does with it (computed from the ciphertext length, never by decrypting): 'masked'; 'too_short'
+   * What `locket run` does with it (computed from the ciphertext length, never by decrypting): 'masked'; 'too_short'
    * (a value under MIN_MASK_BYTES: never masked).
    */
   masking: 'masked' | 'too_short'
@@ -439,7 +439,7 @@ export type WindowResponse = Extract<Response, { type: 'ok' | 'project' | 'list'
 export interface ImportFile { name: string; text: string }
 export interface ImportEntry { name: string; value: string }
 
-/** UI → native, through the script message handler with reply named `secrets` (WKScriptMessageHandlerWithReply). */
+/** UI → native, through the script message handler with reply named `locket` (WKScriptMessageHandlerWithReply). */
 export type BridgeCall =
   | { call: 'ready' }                                                   // reply: selection
   /** Native app authentication/status. No passphrase or reusable credential crosses this bridge. */
@@ -458,7 +458,7 @@ export type BridgeCall =
   /**
    * Save a user-entered UTF-8 value through the native host; reply: metadata response (`project`).
    * `project: {create}` saves the first secret of a draft project (the "Create project" entry), `createEnv` the first
-   * of a draft environment tab: one approval creates them together, as `secrets add` does.
+   * of a draft environment tab: one approval creates them together, as `locket add` does.
    */
   | {
       call: 'set_value'
@@ -488,10 +488,10 @@ export type BridgeReply =
   | { ok: false; error: { code: ErrorCode; message: string; hints: string[] } }
   | { ok: false; cancelled: true }
 
-/** native → UI, delivered with callAsyncJavaScript as `window.__secretsBridge.receive(event)` (queued until the UI subscribes). */
+/** native → UI, delivered with callAsyncJavaScript as `window.__locketBridge.receive(event)` (queued until the UI subscribes). */
 export type BridgeEvent =
   | { event: 'window_session'; session: WindowSessionState }
-  /** A second `secrets` invocation brought the window forward. */
+  /** A second `locket` invocation brought the window forward. */
   | { event: 'select'; selection: WindowSelection }
   /** A request of this window waits for the user in a panel or a native sheet. */
   | { event: 'approval'; state: 'waiting' | 'done' }

@@ -150,10 +150,10 @@ describe('resolution', () => {
     const byId = caught(() => findProject(all, { id: 'nope' }))
     expect(byId.code).toBe('not_found')
     expect(byId.message).toBe('no project with id nope')
-    expect(byId.hints).toEqual(['secrets project ls'])
+    expect(byId.hints).toEqual(['locket project ls'])
     const byName = caught(() => findProject(all, { name: 'billing' }))
     expect(byName.message).toBe('no project named billing\nprojects: api, deep, global, scratch, tools, web')
-    expect(byName.hints).toEqual(['secrets project ls'])
+    expect(byName.hints).toEqual(['locket project ls'])
     expect(caught(() => findProject([], { name: 'x' })).message).toBe('no project named x\nprojects: (none)')
   })
 
@@ -167,19 +167,19 @@ describe('resolution', () => {
     expect(e.code).toBe('no_project')
     expect(exitCodeFor(e.code)).toBe(3)
     expect(e.message).toBe('no project for ~/src/api/lib\nprojects: scratch (repo:dir:~/scratch/.git), web (repo:github.com/acme/web)')
-    expect(e.hints).toEqual(['secrets project add api  # scoped to this repo', 'secrets project ls'])
+    expect(e.hints).toEqual(['locket project add api  # scoped to this repo', 'locket project ls'])
     // The name the hint suggests is the one project_add would derive.
     expect(caught(() => selectProject([proj('api', repo('gitlab.com/x/api'))], ctx(`${HOME}/src/api`, API))).hints[0])
-      .toBe('secrets project add acme/api  # scoped to this repo')
+      .toBe('locket project add acme/api  # scoped to this repo')
   })
 
   it('selectProject none, outside a repo: project creation binds the folder pending Git initialization', () => {
     const e = caught(() => selectProject([web], ctx(`${HOME}/me/scratch`)))
     expect(e.message).toBe('no project for ~/me/scratch\nprojects: web (repo:github.com/acme/web)')
-    expect(e.hints).toEqual(['secrets project add scratch  # links when Git is initialized here', 'secrets project ls'])
+    expect(e.hints).toEqual(['locket project add scratch  # links when Git is initialized here', 'locket project ls'])
     expect(caught(() => selectProject([], ctx('/srv/my dir'))).hints).toEqual([
-      'secrets project add my-dir  # links when Git is initialized here',
-      'secrets project ls',
+      'locket project add my-dir  # links when Git is initialized here',
+      'locket project ls',
     ])
     expect(caught(() => selectProject([], ctx('/srv/x'))).message).toBe('no project for /srv/x\nprojects: (none)')
   })
@@ -189,7 +189,7 @@ describe('resolution', () => {
     const e = caught(() => selectProject([pending], ctx(`${HOME}/scratch`)))
     expect(e.code).toBe('no_project')
     expect(e.message).toContain('initialize Git here to connect scratch')
-    expect(e.hints).toEqual(['git init  # connects scratch', 'secrets ls --project scratch'])
+    expect(e.hints).toEqual(['git init  # connects scratch', 'locket ls --project scratch'])
     expect(selectProject([pending], ctx(`${HOME}/scratch`), { name: 'scratch' })).toBe(pending)
   })
 
@@ -200,7 +200,7 @@ describe('resolution', () => {
     expect(e.code).toBe('ambiguous')
     expect(exitCodeFor(e.code)).toBe(1)
     expect(e.message).toBe(`/w/x/y matches several projects equally:\n  a  repo:dir:~/src/api/.git\n  b  repo:${API.identity}`)
-    expect(e.hints).toEqual(['secrets ls --project a', 'secrets ls --project b'])
+    expect(e.hints).toEqual(['locket ls --project a', 'locket ls --project b'])
   })
 
   it('resolvedView', () => {

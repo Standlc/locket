@@ -164,8 +164,8 @@ describe('readVaultFile', () => {
   it('ENOENT → no_vault with the pinned message and hint', async () => {
     for (const read of [readVaultFile]) {
       const err = await expectSecretsErrorAsync(read(vaultPath), 'no_vault')
-      expect(err.message).toBe('no vault; run `secrets setup`')
-      expect(err.hints).toEqual(['secrets setup'])
+      expect(err.message).toBe('no vault; run `locket setup`')
+      expect(err.hints).toEqual(['locket setup'])
     }
   })
 
@@ -243,7 +243,7 @@ describe('§3 invariants: each one rejected on read', () => {
     ['5. environment twice in a project', f => { f.projects[1]!.environments.push({ name: 'prod' }) }],
     ['5. inject_as not NAME_RE', f => { f.projects[1]!.environments[0]!.inject_as = '1APP' }],
     ['5. inject_as is NESTED_MARKER', f => { f.projects[1]!.environments[0]!.inject_as = NESTED_MARKER }],
-    ['5. inject_as is TOKEN_ENV', f => { f.projects[1]!.environments[0]!.inject_as = TOKEN_ENV }],
+    ['5. inject_as is the format-2 reserved token name', f => { f.projects[1]!.environments[0]!.inject_as = 'SECRETS_TOKEN' }],
     ['6. default_env not an environment of the project', f => { f.projects[1]!.default_env = 'staging' }],
     ['7. entry in an environment the project lacks', f => { f.projects[0]!.entries[0]!.env = 'dev' }],
     ['7. (env, name) twice', f => { f.projects[0]!.entries[1]!.env = 'prod'; f.projects[0]!.entries[1]!.name = 'A' }],

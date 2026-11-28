@@ -19,9 +19,9 @@ import Security
 ///     release, `BUNDLE/Contents/Helpers/` → argv exactly `NODE BUNDLE/Contents/Resources/cli/dist/agent/main.js`,
 ///     argv[1] byte for byte (what the CLI and the app pass: a real path) and with no link on its path now; the
 ///     parent's executable (proc_pidpath, real path) is `BUNDLE/Contents/Helpers/node`; the running parent is valid
-///     against TEAM and `com.load-secrets.node` (CodeSigning.validGuest: CS_VALID, CS_RUNTIME, not CS_DEBUGGED,
+///     against TEAM and `com.locket.node` (CodeSigning.validGuest: CS_VALID, CS_RUNTIME, not CS_DEBUGGED,
 ///     entitlements exactly CodeSigning.nodeEntitlements); and BUNDLE on disk passes a strict static validation
-///     against TEAM and `com.load-secrets.app` (CodeSigning.staticFlags: every sealed resource, Resources/cli
+///     against TEAM and `com.locket.app` (CodeSigning.staticFlags: every sealed resource, Resources/cli
 ///     included). A helper built without TEAM refuses;
 ///     the dev build `<repo>/native/helper/bin/` (never in the release flavour) → `NODE <repo>/dist/agent/main.js`,
 ///     or `NODE --import LOADER <repo>/src/agent/main.ts` where LOADER (a path or a file: URL) is
@@ -54,7 +54,7 @@ enum LauncherCheck {
             return refuse("cannot read the helper's own path")
         }
         guard let installation = Installation.of(helper: helper) else {
-            return refuse("this helper is not inside a load-secrets installation (\(helper))")
+            return refuse("this helper is not inside a Locket installation (\(helper))")
         }
         var team: String?
         if case .release = installation {
@@ -112,7 +112,7 @@ enum LauncherCheck {
     /// nil when `argv` (complete, each bounded) is the agent command line of `installation`; else why not.
     static func commandLineProblem(_ argv: [String], installation: Installation) -> String? {
         let wrong = "the parent's command line is not `node <agent entry>`"
-        let other = "the parent does not run the load-secrets agent of this installation"
+        let other = "the parent does not run the locket agent of this installation"
         switch installation {
         case .release(let bundle):
             guard argv.count == 2 else { return wrong }

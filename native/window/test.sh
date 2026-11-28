@@ -1,5 +1,5 @@
 #!/bin/bash
-# Non-interactive checks for `Load Secrets.app` (ARCHITECTURE §15, §18 "window"), ported from native/spike-window/run.sh.
+# Non-interactive checks for `Locket.app` (ARCHITECTURE §15, §18 "window"), ported from native/spike-window/run.sh.
 #
 #   native/window/test.sh              build (build.sh), then every check
 #   native/window/test.sh --no-build   check the bundles build.sh last wrote
@@ -16,18 +16,18 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 SNAPS="$HERE/snapshots"
 WORK="$(cd "$(mktemp -d /tmp/lsXXXX)" && pwd -P)"   # short (AF_UNIX paths are limited to 104 bytes), real (/private/tmp)
 chmod 700 "$WORK"
-export LOAD_SECRETS_HELPER=none LOAD_SECRETS_HOME="$WORK/guard"
+export LOCKET_HELPER=none LOCKET_HOME="$WORK/guard"
 RESULTS="$WORK/results"
 : >"$RESULTS"
 touch "$WORK/started"
-APPN="Load Secrets.app"
-EXE_REL="Contents/MacOS/load-secrets-window"
+APPN="Locket.app"
+EXE_REL="Contents/MacOS/locket-window"
 DEV="$HERE/bin/$APPN"
 case "$(uname -m)" in arm64) PKG_ARCH=arm64 ;; *) PKG_ARCH=x64 ;; esac
 PKG="$ROOT/packages/darwin-$PKG_ARCH/app/$APPN"
 X64="$ROOT/packages/darwin-x64/app/$APPN"
 NODE="$(node -p 'require("fs").realpathSync(process.execPath)')"
-IDS="com.load-secrets.window com.load-secrets.window.dev"
+IDS="com.locket.window com.locket.window.dev"
 BG_PIDS=()
 
 say() { echo "$@"; }
@@ -106,13 +106,13 @@ for b in "$DEV" "$ROOT/packages/darwin-arm64/app/$APPN" "$ROOT/packages/darwin-x
   if [ ! -d "$b" ]; then failc "bundle.present $name" "missing (run build.sh)"; continue; fi
   codesign --verify --strict --deep "$b" 2>"$WORK/cs.err"; verdict "sign.verify-strict-deep $name" $? "$(codesign -dv "$b" 2>&1 | grep -E '^(Identifier|Signature)' | tr '\n' ' ')$(cat "$WORK/cs.err")"
   id="$(plutil -extract CFBundleIdentifier raw "$b/Contents/Info.plist")"
-  want=com.load-secrets.window; [ "$b" = "$DEV" ] && want=com.load-secrets.window.dev
-  [ "$id" = "$want" ] && [ "$(plutil -extract CFBundleName raw "$b/Contents/Info.plist")" = "Load Secrets" ] \
+  want=com.locket.window; [ "$b" = "$DEV" ] && want=com.locket.window.dev
+  [ "$id" = "$want" ] && [ "$(plutil -extract CFBundleName raw "$b/Contents/Info.plist")" = "Locket" ] \
     && [ "$(plutil -extract LSUIElement raw "$b/Contents/Info.plist")" = false ] && [ "$(plutil -extract CFBundleIconFile raw "$b/Contents/Info.plist")" = AppIcon ] \
     && [ "$(plutil -extract CFBundleShortVersionString raw "$b/Contents/Info.plist")" = "$(plutil -extract version raw "$ROOT/package.json")" ]
   verdict "bundle.info-plist $name" $? "id=$id LSUIElement=false icon=AppIcon version=$(plutil -extract CFBundleShortVersionString raw "$b/Contents/Info.plist")"
   files="$(cd "$b" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | tr '\n' ' ')"
-  [ "$files" = "Contents/Info.plist Contents/MacOS/load-secrets-window Contents/PkgInfo Contents/Resources/AppIcon.icns Contents/Resources/web/app.css Contents/Resources/web/app.js Contents/Resources/web/index.html Contents/_CodeSignature/CodeResources " ] \
+  [ "$files" = "Contents/Info.plist Contents/MacOS/locket-window Contents/PkgInfo Contents/Resources/AppIcon.icns Contents/Resources/web/app.css Contents/Resources/web/app.js Contents/Resources/web/index.html Contents/_CodeSignature/CodeResources " ] \
     && [ -z "$(find "$b" -type l)" ] && [ "$(stat -f %Lp "$b/$EXE_REL")" = 755 ]
   verdict "bundle.layout $name" $? "$files"
 done
@@ -127,7 +127,7 @@ node -e '
   for (const arch of ["arm64", "x64"]) {
     const block = src.split(`\x27${arch}\x27: {`)[1]?.split("},")[0] ?? "";
     const want = Object.fromEntries([...block.matchAll(/\x27([^\x27]+)\x27: \x27([0-9a-f]{64})\x27/g)].map(m => [m[1], m[2]]));
-    const app = path.join(root, "packages", "darwin-" + arch, "app", "Load Secrets.app");
+    const app = path.join(root, "packages", "darwin-" + arch, "app", "Locket.app");
     const walk = (d, r = "") => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(d, e.name), r + e.name + "/") : [r + e.name]);
     const files = walk(app).sort();
     if (JSON.stringify(files) !== JSON.stringify(Object.keys(want).sort())) bad.push(arch + ": file set");
@@ -164,7 +164,7 @@ else
   info x64 "skipped (no Rosetta, or already the host arch)"
 fi
 ident="$(grep '"pkg.host.webcontent"' "$WORK/pkg.jsonl")"
-[ "$(jget "$ident" detail.localizedName)" = "Load Secrets" ] && [ "$(jget "$ident" detail.bundleId)" = com.load-secrets.window ]
+[ "$(jget "$ident" detail.localizedName)" = "Locket" ] && [ "$(jget "$ident" detail.bundleId)" = com.locket.window ]
 verdict bundle.identity $? "localizedName=$(jget "$ident" detail.localizedName) bundleId=$(jget "$ident" detail.bundleId) (what the Dock, the menu bar and Cmd-Tab show)"
 
 # -------------------------------------------------------------------------------------------------- single instance
@@ -178,7 +178,7 @@ HOSTPID="$SERVE_PID"
 # A malformed session reply must take the same fail-closed path as every other agent response. Restore the
 # fixture immediately, even when the host call fails, so later polling and single-instance checks stay isolated.
 printf 'session-leak\n' >"$H/fake-mode"
-session_reply="$(sock "$H" '{"v":1,"type":"eval","js":"return await window.webkit.messageHandlers.secrets.postMessage({call:\"window_session\",action:\"status\"})"}')"
+session_reply="$(sock "$H" '{"v":1,"type":"eval","js":"return await window.webkit.messageHandlers.locket.postMessage({call:\"window_session\",action:\"status\"})"}')"
 printf 'normal\n' >"$H/fake-mode"
 node - "$session_reply" <<'NODE'
 const wire = process.argv[2];
@@ -196,10 +196,10 @@ verdict bridge.session-response-filter $? "$session_reply"
 verdict si.socket-permissions $? "window.sock $(stat -f %Lp "$H/window.sock") $(stat -f %Su "$H/window.sock"), home $(stat -f %Lp "$H")"
 lsof -nP -a -p "$HOSTPID" -i >"$WORK/lsof-i" 2>/dev/null; [ ! -s "$WORK/lsof-i" ]
 verdict si.no-network-port $? "lsof -i on the host: $(wc -l <"$WORK/lsof-i" | tr -d ' ') lines"
-r="$(sock "$H" '{"v":1,"type":"show","selection":{"kind":"project","projectId":"22222222-2222-4222-8222-222222222222"},"agentCommand":["'"$NODE"'","/opt/load-secrets/dist/agent/main.js"]}')"
+r="$(sock "$H" '{"v":1,"type":"show","selection":{"kind":"project","projectId":"22222222-2222-4222-8222-222222222222"},"agentCommand":["'"$NODE"'","/opt/locket/dist/agent/main.js"]}')"
 saved="$(cat "$H/window.json" 2>/dev/null)"
 [ "$(jget "$r" type)" = ok ] && [ "$(jget "$r" pid)" = "$HOSTPID" ] \
-  && [ "$(jget "$saved" agentCommand)" = '["'"$NODE"'","/opt/load-secrets/dist/agent/main.js"]' ] && [ "$(stat -f %Lp "$H/window.json")" = 600 ]
+  && [ "$(jget "$saved" agentCommand)" = '["'"$NODE"'","/opt/locket/dist/agent/main.js"]' ] && [ "$(stat -f %Lp "$H/window.json")" = 600 ]
 verdict si.show-saves-agent-command $? "reply $r; window.json $(stat -f %Lp "$H/window.json") $saved"
 sock "$H" '{"v":1,"type":"show","selection":{"kind":"create","name":"newthing","scope":{"kind":"repo","identity":"github.com/acme/newthing"}},"agentCommand":["'"$NODE"'","/x/main.js"]}' >/dev/null
 b1="$(sock "$H" '{"v":1,"type":"show","selection":{"kind":"project","projectId":"../x"},"agentCommand":["n","e"]}')"
@@ -219,8 +219,8 @@ st="$(sock "$H" '{"v":1,"type":"state"}')"
 [ "$acts" -ge 3 ] && [ "$called" = 0 ] && [ "$(jget "$st" appActive)" = false ] && [ "$(jget "$st" windowVisible)" = false ]
 verdict si.activation-logged-not-taken $? "$acts activations requested, $called performed; appActive=$(jget "$st" appActive) windowVisible=$(jget "$st" windowVisible)"
 # With HOME pointing into the work dir, "the default home" is a throwaway path: the real one is never named here.
-FH="$WORK/fakehome"; mkdir -p "$FH/Library/Application Support/load-secrets"; chmod 700 "$FH/Library/Application Support/load-secrets"
-( HOME="$FH" exec "$EXE" serve --home "$FH/Library/Application Support/load-secrets" --offscreen ) >"$WORK/defhome.out" 2>/dev/null &
+FH="$WORK/fakehome"; mkdir -p "$FH/Library/Application Support/locket"; chmod 700 "$FH/Library/Application Support/locket"
+( HOME="$FH" exec "$EXE" serve --home "$FH/Library/Application Support/locket" --offscreen ) >"$WORK/defhome.out" 2>/dev/null &
 DPID=$!; BG_PIDS+=("$DPID")
 if wait_for 5 sh -c "! kill -0 $DPID"; then wait "$DPID" 2>/dev/null; rc=$?; else kill -9 "$DPID" 2>/dev/null; rc=0; fi
 bad="$(head -1 "$WORK/defhome.out")"
@@ -255,16 +255,16 @@ cp "$HERE/test/fake-daemon.mjs" "$L/elsewhere/main.js"
 printf '{"type":"module"}\n' >"$L/package.json"
 printf 'export {}\n' >"$L/node_modules/tsx/dist/loader.mjs"
 printf 'export {}\n' >"$L/evil-loader.mjs"
-HELPER_BIN="$ROOT/native/helper/bin/load-secrets-helper"
-[ -x "$HELPER_BIN" ] && cp "$HELPER_BIN" "$L/native/helper/bin/load-secrets-helper"
+HELPER_BIN="$ROOT/native/helper/bin/locket-helper"
+[ -x "$HELPER_BIN" ] && cp "$HELPER_BIN" "$L/native/helper/bin/locket-helper"
 LEXE="$L/native/window/bin/$APPN/$EXE_REL"
 H2="$(newhome)"
 # The host's own environment carries NODE_OPTIONS, a DYLD_ variable and an unrelated secret: none may reach the agent.
-( cd / && exec env NODE_OPTIONS=--no-warnings DYLD_TEST_MARKER=1 SECRET_IN_HOST_ENV=do-not-pass LOAD_SECRETS_HELPER=none \
+( cd / && exec env NODE_OPTIONS=--no-warnings DYLD_TEST_MARKER=1 SECRET_IN_HOST_ENV=do-not-pass LOCKET_HELPER=none \
     "$LEXE" serve --home "$H2" --offscreen --test-hooks --snapshots "$SNAPS" ) >"$WORK/agent-serve.out" 2>&1 &
 BG_PIDS+=("$!"); LPID=$!
 wait_for 15 grep -q '"serving"' "$WORK/agent-serve.out"
-call_status() { sock "$1" '{"v":1,"type":"eval","js":"return JSON.stringify(await window.webkit.messageHandlers.secrets.postMessage({call:\"request\",body:{type:\"status\"}}))"}'; }
+call_status() { sock "$1" '{"v":1,"type":"eval","js":"return JSON.stringify(await window.webkit.messageHandlers.locket.postMessage({call:\"request\",body:{type:\"status\"}}))"}'; }
 for cmd in \
   '["'"$NODE"'","'"$L/elsewhere/main.js"'"]' \
   '["'"$NODE"'","'"$L/dist/agent/main.js"'","extra"]' \
@@ -276,7 +276,7 @@ for cmd in \
   sock "$H2" '{"v":1,"type":"show","selection":{"kind":"last"},"agentCommand":'"$cmd"'}' >/dev/null
   r="$(call_status "$H2")"
   res="$(jget "$r" result)"
-  [ ! -e "$H2/fake-agent-start.json" ] && [ "$(jget "$res" error.code)" = agent_unavailable ] && [ "$(jget "$res" error.hints)" = '["secrets window"]' ]
+  [ ! -e "$H2/fake-agent-start.json" ] && [ "$(jget "$res" error.code)" = agent_unavailable ] && [ "$(jget "$res" error.hints)" = '["locket window"]' ]
   verdict "agent.refuses $(echo "$cmd" | sed "s|$L|<repo>|g; s|$NODE|<node>|g")" $? "page got: $(jget "$res" error.message)"
 done
 st="$(sock "$H2" '{"v":1,"type":"state"}')"
@@ -290,10 +290,10 @@ start="$(cat "$H2/fake-agent-start.json" 2>/dev/null || echo '{}')"
 APID="$(jget "$start" pid)"; [ -n "$APID" ] && [ "$APID" != undefined ] && BG_PIDS+=("$APID")
 node -e '
   const s = JSON.parse(process.argv[1]), [node, entry, home, hostPid] = process.argv.slice(2);
-  const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_[A-Z_]+|LOAD_SECRETS_HOME|LOAD_SECRETS_AGENT_ORIGIN|LOAD_SECRETS_HELPER|__CF_USER_TEXT_ENCODING)$/;
+  const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_[A-Z_]+|LOCKET_HOME|LOCKET_AGENT_ORIGIN|LOCKET_HELPER|__CF_USER_TEXT_ENCODING)$/;
   const extra = Object.keys(s.env).filter(k => !allowed.test(k));
   const ok = JSON.stringify(s.argv) === JSON.stringify([node, entry]) && s.execArgv.length === 0 && extra.length === 0
-    && s.env.LOAD_SECRETS_HOME === home && s.env.LOAD_SECRETS_AGENT_ORIGIN === "gui" && s.env.LOAD_SECRETS_HELPER === "none"
+    && s.env.LOCKET_HOME === home && s.env.LOCKET_AGENT_ORIGIN === "gui" && s.env.LOCKET_HELPER === "none"
     && !("NODE_OPTIONS" in s.env) && !Object.keys(s.env).some(k => k.startsWith("DYLD_")) && s.cwd === "/" && String(s.ppid) === hostPid;
   console.log(JSON.stringify({ ok, argv: s.argv, envKeys: Object.keys(s.env).sort(), extra, cwd: s.cwd, ppid: s.ppid }));
   process.exit(ok ? 0 : 1)
@@ -302,11 +302,11 @@ verdict agent.started-as-node-entry-with-allow-listed-env $? "$(sed "s|$L|<repo>
 [ "$(jget "$res" ok)" = true ] && [ "$(jget "$res" response.type)" = status ]
 verdict agent.request-answered-after-start $? "the status that found no agent was answered once it started"
 [ "$(ps -o pgid= -p "$APID" | tr -d ' ')" = "$APID" ]; verdict agent.detached-own-session $? "agent pgid $(ps -o pgid= -p "$APID" | tr -d ' ') = its pid (setsid)"
-if [ -x "$L/native/helper/bin/load-secrets-helper" ]; then
+if [ -x "$L/native/helper/bin/locket-helper" ]; then
   [ "$(jget "$start" launcher.ok)" = true ]
   verdict agent.passes-the-helpers-launcher-check $? "launcher-check run by the started agent: $(jget "$start" launcher)"
 else
-  info agent.passes-the-helpers-launcher-check "skipped: native/helper/bin/load-secrets-helper is not built"
+  info agent.passes-the-helpers-launcher-check "skipped: native/helper/bin/locket-helper is not built"
 fi
 sock "$H2" '{"v":1,"type":"quit"}' >/dev/null; wait_for 5 test ! -S "$H2/window.sock"
 kill -0 "$APID" 2>/dev/null; verdict agent.outlives-the-window $? "the agent (pid $APID) still runs after the window quit"
@@ -324,19 +324,19 @@ wait_for 5 test -s "$H3/fake-agent-start.json"
 start="$(cat "$H3/fake-agent-start.json" 2>/dev/null || echo '{}')"
 APID="$(jget "$start" pid)"; [ -n "$APID" ] && [ "$APID" != undefined ] && BG_PIDS+=("$APID")
 [ "$(jget "$start" execArgv)" = '["--import","'"$L/node_modules/tsx/dist/loader.mjs"'"]' ] && [ "$(jget "$start" argv)" = '["'"$NODE"'","'"$L/src/agent/main.ts"'"]' ] \
-  && { [ ! -x "$L/native/helper/bin/load-secrets-helper" ] || [ "$(jget "$start" launcher.ok)" = true ]; }
+  && { [ ! -x "$L/native/helper/bin/locket-helper" ] || [ "$(jget "$start" launcher.ok)" = true ]; }
 verdict agent.dev-tsx-form-from-window-json $? "execArgv $(jget "$start" execArgv | sed "s|$L|<repo>|g"), launcher $(jget "$start" launcher)"
 sock "$H3" '{"v":1,"type":"quit"}' >/dev/null; wait_for 5 test ! -S "$H3/window.sock"
 kill "$APID" 2>/dev/null
 
 # A package bundle derives its agent from its own installation: <root>/dist/agent/main.js.
 P="$WORK/pkgroot"
-mkdir -p "$P/node_modules/@load-secrets/darwin-$PKG_ARCH/app" "$P/dist/agent"
-ditto "$PKG" "$P/node_modules/@load-secrets/darwin-$PKG_ARCH/app/$APPN"
+mkdir -p "$P/node_modules/@locket/darwin-$PKG_ARCH/app" "$P/dist/agent"
+ditto "$PKG" "$P/node_modules/@locket/darwin-$PKG_ARCH/app/$APPN"
 cp "$HERE/test/fake-daemon.mjs" "$P/dist/agent/main.js"; printf '{"type":"module"}\n' >"$P/package.json"
 H4="$(newhome)"
 printf '{"lastProjectId":null,"agentCommand":["%s","%s"]}\n' "$NODE" "$P/dist/agent/main.js" >"$H4/window.json"; chmod 600 "$H4/window.json"
-( cd / && exec "$P/node_modules/@load-secrets/darwin-$PKG_ARCH/app/$APPN/$EXE_REL" serve --home "$H4" --offscreen --test-hooks --snapshots "$WORK/snaps" ) >"$WORK/agent-pkg.out" 2>&1 &
+( cd / && exec "$P/node_modules/@locket/darwin-$PKG_ARCH/app/$APPN/$EXE_REL" serve --home "$H4" --offscreen --test-hooks --snapshots "$WORK/snaps" ) >"$WORK/agent-pkg.out" 2>&1 &
 BG_PIDS+=("$!")
 wait_for 15 grep -q '"serving"' "$WORK/agent-pkg.out"
 call_status "$H4" >/dev/null
@@ -357,7 +357,7 @@ mkdir -p "$NP/unpacked" && tar -xzf "$NP/$tgz" -C "$NP/unpacked"
 U="$NP/unpacked/package/app/$APPN"
 codesign --verify --strict --deep "$U" 2>"$NP/err"; v=$?
 ver="$("$U/$EXE_REL" version 2>/dev/null)"
-[ $v = 0 ] && [ "$(jget "$ver" bundleId)" = com.load-secrets.window ] && [ "$(stat -f %Lp "$U/$EXE_REL")" = 755 ]
+[ $v = 0 ] && [ "$(jget "$ver" bundleId)" = com.locket.window ] && [ "$(stat -f %Lp "$U/$EXE_REL")" = 755 ]
 verdict npm.pack-roundtrip $? "tarball $(stat -f %z "$NP/$tgz" 2>/dev/null) bytes; signature after unpack: $([ $v = 0 ] && echo valid || cat "$NP/err"); exec mode $(stat -f %Lp "$U/$EXE_REL")"
 
 # ----------------------------------------------------------------------------------------------- persistence, cleanup
@@ -371,11 +371,11 @@ done
 [ -z "$written" ]; verdict persistence.nothing-in-library $? "${written:-no WebKit data, cache, cookies, saved state or preferences for $IDS}"
 for p in "${BG_PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
 sleep 0.5
-left="$(pgrep -fl -- "$WORK/" ; pgrep -fl "load-secrets-window selftest")"
+left="$(pgrep -fl -- "$WORK/" ; pgrep -fl "locket-window selftest")"
 [ -z "$left" ]; verdict cleanup.no-leftover-processes $? "${left:-none}"
 
-crashes="$(find "$HOME/Library/Logs/DiagnosticReports" -name 'load-secrets-window*' -newer "$WORK/started" 2>/dev/null)"
-[ -z "$crashes" ]; verdict no-crash-reports $? "${crashes:-no load-secrets-window crash report written during this run}"
+crashes="$(find "$HOME/Library/Logs/DiagnosticReports" -name 'locket-window*' -newer "$WORK/started" 2>/dev/null)"
+[ -z "$crashes" ]; verdict no-crash-reports $? "${crashes:-no locket-window crash report written during this run}"
 
 p=$(grep -c '^PASS' "$RESULTS"); f=$(grep -c '^FAIL' "$RESULTS")
 say "== $p PASS, $f FAIL"

@@ -1,6 +1,6 @@
 import Foundation
 
-// load-secrets-helper: the native macOS side of load-secrets, helper protocol 2 (ARCHITECTURE §12; v1 basics in
+// locket-helper: the native macOS side of locket, helper protocol 2 (ARCHITECTURE §12; v1 basics in
 // docs/m2-design.md §3). One JSON object on stdin, one JSON line on stdout, exit 0 whenever a JSON line was written
 // (errors and denials too).
 
@@ -25,7 +25,7 @@ enum Subcommand: String {
     case debugTrust = "debug-trust"
 }
 
-let usage = "usage: load-secrets-helper <version|available|se-create|se-agree|test-agree|watch|copy|peer> < request.json"
+let usage = "usage: locket-helper <version|available|se-create|se-agree|test-agree|watch|copy|peer> < request.json"
 
 // A vanished reader must turn into a failed write, not a silent SIGPIPE death.
 signal(SIGPIPE, SIG_IGN)
@@ -49,7 +49,7 @@ case .seAgree:
     let launcher = LauncherCheck.run()
     if !launcher.ok {
         Output.finish(HelperError(.untrustedLauncher,
-            "se-agree runs only for the load-secrets agent of this installation: \(launcher.why ?? "refused")"))
+            "se-agree runs only for the locket agent of this installation: \(launcher.why ?? "refused")"))
     }
 case .launcherCheck:
     let launcher = LauncherCheck.run()

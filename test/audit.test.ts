@@ -38,7 +38,7 @@ function entry(over: Partial<AuditEntry> = {}): AuditEntry {
     outcome: 'token',
     token_id: '3f8a2c1e-0000-4000-8000-000000000000',
     agent: 'claude (4242)',
-    chain: 'secrets ← zsh ← claude (4242) ← zsh ← iTerm2',
+    chain: 'locket ← zsh ← claude (4242) ← zsh ← iTerm2',
     verified: true,
     ...over,
   }
@@ -135,16 +135,16 @@ describe('non-leak rules', () => {
       root: { pid: 4242, uniqueid: 1, start: 1, name: 'claude', path: null }, agent: null, until: 'session', created_at: 1, expires_at: null,
     })
     await appendAudit(auditPath, entry({
-      command: ['sh', '-c', `SECRETS_TOKEN=${token} secrets run -- env`],
+      command: ['sh', '-c', `LOCKET_TOKEN=${token} locket run -- env`],
       detail: `presented ${token}`,
       cwd: `/tmp/${token}`,
-      chain: `secrets ← ${token}`,
+      chain: `locket ← ${token}`,
       names: [token],
     }))
     const text = await fs.readFile(auditPath, 'utf8')
     expect(text).not.toContain(token)
     expect(text).not.toContain(token.slice(4))
-    expect(text).toContain('SECRETS_TOKEN=lst_[redacted] secrets run -- env')
+    expect(text).toContain('LOCKET_TOKEN=lst_[redacted] locket run -- env')
     expect(redactTokens(`a ${token} b ${token}`)).toBe('a lst_[redacted] b lst_[redacted]')
     expect(redactTokens('lst_short stays')).toBe('lst_short stays')
   })

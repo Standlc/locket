@@ -2,21 +2,21 @@
  * The client loop shared by every CLI command (ARCHITECTURE §13 "Client"). Owner: CLI.
  *
  * send(client, req, opts):
- * 1. Token. `req.type === 'run'` and SECRETS_TOKEN is set and non-empty → the request carries `token` and is sent
+ * 1. Token. `req.type === 'run'` and LOCKET_TOKEN is set and non-empty → the request carries `token` and is sent
  *    once. A token is the only authorization path for that run: a `needs_unlock` answer is `internal` "the agent asked
  *    for approval of a token request" and nothing is prompted (no silent fallback to a prompt). Errors come back as
- *    `error token_invalid` / `token_mismatch` and exit 7 / 8 through expect(). SECRETS_TOKEN is read only by `run`;
- *    any other op that can need approval prints, once per client, `note: SECRETS_TOKEN is ignored here; tokens cover
- *    secrets run only` when it is set.
- * 2. Otherwise: send; while pending, after 1.5 s, one dim stderr line `waiting for approval in the load-secrets
+ *    `error token_invalid` / `token_mismatch` and exit 7 / 8 through expect(). LOCKET_TOKEN is read only by `run`;
+ *    any other op that can need approval prints, once per client, `note: LOCKET_TOKEN is ignored here; tokens cover
+ *    locket run only` when it is set.
+ * 2. Otherwise: send; while pending, after 1.5 s, one dim stderr line `waiting for approval in the locket
  *    panel…` for a GUI caller without `auth` on an op that can show a panel. A run that still needs approval ends
  *    here: only the run window may ask. For other operations, `needs_unlock` → take the prompt lock
  *    (pathsFor(home).promptLock, 'wx', stale when its pid is dead or it is older than 5 min, refreshed every minute
  *    while held) and re-send with `caller.gui: false` (a covering grant may have appeared; the agent must not put its
  *    panel up a second time); still `needs_unlock` → without a TTY `no_auth_method` "cannot authenticate: no terminal
  *    for the passphrase prompt" (hint `run from an interactive shell`, exit 5).
- * 3. Terminal headers: `secrets: reveal NAME from …` / `copy NAME from …` / `export N secrets from …` (reveal), `secrets: change NAMES in
- *    PROJECT [ENV]` (write), `secrets: OP PROJECT` (admin); then `detail` on its own line; then `requested by an AI
+ * 3. Terminal headers: `locket: reveal NAME from …` / `copy NAME from …` / `export N secrets from …` (reveal), `locket: change NAMES in
+ *    PROJECT [ENV]` (write), `locket: OP PROJECT` (admin); then `detail` on its own line; then `requested by an AI
  *    agent: AGENT; this approval covers this request only` when an agent is in the chain, else `this approval covers
  *    this request only: WHY` when the requester is not verified.
  * 4. canGrant → askGrant (prompt/tty.ts: `Remember for PROJECT [ENV] (writes)? …`, `[l]` only when untilLock).
@@ -26,7 +26,7 @@
  *    not null (for ops with a project ref; a pinned project drops `create.project`), and `env` = needs_unlock.env for
  *    ops whose `env` selects the environment (get, export, set, update_entry, remove, rename, import). Release
  *    the lock.
- * 6. A response with `grant` → `remembered until HH:MM for PROJECT [ENV] (KIND)  (secrets grants ls)`; a `project`
+ * 6. A response with `grant` → `remembered until HH:MM for PROJECT [ENV] (KIND)  (locket grants ls)`; a `project`
  *    response's `warnings` → one `note: …` line each. Both always printed, by send() itself unless `report: false`
  *    (the command then prints them with reportOutcome() where its own lines put them).
  *
@@ -37,7 +37,7 @@ import fs from 'node:fs/promises'
 import type { GrantView, NeedsUnlock, Request, RequestType, Response } from '../protocol.js'
 import type { AgentClient } from '../agent/client.js'
 import type { GrantChoice } from '../types.js'
-import { SecretsError, TOKEN_ENV } from '../types.js'
+import { LEGACY_TOKEN_ENV, SecretsError, TOKEN_ENV } from '../types.js'
 import { pathsFor } from '../paths.js'
 import { ui } from '../ui.js'
 import { shellJoin } from '../resolve.js'
@@ -77,7 +77,7 @@ export interface SendOptions {
   waitingAfterMs?: number
   /** Extra (tests): how often the held prompt lock's mtime is refreshed (default 60 s). */
   lockRefreshMs?: number
-  /** Extra (tests): where SECRETS_TOKEN is read (default process.env). */
+  /** Extra (tests): where LOCKET_TOKEN is read (default process.env). */
   env?: NodeJS.ProcessEnv
 }
 
@@ -87,14 +87,14 @@ const LOCK_POLL_MS = 100
 const LOCK_REFRESH_MS = 60 * 1000
 const LOCK_NOTICE_MS = 500
 const WAITING_AFTER_MS = 1500
-export const WAITING_LINE = 'waiting for approval in the load-secrets panel…'
-export const TOKEN_IGNORED_NOTE = 'SECRETS_TOKEN is ignored here; tokens cover secrets run only'
+export const WAITING_LINE = 'waiting for approval in the Locket panel…'
+export const TOKEN_IGNORED_NOTE = 'LOCKET_TOKEN is ignored here; tokens cover locket run only'
 export const TOKEN_NEEDS_UNLOCK = 'the agent asked for approval of a token request'
 export const NO_TERMINAL = 'cannot authenticate: no terminal for the passphrase prompt'
 
 /** What a request waiting for another prompt says (Prompter.blocked). */
 export function blockedLine(pid: number | null): string {
-  return `waiting for another secrets prompt to finish${pid !== null ? ` (pid ${pid})` : ''}…`
+  return `waiting for another Locket prompt to finish${pid !== null ? ` (pid ${pid})` : ''}…`
 }
 
 /** Ops that never show the agent's panel: no waiting line for them. */
@@ -102,7 +102,7 @@ const NEVER_PANEL: ReadonlySet<RequestType> = new Set<RequestType>([
   'status', 'shutdown', 'list', 'describe_dir', 'grants_list', 'grant_revoke', 'lock', 'passphrase_change', 'protector_remove',
 ])
 
-/** Ops that may need approval (they may answer needs_unlock, or the token panel): SECRETS_TOKEN means nothing to them. */
+/** Ops that may need approval (they may answer needs_unlock, or the token panel): LOCKET_TOKEN means nothing to them. */
 const APPROVAL_OPS: ReadonlySet<RequestType> = new Set<RequestType>([
   'run', 'get', 'export', 'set', 'update_entry', 'remove', 'rename', 'copy_value', 'import',
   'project_add', 'project_rename', 'project_remove',
@@ -225,24 +225,24 @@ export function unlockHeader(need: NeedsUnlock, req: Request): string[] {
   switch (need.reason) {
     case 'run': {
       const command = 'caller' in req ? shellJoin(req.caller.command) : ''
-      first = withPlace(`secrets: ${command !== '' ? command : need.op} needs ${count(need.names.length, 'secret')}`, 'from', need)
+      first = withPlace(`locket: ${command !== '' ? command : need.op} needs ${count(need.names.length, 'secret')}`, 'from', need)
       break
     }
     case 'reveal': {
       if (need.op === 'export') {
-        first = withPlace(`secrets: export ${count(need.names.length, 'secret')}`, 'from', need)
+        first = withPlace(`locket: export ${count(need.names.length, 'secret')}`, 'from', need)
       } else {
         const verb = req.type === 'get' && req.purpose === 'copy' ? 'copy' : 'reveal'
-        first = withPlace(`secrets: ${verb} ${need.names.join(', ') || (req.type === 'get' ? req.name : 'a secret')}`, 'from', need)
+        first = withPlace(`locket: ${verb} ${need.names.join(', ') || (req.type === 'get' ? req.name : 'a secret')}`, 'from', need)
       }
       break
     }
     case 'write':
-      first = withPlace(`secrets: change ${need.names.length > 0 ? need.names.join(', ') : 'secrets'}`, 'in', need)
+      first = withPlace(`locket: change ${need.names.length > 0 ? need.names.join(', ') : 'secrets'}`, 'in', need)
       break
     case 'admin':
     default:
-      first = `secrets: ${need.op}${need.project !== null ? ` ${need.project.name}` : ''}`
+      first = `locket: ${need.op}${need.project !== null ? ` ${need.project.name}` : ''}`
       break
   }
   const lines = [first]
@@ -258,13 +258,13 @@ export function unlockHeader(need: NeedsUnlock, req: Request): string[] {
   return lines
 }
 
-/** `remembered until HH:MM for PROJECT [ENV] (runs|writes)  (secrets grants ls)` (§13 step 6). */
+/** `remembered until HH:MM for PROJECT [ENV] (runs|writes)  (locket grants ls)` (§13 step 6). */
 export function rememberedLine(grant: GrantView, now: number = Date.now()): string {
   const kind = grant.kind === 'run' ? 'runs' : 'writes'
   const until = grant.until === 'lock'
     ? `the screen locks (at most until ${when(grant.expires_at, now)})`
     : when(grant.expires_at, now)
-  return `remembered until ${until} for ${grant.project.name} [${ui.envLabel(grant.env)}] (${kind})  (secrets grants ls)`
+  return `remembered until ${until} for ${grant.project.name} [${ui.envLabel(grant.env)}] (${kind})  (locket grants ls)`
 }
 
 /** The `project` response's warnings (one `note:` line each), then the remembered line of a created grant. */
@@ -367,12 +367,12 @@ function withoutPanel(req: Request): Request {
   return { ...req, caller: { ...req.caller, gui: false } } as Request
 }
 
-/** Clients that already printed the SECRETS_TOKEN note (once per client, i.e. per CLI process). */
+/** Clients that already printed the LOCKET_TOKEN note (once per client, i.e. per CLI process). */
 const tokenNoted = new WeakSet<object>()
 
 export async function send(client: AgentClient, req: Request, opts: SendOptions = {}): Promise<Response> {
   const env = opts.env ?? process.env
-  const token = env[TOKEN_ENV]
+  const token = env[TOKEN_ENV] ?? env[LEGACY_TOKEN_ENV]
   const hasToken = token !== undefined && token !== ''
   const finish = (res: Response): Response => {
     if (opts.report !== false) reportOutcome(res)
@@ -399,8 +399,8 @@ export async function send(client: AgentClient, req: Request, opts: SendOptions 
   if (req.type === 'token_request') throw new SecretsError('internal', TOKEN_NEEDS_UNLOCK)
   if (req.type === 'run') {
     if (!req.caller.gui) throw new SecretsError('no_gui', 'this run needs approval on the Mac’s screen')
-    throw new SecretsError('no_auth_method', 'this run needs approval in the Load Secrets window', [
-      'secrets doctor  # check approval window availability',
+    throw new SecretsError('no_auth_method', 'this run needs approval in the Locket window', [
+      'locket doctor  # check approval window availability',
     ])
   }
 

@@ -4,7 +4,7 @@ extension SelfTest {
     func revealChecks() async {
         let readsBefore = logged("get").count
         let stale = await js("""
-            return await window.webkit.messageHandlers.secrets.postMessage({
+            return await window.webkit.messageHandlers.locket.postMessage({
               call: 'reveal', documentId: 'old-page', projectId: p, env: 'prod', name: 'PSQL_URL'
             });
             """, ["p": Self.api]) as? [String: Any]
@@ -28,8 +28,8 @@ extension SelfTest {
         setMode("slow-read")
         let beforeSlow = logged("get").count
         _ = await js("""
-            window.__pendingReveal = window.webkit.messageHandlers.secrets.postMessage({
-              call: 'reveal', documentId: window.__secretsBridge.documentId, projectId: p, env: 'prod', name: 'PSQL_URL'
+            window.__pendingReveal = window.webkit.messageHandlers.locket.postMessage({
+              call: 'reveal', documentId: window.__locketBridge.documentId, projectId: p, env: 'prod', name: 'PSQL_URL'
             });
             return true;
             """, ["p": Self.api])

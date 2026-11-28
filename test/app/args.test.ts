@@ -7,7 +7,7 @@ import { flagName, isSerial, parseDevArgs, parseReleaseArgs, parseTestArgs } fro
 import { isDefaultHome } from '../../src/app/main/home.js'
 
 const BUILD = '/repo/.tmp-dist/electron-dev/build'
-const ctx = { appPath: BUILD, isDefaultHome: (h: string) => h === '/Users/me/Library/Application Support/load-secrets' }
+const ctx = { appPath: BUILD, isDefaultHome: (h: string) => h === '/Users/me/Library/Application Support/locket' }
 const LOADER = '/repo/node_modules/playwright-core/lib/server/electron/loader.js'
 const URL = 'http://127.0.0.1:5173/dev.html'
 
@@ -63,8 +63,8 @@ describe('dev builds', () => {
     [[BUILD, '--home', '/tmp/h', '--dev-url', 'https://127.0.0.1:5173/dev.html'], '--dev-url'],
     [[BUILD, '--home', '/tmp/h', '--dev-url', URL, '--inspect'], '--dev-url'],
     [[BUILD, '--home', '/tmp/h', '-psn_0_1'], '-psn_'],
-    [[BUILD, '--home', '/Users/me/Library/Application Support/load-secrets'], '--home'],
-    [[BUILD, '--home', '/Users/me/Library/Application Support/load-secrets', '--dev-url', URL], '--home'],
+    [[BUILD, '--home', '/Users/me/Library/Application Support/locket'], '--home'],
+    [[BUILD, '--home', '/Users/me/Library/Application Support/locket', '--dev-url', URL], '--home'],
   ])('refuse %j, naming %s', (argv, flag) => {
     expect(parseDevArgs(argv, ctx)).toMatchObject({ ok: false, flag })
   })
@@ -91,7 +91,7 @@ describe('test builds', () => {
     [[BUILD, '--home', '/tmp/h', '--home', '/tmp/i', '--offscreen'], '--home'],
     [[BUILD, '--home', '/tmp/h', '--offscreen', '--dev-url', 'http://127.0.0.1:0/dev.html'], '--dev-url'],
     [['/other', '--home', '/tmp/h', '--offscreen'], '<positional>'],
-    [[BUILD, '--home', '/Users/me/Library/Application Support/load-secrets', '--offscreen'], '--home'],
+    [[BUILD, '--home', '/Users/me/Library/Application Support/locket', '--offscreen'], '--home'],
   ])('refuse %j, naming %s', (argv, flag) => {
     expect(parseTestArgs(argv, ctx)).toMatchObject({ ok: false, flag })
   })
@@ -121,12 +121,12 @@ describe('the default home through home.ts (case-insensitive canonical paths)', 
     const real = { appPath: BUILD, isDefaultHome }
     try {
       const variants = [
-        path.join(root, 'library', 'application support', 'LOAD-SECRETS'),
-        path.join(root, 'Library', 'Application Support', 'load-secrets') + '/',
-        `${root}//Library/Application Support/./load-secrets`,
+        path.join(root, 'library', 'application support', 'LOCKET'),
+        path.join(root, 'Library', 'Application Support', 'locket') + '/',
+        `${root}//Library/Application Support/./locket`,
       ]
       for (const created of [false, true]) {
-        if (created) fs.mkdirSync(path.join(root, 'Library', 'Application Support', 'load-secrets'), { recursive: true })
+        if (created) fs.mkdirSync(path.join(root, 'Library', 'Application Support', 'locket'), { recursive: true })
         for (const home of variants) {
           expect(parseTestArgs([BUILD, '--home', home, '--offscreen'], real)).toMatchObject({ ok: false, flag: '--home' })
           expect(parseDevArgs([BUILD, '--home', home, '--dev-url', URL], real)).toMatchObject({ ok: false, flag: '--home' })

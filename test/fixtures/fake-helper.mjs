@@ -1,5 +1,5 @@
 /**
- * Fake load-secrets-helper for tests: helper protocol 2 (ARCHITECTURE §12, §18 "daemon"; v1 basics in
+ * Fake locket-helper for tests: helper protocol 2 (ARCHITECTURE §12, §18 "daemon"; v1 basics in
  * docs/m2-design.md §3/§8) with software P-256 keys. It never shows UI, touches the Secure Enclave, the keychain or a
  * real pasteboard, and never reads another process. Run it through the executable wrapper next to it
  * (`test/fixtures/fake-helper`), e.g.
@@ -828,7 +828,7 @@ function debugReadPasteboard(req) {
 async function main() {
   const args = process.argv.slice(2)
   if (args.length === 0) {
-    process.stderr.write('usage: load-secrets-helper <version|available|se-create|se-agree|test-agree|watch|copy|peer> < request.json\n')
+    process.stderr.write('usage: locket-helper <version|available|se-create|se-agree|test-agree|watch|copy|peer> < request.json\n')
     finish(errorResponse('usage', 'missing subcommand'))
   }
   if (args.length > 1) finish(errorResponse('usage', 'unexpected arguments after the subcommand; the request goes on stdin'))
@@ -838,7 +838,7 @@ async function main() {
   // The launcher check comes before anything else, as in the real helper: no request read, no UI.
   if (sub === 'se-agree' && currentMode() === 'untrusted_launcher') {
     log(sub, null, 'error:untrusted_launcher')
-    finish(errorResponse('untrusted_launcher', 'fake helper: not started by the load-secrets agent'))
+    finish(errorResponse('untrusted_launcher', 'fake helper: not started by the locket agent'))
   }
 
   const input = await readRequest()

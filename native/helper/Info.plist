@@ -6,13 +6,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>com.load-secrets.helper</string>
+	<string>com.locket.helper</string>
 	<key>CFBundleName</key>
-	<string>load-secrets</string>
+	<string>Locket</string>
 	<key>CFBundleDisplayName</key>
-	<string>load-secrets</string>
+	<string>Locket</string>
 	<key>CFBundleExecutable</key>
-	<string>load-secrets-helper</string>
+	<string>locket-helper</string>
 	<key>CFBundleShortVersionString</key>
 	<string>0.4.0</string>
 	<key>CFBundleVersion</key>

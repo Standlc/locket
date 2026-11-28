@@ -81,23 +81,23 @@ export const IPC = {
   runAsk: 'run:ask',
   runDone: 'run:done',
   /** preload → main, sendSync at preload start: a fresh documentId for this page load (or null when refused). */
-  hello: 'secrets:hello',
+  hello: 'locket:hello',
   /** preload → main, invoke: one BridgeCall with the documentId added; resolves to a BridgeReply. */
-  call: 'secrets:call',
+  call: 'locket:call',
   /** main → preload of the main frame: one BridgeEvent. */
-  event: 'secrets:event',
+  event: 'locket:event',
   /** sheet preload → main, invoke: what the sheet asks (SheetAsk) for this sheet window. */
   sheetAsk: 'sheet:ask',
   /** sheet preload → main, send: the answer (SheetAnswer) or a cancel, once. */
   sheetDone: 'sheet:done',
 } as const
 
-/** What the bridge preload exposes on the page as `window.secretsHost` (src/window/ui/bridge.ts reads it). */
-export interface SecretsHostApi {
+/** What the bridge preload exposes on the page as `window.locketHost` (src/window/ui/bridge.ts reads it). */
+export interface LocketHostApi {
   /** Issued by the main process for this page load; stale messages after a reload are rejected with it. */
   readonly documentId: string | null
   call(call: unknown): Promise<unknown>
-  /** Delivers queued events at once, then every new one (the semantics of 0.4's `__secretsBridge`). */
+  /** Delivers queued events at once, then every new one (the semantics of 0.4's `__locketBridge`). */
   subscribe(fn: (event: unknown) => void): () => void
 }
 

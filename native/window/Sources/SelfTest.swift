@@ -91,7 +91,7 @@ final class SelfTest {
     func js(_ s: String, _ args: [String: Any] = [:]) async -> Any? { try? await ww.js(s, args) }
 
     func call(_ c: Any) async -> [String: Any] {
-        let r = await js("return JSON.stringify(await window.webkit.messageHandlers.secrets.postMessage({...c, documentId: window.__secretsBridge.documentId}))", ["c": c])
+        let r = await js("return JSON.stringify(await window.webkit.messageHandlers.locket.postMessage({...c, documentId: window.__locketBridge.documentId}))", ["c": c])
         return (r as? String).flatMap { J.parse(Data($0.utf8)) } ?? ["unparsed": Log.plain(r)]
     }
 

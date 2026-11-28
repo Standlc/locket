@@ -12,10 +12,10 @@ import { BIN, BUILD, HERE, MARKERS, ROOT, check, cleanup, fmt, runOnce, startSer
 const N = Number(process.argv[2] ?? 200)
 const WARMUP = 10
 const require = createRequire(import.meta.url)
-const PROD_HELPER = path.resolve(ROOT, '..', 'helper', 'bin', 'load-secrets-helper')
-const PROD_PEER = path.join(BUILD, 'prodcopy', 'load-secrets-helper-peer')
+const PROD_HELPER = path.resolve(ROOT, '..', 'helper', 'bin', 'locket-helper')
+const PROD_PEER = path.join(BUILD, 'prodcopy', 'locket-helper-peer')
 const home = tempDir()
-const env = { PATH: '/usr/bin:/bin', LOAD_SECRETS_HOME: home, LOAD_SECRETS_HELPER: 'none' }
+const env = { PATH: '/usr/bin:/bin', LOCKET_HOME: home, LOCKET_HELPER: 'none' }
 
 const markerArgs = MARKERS.flatMap(m => ['--marker', m])
 
@@ -27,8 +27,8 @@ const methods = {
   'a-swift: spawn peer-helper peer (Swift+Foundation), fd 3': {
     identify: async s => JSON.parse((await runOnce(BIN.swift, ['peer'], { stdio3: s, env, input: JSON.stringify({ markers: MARKERS }) + '\n' })).out),
   },
-  'a-floor: spawn load-secrets-helper version (AppKit-linked, no work)': {
-    skip: () => (fs.existsSync(PROD_HELPER) ? null : 'native/helper/bin/load-secrets-helper not built'),
+  'a-floor: spawn locket-helper version (AppKit-linked, no work)': {
+    skip: () => (fs.existsSync(PROD_HELPER) ? null : 'native/helper/bin/locket-helper not built'),
     identify: async s => {
       const r = await runOnce(PROD_HELPER, ['version'], { stdio3: s, env, input: '{}\n' })
       const v = JSON.parse(r.out)

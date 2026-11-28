@@ -1,6 +1,6 @@
 /**
  * The application menu (docs/electron-app.md §7.3 menu.ts; 0.4 App.swift MainMenu): App (About, Install and Uninstall
- * `secrets` Command in release builds, Hide, Hide Others, Show All, Quit ⌘Q), Edit (the text fields need it: roles,
+ * `locket` Command in release builds, Hide, Hide Others, Show All, Quit ⌘Q), Edit (the text fields need it: roles,
  * except Paste, which is paste.ts's item: the role's action, refused while the pasteboard holds files), Window
  * (Minimize ⌘M, Close ⌘W, and Toggle Developer Tools in dev builds, the only ones with DevTools). Nothing in it takes
  * input from the page.
@@ -31,17 +31,17 @@ async function runInstall(o: MenuOptions, what: 'install' | 'uninstall'): Promis
   }
   o.log.event('install_command', { what, ok: !failed })
   const win = o.window()
-  const box = { type: failed ? 'warning' as const : 'info' as const, message: failed ? `Could not ${what} the secrets command.` : 'Done.', detail: message, buttons: ['OK'] }
+  const box = { type: failed ? 'warning' as const : 'info' as const, message: failed ? `Could not ${what} the locket command.` : 'Done.', detail: message, buttons: ['OK'] }
   if (win !== null && !win.isDestroyed()) await dialog.showMessageBox(win, box)
   else await dialog.showMessageBox(box)
 }
 
 export function template(o: MenuOptions): MenuItemConstructorOptions[] {
-  const name = 'Load Secrets'
+  const name = 'Locket'
   const install: MenuItemConstructorOptions[] = o.build === 'release'
     ? [
-        { label: 'Install “secrets” Command…', click: () => void runInstall(o, 'install') },
-        { label: 'Uninstall “secrets” Command', click: () => void runInstall(o, 'uninstall') },
+        { label: 'Install “locket” Command…', click: () => void runInstall(o, 'install') },
+        { label: 'Uninstall “locket” Command', click: () => void runInstall(o, 'uninstall') },
         { type: 'separator' },
       ]
     : []
@@ -80,6 +80,6 @@ export function template(o: MenuOptions): MenuItemConstructorOptions[] {
 }
 
 export function installMenu(o: MenuOptions): void {
-  app.setAboutPanelOptions({ applicationName: 'Load Secrets', applicationVersion: __LS_VERSION__, version: '' })
+  app.setAboutPanelOptions({ applicationName: 'Locket', applicationVersion: __LS_VERSION__, version: '' })
   Menu.setApplicationMenu(Menu.buildFromTemplate(template(o)))
 }

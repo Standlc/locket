@@ -101,7 +101,7 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDel
 
         window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = development == nil ? "Load Secrets" : "Load Secrets — Development"
+        window.title = development == nil ? "Locket" : "Locket — Development"
         // Keep the native controls while the page fills the entire window; WindowDragRegion handles dragging.
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true

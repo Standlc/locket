@@ -11,14 +11,14 @@ native/spike-window/run.sh      # rebuild + every automated check, PASS/FAIL per
 
 `MANUAL.md` lists what only a person can verify (visible window, Dock, focus, activation, right-click, screen capture,
 the helper's Touch ID panel over the window). `run.sh` never shows a window, never activates, never prompts, never
-writes the general pasteboard, uses a fresh `/tmp/lsXXXX` home with `LOAD_SECRETS_HELPER=none`, and kills everything
+writes the general pasteboard, uses a fresh `/tmp/lsXXXX` home with `LOCKET_HELPER=none`, and kills everything
 it starts.
 
 ## Recommendation
 
 | Question | Recommendation |
 |---|---|
-| 1. Host | A **minimal `.app` bundle** (`Load Secrets.app`: Info.plist, icon, `Resources/web/`, ad-hoc signed, one per-arch slice), shipped inside the existing `@load-secrets/darwin-<arch>` npm package next to the helper, **launched with `/usr/bin/open -a`**. The unbundled executable works technically (proven), but the bundle is clearly better: real name and icon everywhere, LaunchServices activation and single-instance semantics, and **launchd as the parent**, so the window is never inside an agent's process chain (v2 §2/§3). Keep the helper unbundled and unchanged. |
+| 1. Host | A **minimal `.app` bundle** (`Locket.app`: Info.plist, icon, `Resources/web/`, ad-hoc signed, one per-arch slice), shipped inside the existing `@locket/darwin-<arch>` npm package next to the helper, **launched with `/usr/bin/open -a`**. The unbundled executable works technically (proven), but the bundle is clearly better: real name and icon everywhere, LaunchServices activation and single-instance semantics, and **launchd as the parent**, so the window is never inside an agent's process chain (v2 §2/§3). Keep the helper unbundled and unchanged. |
 | 2. Loading | **`WKURLSchemeHandler` on a custom scheme** (`lsw://app/…`) serving the sealed `Resources/web/` files, with a **CSP response header**, `Cache-Control: no-store`, a non-persistent data store, a navigation delegate that allows only `lsw://app` main-frame loads, a UI delegate that refuses popups and JS dialogs, Safe Browsing off. Not `loadFileURL` (no headers so no header CSP, `file://` origin, `fetch` of own files fails). |
 | 3. Bridge | **`WKScriptMessageHandlerWithReply`** in the page world (JS gets a Promise). Native owns the daemon request: it sets `v` and `caller`, drops `auth`, allow-lists request types, withholds any response carrying a value. Native-to-JS push with **`callAsyncJavaScript(…, arguments:)`** into a queue installed by a document-start user script. One daemon connection per request, exactly the daemon's framing. |
 | 3b. Secrets in the page | **None, ever.** Reveal is a native popover, copy goes native/daemon → helper `copy`, values are typed into a native sheet, the passphrase into a native `NSSecureTextField` sheet. The page only handles names and metadata. This removes most of question 7. |
@@ -69,7 +69,7 @@ Check names are as printed by `run.sh`; `bare.*` is the unbundled executable, `b
   x86_64 slice (`bundle.*`, `x86_64.*`). Built in Swift 6 language mode with 0 warnings, macOS 13 deployment target.
 - **Offscreen** works: a `NSWindow` never ordered front, activation policy `.prohibited`; `WKWebView.takeSnapshot`
   renders it; `appActive=false`, `windowVisible=false` throughout.
-- **Bundle vs bare, measured:** `NSRunningApplication.localizedName` is `"Load Secrets"` for the bundle but
+- **Bundle vs bare, measured:** `NSRunningApplication.localizedName` is `"Locket"` for the bundle but
   `"ls-window-spike"` for the bare executable even with `CFBundleName` embedded in `__info_plist` (`bundle.identity`,
   `bare.identity`): that name is what the Dock, Cmd-Tab, the menu bar and Activity Monitor show (MANUAL M1/M2). The
   bundle gets its icon from `CFBundleIconFile` from the first frame; a bare executable shows the generic icon until it
@@ -79,7 +79,7 @@ Check names are as printed by `run.sh`; `bare.*` is the unbundled executable, `b
   `open -a` does not start a second process and delivers a reopen event to the running one
   (`ls.second-open-reuses-instance`); `show` reaches it. A bare executable cannot be launched or re-activated this way.
 - **Why the parent matters:** v2 §2 says user grants never cover a request whose process chain contains an agent. If
-  `secrets` typed by Claude Code spawned the window as a child, every window request would carry the agent in its
+  `locket` typed by Claude Code spawned the window as a child, every window request would carry the agent in its
   chain. Launched through `open`, the window's chain is `launchd` only.
 - **Activation:** NSApplication.h (macOS 14+): `activate()` is a request, "the framework also does not guarantee that
   the app will be activated at all"; the active app must yield. `open -a` goes through LaunchServices like a Dock
@@ -161,7 +161,7 @@ Check names are as printed by `run.sh`; `bare.*` is the unbundled executable, `b
   depend on the daemon being up. Worth it later only if the window wants pushes (grants changed, vault locked); not
   needed for single instance. **NSDistributedNotificationCenter**: any process in the login session can post (no
   sender identity) and any can observe (it would broadcast which project the user is looking at); no reply, no
-  delivery guarantee while suspended. Rejected. A `load-secrets://` URL scheme is also rejected (any app, or a web
+  delivery guarantee while suspended. Rejected. A `locket://` URL scheme is also rejected (any app, or a web
   page after one confirmation, could drive it, and another app can claim the scheme).
 
 ### 5. React
@@ -181,7 +181,7 @@ Flow: Reveal (or Copy, or Save) in the page → bridge → native → daemon req
 - **Activation:** the window is the active app when the user clicks. The helper calls
   `NSApp.activate(ignoringOtherApps:)` to take key focus (Return/Escape, then the sheet). Under macOS 14+ cooperative
   activation the active app should yield first: the window calls
-  `NSApp.yieldActivation(toApplicationWithBundleIdentifier: "com.load-secrets.helper")` immediately before sending
+  `NSApp.yieldActivation(toApplicationWithBundleIdentifier: "com.locket.helper")` immediately before sending
   any approval-needing request. Whether yielding by bundle id works for an unbundled executable with an embedded
   Info.plist is unverified (MANUAL M19a); if it does not, putting the helper inside the app bundle
   (`Contents/Helpers/`) gives it a proper LaunchServices identity. The same unknown already exists today with
@@ -261,7 +261,7 @@ Never accepted from the page: `get`, `export`, `set`/`update_secret`/`import` (t
 ### native → JS (`window.__lsPush(msg)` via `callAsyncJavaScript`, queued until React subscribes with `lsBridge.onPush`)
 
 ```js
-{ type: 'select', project: 'api' }                                   // a second `secrets` resolved to a project
+{ type: 'select', project: 'api' }                                   // a second `locket` resolved to a project
 { type: 'select', create: { name: 'newthing', scope: 'repo:github.com/acme/newthing' } }
 { type: 'state', vault: 'locked' | 'unlocked' | 'missing' }          // proposed: lock / screen lock / setup needed
 { type: 'sessionsChanged' }                                          // proposed: refetch grants_list
@@ -324,7 +324,7 @@ runs the helper's `copy` itself and the value never enters the window process at
 
 ```
 native/window/Sources/{main,App,Menu,WebWindow,SchemeHandler,Bridge,UnixSocket,SingleInstance,NativeViews}.swift
-native/window/Info.plist          com.load-secrets.window, "Load Secrets", LSUIElement false, AppIcon, version = package version
+native/window/Info.plist          com.locket.window, "Locket", LSUIElement false, AppIcon, version = package version
 native/window/AppIcon.icns        a real icon
 native/window/build.sh            like native/helper/build.sh: version check, swiftc -swift-version 6 per arch,
                                   web build, bundle assembly, codesign, install into packages/darwin-<arch>/app/,
@@ -333,31 +333,31 @@ native/window/test.sh             this spike's non-interactive checks against a 
 src/window-ui/                    the React app (TSX, typechecked by the repo's tsc), bundled by esbuild into
                                   Contents/Resources/web/{index.html,app.js,app.css}
 src/native/window.ts              find the bundle, verify its pinned hashes, launch, `show` client
-src/cli/commands/open.ts          `secrets` with no arguments
+src/cli/commands/open.ts          `locket` with no arguments
 ```
 
 **Build:** add `react-dom` (and `@types/react`, `@types/react-dom`) as root devDependencies next to react; esbuild is
 already there. `native/window/build.sh` runs the web build, compiles each arch with the Command Line Tools,
-assembles `Load Secrets.app` (`Contents/{Info.plist,PkgInfo,MacOS/load-secrets-window,Resources/{AppIcon.icns,web/}}`)
+assembles `Locket.app` (`Contents/{Info.plist,PkgInfo,MacOS/locket-window,Resources/{AppIcon.icns,web/}}`)
 and signs it.
 
-**Signing:** ad hoc like the helper: `codesign --force --sign - --identifier com.load-secrets.window "Load Secrets.app"`
+**Signing:** ad hoc like the helper: `codesign --force --sign - --identifier com.locket.window "Locket.app"`
 then `codesign --verify --strict --deep`. With `CODESIGN_IDENTITY`, add `--options runtime --timestamp`. WKWebView
 should need no extra entitlement under the hardened runtime, because JIT runs in WebKit's own WebContent process.
 This is not tested here: the spike is ad-hoc signed without the hardened runtime. The bundle can then be notarized
 and stapled.
 
-**npm:** `packages/darwin-arm64` and `packages/darwin-x64` gain `app/Load Secrets.app/**` (one slice each) next to
-`bin/load-secrets-helper`; `files` must include `app`. The tarball keeps the signature and the 0755 mode
+**npm:** `packages/darwin-arm64` and `packages/darwin-x64` gain `app/Locket.app/**` (one slice each) next to
+`bin/locket-helper`; `files` must include `app`. The tarball keeps the signature and the 0755 mode
 (`npm.pack-roundtrip`). Pin the bundle the way the helper is pinned: SHA-256 of every file in the bundle (sorted
 paths) in `src/native/window-hashes.ts`, checked before each launch; the repo's dev build is exempt.
 
-**CLI launch (`secrets` with no arguments):**
+**CLI launch (`locket` with no arguments):**
 
 1. Over SSH (`guiSession()` false): say the window needs the Mac's screen and list the CLI commands (v2 §5).
 2. Build the context: `cwd` (realpath), `repo` (`detectRepo`), `--project` if given.
 3. Connect to `<home>/window.sock` (short timeout). If it answers: send `show`, wait for `ok`, then run
-   `/usr/bin/open -a "<package>/app/Load Secrets.app"` to bring it forward. Exit 0.
+   `/usr/bin/open -a "<package>/app/Locket.app"` to bring it forward. Exit 0.
 4. Otherwise make sure the daemon is running (`AgentClient.connect`), verify the bundle hashes, run
    `/usr/bin/open -a "<app>" --args --home <home>` (add `-n` when the home is not the default one), wait up to 5 s for
    `window.sock`, send `show`. Exit 0.

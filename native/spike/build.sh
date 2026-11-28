@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build + sign the load-secrets native spike.
+# Build + sign the locket native spike.
 #
 #   ./build.sh                                  # ad-hoc signature (default)
 #   CODESIGN_IDENTITY="Developer ID Application: Name (TEAMID)" ./build.sh
@@ -27,7 +27,7 @@ swiftc -O \
   main.swift Util.swift SecureEnclaveOps.swift KeychainOps.swift NotifyOps.swift
 echo "== built $OUT ($(stat -f %z "$OUT") bytes)"
 
-SIGN_ARGS=(--force --sign "$IDENTITY" --identifier "com.load-secrets.spike")
+SIGN_ARGS=(--force --sign "$IDENTITY" --identifier "com.locket.spike")
 if [ -n "${ENTITLEMENTS:-}" ]; then
   SIGN_ARGS+=(--entitlements "$ENTITLEMENTS")
   echo "== signing with entitlements from $ENTITLEMENTS"

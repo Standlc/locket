@@ -1,5 +1,5 @@
 /**
- * `secrets import FILE`, `secrets export --i-know`. Owner: CLI.
+ * `locket import FILE`, `locket export --i-know`. Owner: CLI.
  *
  * import: the file is parsed first (importEntries refuses unquoted multi-line values and invalid names, by line
  * number, nothing written); `--dry-run` prints the names only, with no request. Then the project and environment as
@@ -54,7 +54,7 @@ export function register(program: Command, deps: CliDeps): void {
       const t = resolveTarget(list, sctxOf(ctx.caller), opts.project, { create: true })
       const choice = await chooseEnv(deps, t, opts.env, {
         create: true,
-        onceHint: e => shellJoin(['secrets', 'import', file, '--env', e, ...projectArgs(t)]),
+        onceHint: e => shellJoin(['locket', 'import', file, '--env', e, ...projectArgs(t)]),
       })
       const entries = parsed.map(e => {
         const buf = Buffer.from(e.value, 'utf8')
@@ -82,14 +82,14 @@ export function register(program: Command, deps: CliDeps): void {
     .option('--i-know', 'confirm that every value will be printed in plaintext')
     .action(async (opts: { env?: string; project?: string; iKnow?: boolean }) => {
       if (opts.iKnow !== true) {
-        const retry = ['secrets', 'export', ...(opts.env !== undefined ? ['--env', opts.env] : []), ...(opts.project !== undefined ? ['--project', opts.project] : []), '--i-know']
+        const retry = ['locket', 'export', ...(opts.env !== undefined ? ['--env', opts.env] : []), ...(opts.project !== undefined ? ['--project', opts.project] : []), '--i-know']
         throw new SecretsError('invalid_request', EXPORT_REFUSAL, [shellJoin(retry)])
       }
       const ctx = await deps.cliContext()
       const list = await fetchList(deps, ctx)
       const t = resolveTarget(list, sctxOf(ctx.caller), opts.project)
       const { env } = await chooseEnv(deps, t, opts.env, {
-        onceHint: e => shellJoin(['secrets', 'export', '--env', e, ...projectArgs(t), '--i-know']),
+        onceHint: e => shellJoin(['locket', 'export', '--env', e, ...projectArgs(t), '--i-know']),
       })
       const res = deps.expect(await deps.send(ctx.client, { type: 'export', ...base(ctx), ...targetFields(t), env }), 'export')
       const entries = res.entries.map(e => {

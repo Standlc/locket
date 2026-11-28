@@ -1,7 +1,7 @@
-# load-secrets-helper
+# locket-helper
 
-The native macOS side of load-secrets: a plain Swift command-line binary (no app bundle), built with `swiftc` from
-the Command Line Tools and signed ad hoc, bundle id `com.load-secrets.helper` in its embedded Info.plist. The agent
+The native macOS side of locket: a plain Swift command-line binary (no app bundle), built with `swiftc` from
+the Command Line Tools and signed ad hoc, bundle id `com.locket.helper` in its embedded Info.plist. The agent
 spawns it once per operation. It creates the Secure Enclave key, presents approval panels, performs the
 ECDH behind the system Touch ID / password sheet, reads the kernel identity of the process at the other end of the
 agent's socket, streams lock and sleep events and session-root exits, and writes the pasteboard for `get --copy`. It
@@ -14,7 +14,7 @@ tests. This file covers what those leave open, and how to build and test.
 
 ## Protocol in brief
 
-`load-secrets-helper <subcommand>`. One JSON object on stdin, one JSON line on stdout (`watch` streams several).
+`locket-helper <subcommand>`. One JSON object on stdin, one JSON line on stdout (`watch` streams several).
 Exit status 0 whenever a JSON line was written, denials and errors included; non-zero only if the helper died
 before writing. stderr carries diagnostics only (codes, never key material, values or environment values).
 
@@ -49,7 +49,7 @@ Errors are `{type:'error', code, message}` (`peer_unavailable` adds `errno`: `{t
 | `access_control`, `se_create_failed` | `se-create` failures |
 | `auth_failed` | LocalAuthentication failed other than by the user or this process cancelling (lockout, not interactive, the system closing the sheet...) |
 | `agreement_failed` | key agreement failed for a non-authentication reason |
-| `untrusted_launcher` | `se-agree` not started by the load-secrets agent of this installation (below). Before anything else |
+| `untrusted_launcher` | `se-agree` not started by the locket agent of this installation (below). Before anything else |
 | `peer_unavailable` | `peer`: fd 3 missing, not a socket, not AF_UNIX, not a stream, a listening socket, or a private struct size this build does not know |
 | `pasteboard_failed`, `snapshot_failed`, `internal` | |
 
@@ -65,19 +65,19 @@ kernel calls as `peer` and requires all of:
   `node <entry>`) is readable and passes `Sources/EnvironmentRules.swift`: no `NODE_*` variable (NODE_OPTIONS even
   empty, NODE_COMPILE_CACHE, NODE_ICU_DATA, NODE_EXTRA_CA_CERTS, …: each changes what node runs or trusts; a compile
   cache replaces a module with bytecode whose checks the cache's writer controls) and no `DYLD_*`; in a release,
-  moreover, only the names the agent is started with (`helperEnv()` plus LOAD_SECRETS_HOME, LOAD_SECRETS_AGENT_ORIGIN
-  and LOAD_SECRETS_HELPER) and, after the environment, only the kernel's lowercase `apple` strings;
+  moreover, only the names the agent is started with (`helperEnv()` plus LOCKET_HOME, LOCKET_AGENT_ORIGIN
+  and LOCKET_HELPER) and, after the environment, only the kernel's lowercase `apple` strings;
 - its complete argv is the agent of the helper's own installation, derived from the helper's own realpath
   (`Sources/Installation.swift`):
-  - release, the helper at `BUNDLE/Contents/Helpers/load-secrets-helper` with BUNDLE named `Load Secrets.app`: argv
+  - release, the helper at `BUNDLE/Contents/Helpers/locket-helper` with BUNDLE named `Locket.app`: argv
     exactly `NODE BUNDLE/Contents/Resources/cli/dist/agent/main.js`, the entry byte for byte (what the CLI and the app
     pass) with no link on its path, the parent's executable (`proc_pidpath`, realpath) `BUNDLE/Contents/Helpers/node`,
     the running parent valid against
-    `anchor apple generic and certificate leaf[subject.OU] = "TEAM" and identifier "com.load-secrets.node"` with
+    `anchor apple generic and certificate leaf[subject.OU] = "TEAM" and identifier "com.locket.node"` with
     CS_VALID, CS_RUNTIME, not CS_DEBUGGED and entitlements exactly `com.apple.security.cs.allow-jit` (the x86_64
     build: also `allow-unsigned-executable-memory`, which the x64 Node needs) (by pid, with the uniqueid and
     pidversion read again just before), and BUNDLE on disk passing a strict static validation against TEAM and
-    `com.load-secrets.app` (every sealed resource, Resources/cli included; 13-23 ms). A helper built without TEAM (ad
+    `com.locket.app` (every sealed resource, Resources/cli included; 13-23 ms). A helper built without TEAM (ad
     hoc) refuses;
   - the dev build `<repo>/native/helper/bin/`: `NODE <repo>/dist/agent/main.js`, or `NODE --import LOADER
     <repo>/src/agent/main.ts` where LOADER (a path or a `file:` URL) is `<repo>/node_modules/tsx/dist/loader.mjs`
@@ -95,8 +95,8 @@ this user). `test-agree` and `se-create` need no check.
 ### `peer`'s `nativeWindow`: the window attestation (docs/electron-app.md §5.2, §8.2)
 
 `nativeWindow` is true only for the app of this installation (`Sources/WindowTrust.swift`): the peer's executable is
-`BUNDLE/Contents/MacOS/Load Secrets` (identifier `com.load-secrets.app`), or for the dev build
-`<repo>/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS/Electron` (`com.load-secrets.app.dev`); its
+`BUNDLE/Contents/MacOS/Locket` (identifier `com.locket.app`), or for the dev build
+`<repo>/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron` (`com.locket.app.dev`); its
 complete argv is `[exe]` plus optionally `--home ABS` and a `-psn_` serial (release), or exactly `[exe,
 <repo>/.tmp-dist/electron-dev/build, --home ABS]` plus optionally `--dev-url http://127.0.0.1:PORT/dev.html` (dev);
 every other argument (each Chromium and Node switch) fails. Its initial environment is readable whole and has no
@@ -108,7 +108,7 @@ requirement for its identifier with CS_VALID, CS_RUNTIME, not CS_DEBUGGED and en
 bundle passes a strict static validation with every sealed resource (13-23 ms on the packaged app), and its process
 tuple and path are the same before and after. Without TEAM nothing is attested, with one dev-only exception
 (docs/electron-app.md §8.2): the dev flavour built without TEAM, when build.sh found the dev app, pins its CDHash
-(`SigningTeam.devWindowCDHash`) and attests the dev candidate against `identifier "com.load-secrets.app.dev" and
+(`SigningTeam.devWindowCDHash`) and attests the dev candidate against `identifier "com.locket.app.dev" and
 cdhash H"PIN"` with entitlements exactly allow-jit and disable-library-validation (the ad hoc dev app's,
 `packaging/entitlements/app-dev-adhoc.plist`), every other rule above unchanged. With TEAM the pin is ignored; the
 release flavour has no pin path. The 0.4 cdhash pins (`WindowPins.swift`) are gone, so the Swift window of
@@ -116,7 +116,7 @@ release flavour has no pin path. The 0.4 cdhash pins (`WindowPins.swift`) are go
 
 ### `se-agree`: panels and the decision (§12.1, §12.3)
 
-For `secrets run` approvals and token requests, the helper starts the installed app in `--run-panel` or
+For `locket run` approvals and token requests, the helper starts the installed app in `--run-panel` or
 `--token-panel` mode. The app checks its parent before opening the React form. The helper verifies the running
 app before sending display text and again when accepting its answer. The private pipes carry the form model,
 the chosen duration and, for tokens, the indices of the selected names. Swift checks the answer against the
@@ -175,7 +175,7 @@ No UI; works over SSH. The answer, one line:
 {"type":"peer","peer":{"pid":66342,"pidversion":24773598,"euid":502,"egid":20,"ruid":502,"rgid":20,"auid":502,"asid":100024},
  "chain":[{"pid":66342,"ppid":66341,"pidversion":24773598,"uniqueid":12989640,"puniqueid":12989639,"start":1794159759602981,
            "uid":502,"name":"node","comm":"node","path":"/opt/homebrew/…/bin/node","argv0":"node",
-           "script":"/opt/homebrew/lib/node_modules/load-secrets/dist/cli/main.js","env":"read",
+           "script":"/opt/homebrew/lib/node_modules/locket/dist/cli/main.js","env":"read",
            "markers":["CLAUDECODE=1","AI_AGENT"],"link":"peer"}, …,
           {"pid":1,"ppid":0,"pidversion":655,"uniqueid":1,"puniqueid":0,"start":1788009882954694,"uid":0,"name":"launchd",
            "comm":"launchd","path":"/sbin/launchd","argv0":null,"script":null,"env":"unreadable","markers":[],"link":"parent"}],
@@ -288,18 +288,18 @@ native/helper/build.sh --release --out DIR                    # the release flav
 ```
 
 `scripts/build-app.mjs` runs `--release --out .tmp-dist/app-build/helper` with the Developer ID identity and copies
-`DIR/<arch>/` into `Load Secrets.app/Contents/Helpers`; it never writes `native/helper/bin`. The release flavour is
+`DIR/<arch>/` into `Locket.app/Contents/Helpers`; it never writes `native/helper/bin`. The release flavour is
 compiled with `-D LS_RELEASE`, which removes the dev layout from `Installation.of`. The build reads TEAM from the
 identity (a scratch binary signed with it: codesign's TeamIdentifier, 10 uppercase alphanumerics) and writes
 `Sources/SigningTeam.swift` (`DIR/SigningTeam.swift` for `--out`; `nil` ad hoc) before compiling; it checks that the
 signed helper reports the same team. The dev flavour without TEAM also writes the dev window pin there: the CDHash for
-the host arch (`codesign -dvvv`, 40 lowercase hex digits) of `<repo>/.tmp-dist/electron-dev/Load Secrets Dev.app`,
+the host arch (`codesign -dvvv`, 40 lowercase hex digits) of `<repo>/.tmp-dist/electron-dev/Locket Dev.app`,
 `<repo>` derived from the script's own path; `nil` when the app is missing or unsigned, with TEAM, and always in the
 release flavour. `npm run dev` makes or re-signs the dev app first, then rebuilds the helper when the app's CDHash
 changed. It uses `swiftc -O -wmo -swift-version 6` for
-`arm64-apple-macos13.0` and `x86_64-apple-macos13.0` into `.build/<arch>/load-secrets-helper`, strips, signs with the
-hardened runtime (`codesign --force --sign IDENTITY --identifier com.load-secrets.helper --options runtime`, plus
-`--timestamp` with a real identity), and (the dev flavour) installs the host arch as `native/helper/bin/load-secrets-helper` by writing
+`arm64-apple-macos13.0` and `x86_64-apple-macos13.0` into `.build/<arch>/locket-helper`, strips, signs with the
+hardened runtime (`codesign --force --sign IDENTITY --identifier com.locket.helper --options runtime`, plus
+`--timestamp` with a real identity), and (the dev flavour) installs the host arch as `native/helper/bin/locket-helper` by writing
 a temporary file next to it and renaming it over (a running `watch` keeps its old file; a spawn never sees a
 half-written one). The 0.4 outputs (`packages/darwin-*/bin`, `src/native/helper-hashes.ts`) are no longer written: the
 CLI verifies a bundled helper with `codesign --verify` against TEAM instead (src/native/helper.ts).
@@ -310,7 +310,7 @@ same version. `ARCHS=arm64` builds one arch.
 ## Test
 
 ```sh
-native/helper/test.sh            # or: test.sh path/to/load-secrets-helper
+native/helper/test.sh            # or: test.sh path/to/locket-helper
 ```
 
 Non-interactive (ARCHITECTURE §18 "helper"): no window, no panel, no focus change, no prompt, no general pasteboard;

@@ -1,23 +1,23 @@
-# load-secrets-helper 0.4.0 / 0.5: manual checks (a person at the Mac)
+# locket-helper 0.4.0 / 0.5: manual checks (a person at the Mac)
 
 What `native/helper/test.sh` and the vitest suites cannot check, because it needs a person: the real panels on
 screen, keyboard focus, the duration pop-ups, Touch ID or the login password, and the launcher check from a real
 agent. Nothing here was run by an agent. The final workflow merges these steps into `scripts/manual-test.sh`.
 
 Never point any of this at the real vault: everything below uses a throwaway Secure Enclave key, a random test key,
-and (part D) a throwaway `LOAD_SECRETS_HOME`. The keys `se-create` makes stay in the Secure Enclave only as blobs in
+and (part D) a throwaway `LOCKET_HOME`. The keys `se-create` makes stay in the Secure Enclave only as blobs in
 `$T`; deleting `$T` is enough.
 
 ## Setup (Terminal on the Mac itself, from the repository root)
 
-`se-agree` shows its panel only for the load-secrets agent of the helper's own installation (ARCHITECTURE §12.1), so
+`se-agree` shows its panel only for the locket agent of the helper's own installation (ARCHITECTURE §12.1), so
 running it from a shell is refused (`untrusted_launcher`). The steps drive it from a stand-in agent: a copy of the
 helper in a temporary `<T>/repo/native/helper/bin` and `<T>/repo/dist/agent/main.js`, run as `node <entry>` with no
 other argument and a clean environment.
 
 ```sh
 native/helper/build.sh
-H=$PWD/native/helper/bin/load-secrets-helper
+H=$PWD/native/helper/bin/locket-helper
 T=$(mktemp -d /tmp/lsmXXXX)
 mkdir -p "$T/repo/native/helper/bin" "$T/repo/dist/agent"
 cp "$H" "$T/repo/native/helper/bin/"
@@ -25,7 +25,7 @@ cat >"$T/repo/dist/agent/main.js" <<'JS'
 // Stand-in agent: runs the helper's se-agree with the request in $LSH_REQ, prints the answer.
 const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
-const helper = require('node:path').join(__dirname, '..', '..', 'native', 'helper', 'bin', 'load-secrets-helper')
+const helper = require('node:path').join(__dirname, '..', '..', 'native', 'helper', 'bin', 'locket-helper')
 const r = spawnSync(helper, ['se-agree'], { input: fs.readFileSync(process.env.LSH_REQ), stdio: ['pipe', 'pipe', 'inherit'] })
 process.stdout.write(r.stdout)
 JS
@@ -92,7 +92,7 @@ Appearance → Dark).
 | A14 | `ask approval-run 10` | do nothing | after 10 s the panel closes, `denied/timeout` |
 | A15 | `ask approval-run 10` | Return, then leave the sheet alone | at 10 s the sheet goes away, `denied/timeout` within 2 s |
 | A16 | `ask approval-unverified` | look | orange `This process could not be verified (the native helper could not read the calling process). This approval covers this request only.` instead of the chain line; no Duration pop-up; Deny / Approve → `"choice":{"type":"once"}` |
-| A17 | `ask approval-agent` | look | the chain `secrets ← zsh ← claude (4242) ← zsh ← Code Helper ← Code`, then orange `Requested by an AI agent (claude (4242)). This approval covers this request only.`; no Duration pop-up |
+| A17 | `ask approval-agent` | look | the chain `locket ← zsh ← claude (4242) ← zsh ← Code Helper ← Code`, then orange `Requested by an AI agent (claude (4242)). This approval covers this request only.`; no Duration pop-up |
 | A18 | `ask approval-write` | look | `Add PSQL_URL`, the detail line, the pop-up without Until the screen locks |
 | A19 | `ask approval-many` | look | 8 names then `and 4 more`; the missing line ends `…LAUNCHDARKLY_SDK_KEY` |
 | A20 | `ask approval-setup` | look | `Confirm Touch ID`, no project line, no names, no pop-up |
@@ -128,20 +128,20 @@ protector; uses a throwaway home, never the real vault.
 
 | # | steps | expected |
 |---|---|---|
-| D1 | From Terminal: `printf '{}' \| native/helper/bin/load-secrets-helper se-agree` | `{"type":"error","code":"untrusted_launcher",…}` at once, nothing on screen |
-| D2 | `export LOAD_SECRETS_HOME=$(mktemp -d /tmp/lsXXXX)`; `secrets setup` (choose Touch ID); `secrets add X --env prod` in a scratch repo; `secrets run --env prod -- true` | the approval panel appears (the agent started by the CLI passes the check); Approve, authenticate, the command runs |
-| D3 | `secrets agent stop`; start the agent by hand with a code-injecting variable: `env -i PATH="$PATH" HOME="$HOME" LOAD_SECRETS_HOME="$LOAD_SECRETS_HOME" NODE_OPTIONS=--no-warnings node dist/agent/main.js &`; then `secrets run --env prod -- true` | the helper refuses with `untrusted_launcher` and the CLI exits 5 without prompting. Stop the test agent with `secrets agent stop` afterwards. |
-| D4 | From a Claude Code session in the scratch repo: `secrets request --env prod --only X --for 15m --as "manual check"` | the token panel shows `claude (PID) asks for a token`, the label as its own claim, the chain through Claude Code; Allow → the token is printed |
-| D5 | Inside tmux (`tmux new`), `secrets run --env prod -- true` | the single-run approval window opens. `secrets doctor` shows the verified chain through the tmux server. |
-| D6 | With the token of D4 still live, quit Claude Code; then, from the terminal, `secrets grants ls` | the token is gone (ended when its session exited: the helper's `watch` reported the root's exit) |
+| D1 | From Terminal: `printf '{}' \| native/helper/bin/locket-helper se-agree` | `{"type":"error","code":"untrusted_launcher",…}` at once, nothing on screen |
+| D2 | `export LOCKET_HOME=$(mktemp -d /tmp/lsXXXX)`; `locket setup` (choose Touch ID); `locket add X --env prod` in a scratch repo; `locket run --env prod -- true` | the approval panel appears (the agent started by the CLI passes the check); Approve, authenticate, the command runs |
+| D3 | `locket agent stop`; start the agent by hand with a code-injecting variable: `env -i PATH="$PATH" HOME="$HOME" LOCKET_HOME="$LOCKET_HOME" NODE_OPTIONS=--no-warnings node dist/agent/main.js &`; then `locket run --env prod -- true` | the helper refuses with `untrusted_launcher` and the CLI exits 5 without prompting. Stop the test agent with `locket agent stop` afterwards. |
+| D4 | From a Claude Code session in the scratch repo: `locket request --env prod --only X --for 15m --as "manual check"` | the token panel shows `claude (PID) asks for a token`, the label as its own claim, the chain through Claude Code; Allow → the token is printed |
+| D5 | Inside tmux (`tmux new`), `locket run --env prod -- true` | the single-run approval window opens. `locket doctor` shows the verified chain through the tmux server. |
+| D6 | With the token of D4 still live, quit Claude Code; then, from the terminal, `locket grants ls` | the token is gone (ended when its session exited: the helper's `watch` reported the root's exit) |
 
-Clean up: `secrets agent stop; rm -rf "$LOAD_SECRETS_HOME"; unset LOAD_SECRETS_HOME`.
+Clean up: `locket agent stop; rm -rf "$LOCKET_HOME"; unset LOCKET_HOME`.
 
 ## E. Focus over other apps (feeds the M19 gate)
 
 | # | steps | expected |
 |---|---|---|
-| E1 | Make another app active (Safari, or the Load Secrets window), then run A1 from a background Terminal (`(sleep 3; ask approval-run) &`, switch away during the sleep) | the panel comes to the front and takes keyboard focus (Return / Escape act on it). Write down what happens if it does not (macOS 14+ cooperative activation) |
+| E1 | Make another app active (Safari, or the Locket window), then run A1 from a background Terminal (`(sleep 3; ask approval-run) &`, switch away during the sleep) | the panel comes to the front and takes keyboard focus (Return / Escape act on it). Write down what happens if it does not (macOS 14+ cooperative activation) |
 | E2 | Same with the token panel (`ask token-agent`) | same |
 | E3 | After answering E1, which app is active? | write it down (ARCHITECTURE M19c) |
 
@@ -150,19 +150,19 @@ Clean up: `secrets agent stop; rm -rf "$LOAD_SECRETS_HOME"; unset LOAD_SECRETS_H
 `test.sh` checks these rules up to the code-signing step (an ad hoc helper has no Team ID, and its TEAM variant
 refuses everything it is shown, since nothing on an agent's Mac is signed by the fake team). These need a Developer
 ID Application identity and a build of the app (`scripts/build-app.mjs`); they use a throwaway home. With
-`APP=.tmp-dist/app-release/arm64/Load\ Secrets.app` (or x64):
+`APP=.tmp-dist/app-release/arm64/Locket.app` (or x64):
 
 | # | steps | expected |
 |---|---|---|
-| F1 | From a committed tree: `node scripts/build-app.mjs --identity "Developer ID Application: … (TEAM)"`, then `printf '{"bundle":true}' \| "$APP/Contents/Helpers/load-secrets-helper" debug-trust` | `flavor` is `release`; `team` is your Team ID; `launcher.requirement` and `window[0].requirement` name it with `com.load-secrets.node` and `com.load-secrets.app`; `bundle_ok` is true (verify-app checks the same, and that a copy with a changed Resources/cli fails it) |
-| F2 | `export LOAD_SECRETS_HOME=$(mktemp -d /tmp/lsXXXX)`; `"$APP/Contents/Resources/bin/secrets" setup` (Touch ID), `add X --env prod` in a scratch repo, `run --env prod -- true` | the panels appear: the agent the CLI started (`BUNDLE/Contents/Helpers/node BUNDLE/…/dist/agent/main.js`) passes the release launcher check |
-| F3 | `"$APP/Contents/Resources/bin/secrets" agent stop`; `env -i PATH="$PATH" HOME="$HOME" LOAD_SECRETS_HOME="$LOAD_SECRETS_HOME" node "$APP/Contents/Resources/cli/dist/agent/main.js" &`; then `run --env prod -- true` | no panel, the passphrase is asked (`untrusted_launcher`: the parent is not the node of this installation) |
-| F3b | `agent stop`; start the bundle's own agent with a compile cache: `env -i PATH="$PATH" HOME="$HOME" LOAD_SECRETS_HOME="$LOAD_SECRETS_HOME" NODE_COMPILE_CACHE=$(mktemp -d /tmp/lsccXXXX) "$APP/Contents/Helpers/node" "$APP/Contents/Resources/cli/dist/agent/main.js" &`; then `run --env prod -- true` | no panel, the passphrase is asked (`untrusted_launcher`: a NODE_ variable is set in the parent's environment) |
+| F1 | From a committed tree: `node scripts/build-app.mjs --identity "Developer ID Application: … (TEAM)"`, then `printf '{"bundle":true}' \| "$APP/Contents/Helpers/locket-helper" debug-trust` | `flavor` is `release`; `team` is your Team ID; `launcher.requirement` and `window[0].requirement` name it with `com.locket.node` and `com.locket.app`; `bundle_ok` is true (verify-app checks the same, and that a copy with a changed Resources/cli fails it) |
+| F2 | `export LOCKET_HOME=$(mktemp -d /tmp/lsXXXX)`; `"$APP/Contents/Resources/bin/locket" setup` (Touch ID), `add X --env prod` in a scratch repo, `run --env prod -- true` | the panels appear: the agent the CLI started (`BUNDLE/Contents/Helpers/node BUNDLE/…/dist/agent/main.js`) passes the release launcher check |
+| F3 | `"$APP/Contents/Resources/bin/locket" agent stop`; `env -i PATH="$PATH" HOME="$HOME" LOCKET_HOME="$LOCKET_HOME" node "$APP/Contents/Resources/cli/dist/agent/main.js" &`; then `run --env prod -- true` | no panel, the passphrase is asked (`untrusted_launcher`: the parent is not the node of this installation) |
+| F3b | `agent stop`; start the bundle's own agent with a compile cache: `env -i PATH="$PATH" HOME="$HOME" LOCKET_HOME="$LOCKET_HOME" NODE_COMPILE_CACHE=$(mktemp -d /tmp/lsccXXXX) "$APP/Contents/Helpers/node" "$APP/Contents/Resources/cli/dist/agent/main.js" &`; then `run --env prod -- true` | no panel, the passphrase is asked (`untrusted_launcher`: a NODE_ variable is set in the parent's environment) |
 | F4 | Copy the app elsewhere and replace its `Contents/Helpers/node` with another node binary (its signature is no longer ours); run F2's `run` from that copy | no panel (the parent's node is not validly signed by this installation's team) |
-| F4b | Copy the app elsewhere (`cp -cR`), append a newline to the copy's `Contents/Resources/cli/dist/agent/main.js`; run F2's `run` with the copy's `Resources/bin/secrets` | no panel (this installation's bundle does not pass a strict validation against its team) |
-| F4c | `mkdir -p /tmp/lsrel/native/helper/bin && cp "$APP/Contents/Helpers/load-secrets-helper" /tmp/lsrel/native/helper/bin/ && printf '{}' \| /tmp/lsrel/native/helper/bin/load-secrets-helper debug-trust`; `rm -rf /tmp/lsrel` | `installation` null, no window candidate: the bundled (release-flavour) helper has no dev rule |
+| F4b | Copy the app elsewhere (`cp -cR`), append a newline to the copy's `Contents/Resources/cli/dist/agent/main.js`; run F2's `run` with the copy's `Resources/bin/locket` | no panel (this installation's bundle does not pass a strict validation against its team) |
+| F4c | `mkdir -p /tmp/lsrel/native/helper/bin && cp "$APP/Contents/Helpers/locket-helper" /tmp/lsrel/native/helper/bin/ && printf '{}' \| /tmp/lsrel/native/helper/bin/locket-helper debug-trust`; `rm -rf /tmp/lsrel` | `installation` null, no window candidate: the bundled (release-flavour) helper has no dev rule |
 | F5 | `node scripts/verify-app.mjs "$APP" --live` | the app opened normally is attested (`nativeWindow` true); opened with NODE_COMPILE_CACHE (`open --env`) it is not, and no cache is written; opened with `--remote-debugging-port=0` or `--inspect` it exits at once |
-| F5b | A managed Mac's CA variable: `launchctl setenv NODE_EXTRA_CA_CERTS /tmp/none.pem`, open the app from Finder (or `open -a "$APP" --args --home "$LOAD_SECRETS_HOME"`) and edit a secret; then quit it, `launchctl unsetenv NODE_EXTRA_CA_CERTS` | no approval for the edit: the app is still attested with NODE_EXTRA_CA_CERTS in launchd's environment (any other NODE_ variable set the same way, such as `NODE_ICU_DATA`, does make the edit ask for approval) |
-| F6 | A dev helper and dev app signed with your Apple Development identity (`CODESIGN_IDENTITY=… native/helper/build.sh`, the same identity for `npm run dev`): edit a secret in the dev window | no approval for the edit: the dev window is attested (`com.load-secrets.app.dev`, argv `[exe, build, --home H, --dev-url …]`) |
+| F5b | A managed Mac's CA variable: `launchctl setenv NODE_EXTRA_CA_CERTS /tmp/none.pem`, open the app from Finder (or `open -a "$APP" --args --home "$LOCKET_HOME"`) and edit a secret; then quit it, `launchctl unsetenv NODE_EXTRA_CA_CERTS` | no approval for the edit: the app is still attested with NODE_EXTRA_CA_CERTS in launchd's environment (any other NODE_ variable set the same way, such as `NODE_ICU_DATA`, does make the edit ask for approval) |
+| F6 | A dev helper and dev app signed with your Apple Development identity (`CODESIGN_IDENTITY=… native/helper/build.sh`, the same identity for `npm run dev`): edit a secret in the dev window | no approval for the edit: the dev window is attested (`com.locket.app.dev`, argv `[exe, build, --home H, --dev-url …]`) |
 
-Clean up: `"$APP/Contents/Resources/bin/secrets" agent stop; rm -rf "$LOAD_SECRETS_HOME"; unset LOAD_SECRETS_HOME`.
+Clean up: `"$APP/Contents/Resources/bin/locket" agent stop; rm -rf "$LOCKET_HOME"; unset LOCKET_HOME`.

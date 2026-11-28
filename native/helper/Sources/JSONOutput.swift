@@ -120,7 +120,7 @@ enum Output {
 /// shared secrets or key blobs here: only codes, lengths and field names.
 enum Diagnostics {
     static func log(_ message: String) {
-        let line = "load-secrets-helper: \(message)\n"
+        let line = "locket-helper: \(message)\n"
         FileHandle.standardError.write(Data(line.utf8))
     }
 }

@@ -153,7 +153,7 @@ export function projectResponse(p: ProjectSpec, caller: CallerContext, over: Par
 export const STATUS: StatusResponse = {
   type: 'status', version: PROTOCOL_VERSION, vaultExists: true, vaultFormat: 2, unlocked: false, grants: [], tokens: [], pid: 777,
   settings: structuredClone(DEFAULT_SETTINGS), protectors: ['passphrase'], helper: null, watch: 'unavailable',
-  startedFrom: 'gui', peerIdentity: 'none', peerWhy: 'the native helper is disabled (LOAD_SECRETS_HELPER=none)',
+  startedFrom: 'gui', peerIdentity: 'none', peerWhy: 'the native helper is disabled (LOCKET_HELPER=none)',
 }
 
 // ---------------------------------------------------------------------------
@@ -273,7 +273,7 @@ export function fake(o: FakeOptions = {}): Fake {
     locateHelper: () => ({ helper: null, disabled: true }),
     windowAvailable: () => o.window ?? { ok: false, why: 'the window is not built in this version' },
     launchWindow: async l => { launched.push(structuredClone(l)); return o.launch ? o.launch(l) : 'opened' },
-    agentCommand: () => ['/usr/local/bin/node', '/opt/load-secrets/dist/agent/main.js'],
+    agentCommand: () => ['/usr/local/bin/node', '/opt/locket/dist/agent/main.js'],
     readVaultFile: async () => {
       if (o.vaultFile === undefined || o.vaultFile === null) throw new SecretsError('no_vault', 'no vault')
       return o.vaultFile.file

@@ -183,10 +183,10 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
     const d = decision()
     if (d.kind === 'refuse') {
       return opts.build === 'release'
-        ? { code: 'agent_unavailable', message: 'the agent is not running and this app cannot start it', hints: ['secrets doctor'] }
-        : { code: 'agent_unavailable', message: 'the agent is not running; start it once from a terminal: secrets window', hints: ['secrets window'] }
+        ? { code: 'agent_unavailable', message: 'the agent is not running and this app cannot start it', hints: ['locket doctor'] }
+        : { code: 'agent_unavailable', message: 'the agent is not running; start it once from a terminal: locket window', hints: ['locket window'] }
     }
-    return { code: 'agent_unavailable', message: 'the agent did not start', hints: [`tail -n 40 ${shellQuote(opts.paths.agentLog)}`, 'secrets doctor'] }
+    return { code: 'agent_unavailable', message: 'the agent did not start', hints: [`tail -n 40 ${shellQuote(opts.paths.agentLog)}`, 'locket doctor'] }
   }
 
   async function start(): Promise<boolean> {
@@ -243,7 +243,7 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
           const message = TIMEOUT.has(r.code)
             ? `the agent did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} s`
             : 'the agent stopped while handling the request'
-          return { ok: false, failure: { code: 'agent_unavailable', message, hints: ['secrets doctor'] } }
+          return { ok: false, failure: { code: 'agent_unavailable', message, hints: ['locket doctor'] } }
         }
         setUp(true)
         let parsed: unknown

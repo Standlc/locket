@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Load Secrets.app (ARCHITECTURE §15.1). build.sh substitutes @ID@: com.load-secrets.window for the npm packages,
-     com.load-secrets.window.dev for the dev build in native/window/bin. The versions must equal the packages'. -->
+<!-- Locket.app (ARCHITECTURE §15.1). build.sh substitutes @ID@: com.locket.window for the npm packages,
+     com.locket.window.dev for the dev build in native/window/bin. The versions must equal the packages'. -->
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
 	<string>@ID@</string>
 	<key>CFBundleName</key>
-	<string>Load Secrets</string>
+	<string>Locket</string>
 	<key>CFBundleDisplayName</key>
-	<string>Load Secrets</string>
+	<string>Locket</string>
 	<key>CFBundleExecutable</key>
-	<string>load-secrets-window</string>
+	<string>locket-window</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>
@@ -39,6 +39,6 @@
 	<key>NSQuitAlwaysKeepsWindows</key>
 	<false/>
 	<key>NSHumanReadableCopyright</key>
-	<string>load-secrets, MIT License</string>
+	<string>locket, MIT License</string>
 </dict>
 </plist>

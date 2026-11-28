@@ -35,7 +35,7 @@ export function startUpdates(o: { build: BuildKind; feed: string; agent: AgentLi
     downloaded = true
     o.log.event('update_downloaded')
     const win = o.window()
-    const box = { type: 'info' as const, message: 'A new version of Load Secrets is ready.', detail: 'Restart to use it. The vault locks.', buttons: ['Restart', 'Later'], defaultId: 0, cancelId: 1 }
+    const box = { type: 'info' as const, message: 'A new version of Locket is ready.', detail: 'Restart to use it. The vault locks.', buttons: ['Restart', 'Later'], defaultId: 0, cancelId: 1 }
     const r = win !== null && !win.isDestroyed() ? await dialog.showMessageBox(win, box) : await dialog.showMessageBox(box)
     if (r.response !== 0) return
     await stopAgent()

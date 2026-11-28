@@ -4,22 +4,22 @@
  *
  * Rules enforced here:
  * - Release builds: exactly `BUNDLE/Contents/Helpers/node BUNDLE/Contents/Resources/cli/dist/agent/main.js`, the
- *   command the helper's launcher check accepts (§5.1), where BUNDLE is the `Load Secrets.app` holding this
+ *   command the helper's launcher check accepts (§5.1), where BUNDLE is the `Locket.app` holding this
  *   executable. No saved command is ever read.
  * - Development and test builds: only the `agentCommand` saved in window.json, and only when it is exactly 0.4's dev
- *   form for the repository holding this executable (`<repo>/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/
+ *   form for the repository holding this executable (`<repo>/.tmp-dist/electron-dev/Locket Dev.app/Contents/
  *   MacOS/Electron`, or `<repo>/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron` as Playwright runs
  *   it): `NODE <repo>/dist/agent/main.js`, or `NODE --import <repo>/node_modules/tsx/dist/loader.mjs
  *   <repo>/src/agent/main.ts` (the loader as a path or a file: URL). NODE is an absolute executable regular file whose
  *   real name is `node` or `nodejs`. Paths are compared by realpath; the argv run carries the verified real paths.
- * - The environment is helperEnv() (PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG, LC_*) plus LOAD_SECRETS_HOME,
- *   LOAD_SECRETS_AGENT_ORIGIN=gui and, only when it is `none`, LOAD_SECRETS_HELPER: never NODE_OPTIONS, a DYLD_
+ * - The environment is helperEnv() (PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG, LC_*) plus LOCKET_HOME,
+ *   LOCKET_AGENT_ORIGIN=gui and, only when it is `none`, LOCKET_HELPER: never NODE_OPTIONS, a DYLD_
  *   variable or anything else of the app's environment.
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DEV_APP_DIR, DEV_APP_EXECUTABLE, DEV_APP_NAME, bundleOfMainExecutable, layout } from '../../bundle.js'
+import { DEV_APP_DIR, DEV_APP_EXECUTABLE, DEV_APP_NAME, bundleOfMainExecutable, layout, nativePartsDisabled } from '../../bundle.js'
 import { helperEnv } from '../../run/spawn.js'
 import type { BuildKind } from '../contracts.js'
 
@@ -115,8 +115,8 @@ export function loaderPath(s: string): string | null {
 
 /** AgentStart.decide: the argv for a saved command, or why it is refused. */
 export function decideDev(command: readonly string[], entries: DevEntries | null): Decision {
-  if (command.length === 0) return { kind: 'refuse', why: 'no agent command saved (run secrets window once from a terminal)' }
-  if (entries === null) return { kind: 'refuse', why: 'this window is not inside a load-secrets installation' }
+  if (command.length === 0) return { kind: 'refuse', why: 'no agent command saved (run locket window once from a terminal)' }
+  if (entries === null) return { kind: 'refuse', why: 'this window is not inside a Locket installation' }
   const node = command[0] as string
   if (!node.startsWith('/') || !isExecutableFile(node)) return { kind: 'refuse', why: 'the saved node is not an executable file' }
   // node's execPath, as the CLI saves it (process.execPath): never another interpreter given the entry.
@@ -141,7 +141,7 @@ export function decideDev(command: readonly string[], entries: DevEntries | null
 /** Release builds: the bundle's own Node and agent entry. */
 export function decideRelease(realExecutable: string | null): Decision {
   const bundle = realExecutable === null ? null : bundleOfMainExecutable(realExecutable)
-  if (bundle === null) return { kind: 'refuse', why: 'this app is not inside a Load Secrets bundle' }
+  if (bundle === null) return { kind: 'refuse', why: 'this app is not inside a Locket bundle' }
   const l = layout(bundle)
   if (!isExecutableFile(l.node) || !isRegularFile(l.agentEntry)) return { kind: 'refuse', why: 'the bundle has no agent to start' }
   return { kind: 'run', argv: [l.node, l.agentEntry] }
@@ -157,7 +157,7 @@ export function decide(build: BuildKind, execPath: string, savedCommand: readonl
 
 /** helperEnv() of src/run/spawn.ts, plus the agent's variables (AgentStart.environment). */
 export function agentEnvironment(home: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const extra: Record<string, string> = { LOAD_SECRETS_HOME: home, LOAD_SECRETS_AGENT_ORIGIN: 'gui' }
-  if (env['LOAD_SECRETS_HELPER'] === 'none') extra['LOAD_SECRETS_HELPER'] = 'none'
+  const extra: Record<string, string> = { LOCKET_HOME: home, LOCKET_AGENT_ORIGIN: 'gui' }
+  if (nativePartsDisabled(env)) extra['LOCKET_HELPER'] = 'none'
   return helperEnv(extra)
 }

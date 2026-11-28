@@ -12,7 +12,7 @@ import { CLAUDE_NATIVE, CLAUDE_NPM, HUMAN_API, HUMAN_TMUX, MARKER_ONLY, WINDOW, 
 
 const T0 = 1_800_000_000_000
 const MIN = 60_000
-const H = 'secrets ← zsh (5100) ← login ← iTerm2'
+const H = 'locket ← zsh (5100) ← login ← iTerm2'
 const m = (minutes: number): GrantChoice => ({ type: 'minutes', minutes })
 const DB = { id: 'e-db', name: 'DB_URL' }
 const KEY = { id: 'e-key', name: 'API_KEY' }

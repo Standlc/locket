@@ -3,10 +3,10 @@ import WebKit
 
 /// The page ⇄ native bridge (ARCHITECTURE §15.2).
 ///
-/// UI → native: `window.webkit.messageHandlers.secrets.postMessage(call)` resolves with a BridgeReply
+/// UI → native: `window.webkit.messageHandlers.locket.postMessage(call)` resolves with a BridgeReply
 /// (WKScriptMessageHandlerWithReply, page content world, main frame of lsw://app only). Every call is validated; a
 /// `request` body is rebuilt from an allow-list (Validate), so `v`, `caller`, `auth` and `grant` are always the host's.
-/// native → UI: `window.__secretsBridge.receive(event)` through callAsyncJavaScript with the event as an argument, into
+/// native → UI: `window.__locketBridge.receive(event)` through callAsyncJavaScript with the event as an argument, into
 /// the queue the document-start user script installs. Neither path is subject to the page's CSP.
 ///
 /// Typed/imported values are sent only on Save. Stored values enter rows or the edit form only through dedicated
@@ -14,7 +14,7 @@ import WebKit
 /// responses pass PageFilter. Passphrases and tokens stay native; value text is never recorded in diagnostics.
 @MainActor
 final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
-    static let name = "secrets"
+    static let name = "locket"
     static let revealSeconds = 5
 
     /// Installed at document start in the page world, main frame only.
@@ -33,7 +33,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
           return () => { if (sink === fn) sink = null; };
         },
       });
-      Object.defineProperty(window, '__secretsBridge', { value: api, writable: false, configurable: false, enumerable: false });
+      Object.defineProperty(window, '__locketBridge', { value: api, writable: false, configurable: false, enumerable: false });
     })();
     """ }
 
@@ -342,7 +342,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     ]
 
     func write(_ body: [String: Any]) async -> [String: Any] {
-        guard !sessionLatched else { return Self.errorReply("denied", "Unlock Load Secrets to edit your vault.") }
+        guard !sessionLatched else { return Self.errorReply("denied", "Unlock Locket to edit your vault.") }
         let result = await link.send(body, timeout: AgentLink.approvalTimeoutSeconds)
         if case .success(let response) = result, response["type"] as? String == "error",
            response["code"] as? String == "denied" { sessionLocked() }
@@ -415,7 +415,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
 
     func editEntry(_ c: EditEntryCall) async -> [String: Any] {
         defer { c.clearValue() }
-        guard !sessionLatched else { return Self.errorReply("denied", "Unlock Load Secrets to edit your vault.") }
+        guard !sessionLatched else { return Self.errorReply("denied", "Unlock Locket to edit your vault.") }
         guard !savingValue, !choosingImportFile, !approval.busy else {
             return Self.errorReply("invalid_request", "Finish the current request before editing a secret.")
         }
@@ -481,7 +481,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
 
     func setValue(_ c: SetValueCall) async -> [String: Any] {
         defer { c.clearValue() }
-        guard !sessionLatched else { return Self.errorReply("denied", "Unlock Load Secrets to edit your vault.") }
+        guard !sessionLatched else { return Self.errorReply("denied", "Unlock Locket to edit your vault.") }
         guard !savingValue, !choosingImportFile, !approval.busy else {
             return Self.errorReply("invalid_request", "Finish the current request before saving a value.")
         }
@@ -516,7 +516,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         defer { choosingImportFile = false }
         let session = await windowSession("status")
         guard current(), J.bool((session["session"] as? [String: Any])?["unlocked"]) == true else {
-            return Self.errorReply("denied", "Unlock Load Secrets to import secrets.")
+            return Self.errorReply("denied", "Unlock Locket to import secrets.")
         }
         let result = await link.send(["type": "project_directory", "project": ["id": projectId]], timeout: AgentLink.pollTimeoutSeconds)
         guard current() else { return Self.cancelledReply }
@@ -536,7 +536,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         guard current() else { return Self.cancelledReply }
         let finalSession = await windowSession("status")
         guard current(), J.bool((finalSession["session"] as? [String: Any])?["unlocked"]) == true else { return Self.cancelledReply }
-        let homes = [link.paths.home, HomePaths.defaultHome]
+        let homes = [link.paths.home, HomePaths.support + "/locket", HomePaths.support + "/load-secrets"]
         let draft = await Task.detached(priority: .userInitiated) {
             do { return Result<ImportFile.Draft, ImportFile.Failure>.success(try ImportFile.read(path, protectedHomes: homes)) }
             catch let failure as ImportFile.Failure { return .failure(failure) }
@@ -588,7 +588,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
 
     func importValues(_ call: ImportValuesCall) async -> [String: Any] {
         defer { call.clearValues() }
-        guard !sessionLatched else { return Self.errorReply("denied", "Unlock Load Secrets to import secrets.") }
+        guard !sessionLatched else { return Self.errorReply("denied", "Unlock Locket to import secrets.") }
         guard !savingValue, !choosingImportFile, !approval.busy else {
             return Self.errorReply("invalid_request", "Finish the current request before importing secrets.")
         }
@@ -617,7 +617,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         guard pageReady, let webView else { return }
         if recordReplies { pushes.append(Log.json(event)) }
         Task { @MainActor in
-            _ = try? await webView.callAsyncJavaScript("window.__secretsBridge.receive(event); return true",
+            _ = try? await webView.callAsyncJavaScript("window.__locketBridge.receive(event); return true",
                                                        arguments: ["event": event], in: nil, contentWorld: .page)
         }
     }

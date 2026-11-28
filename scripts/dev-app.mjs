@@ -12,14 +12,14 @@
 //   (the agent keeps running). --watch-agent stops the agent when src/agent/** or a shared src/*.ts changes (the
 //   window starts it again on its next request; the vault locks). --watch-helper rebuilds the helper in the
 //   background when native/helper/Sources changes; the next call uses it.
-// - The dev app (§8.2) is made once per Electron version at .tmp-dist/electron-dev/Load Secrets Dev.app: a copy of
-//   node_modules/electron's Electron.app named "Load Secrets Dev" (com.load-secrets.app.dev) with our icon, the
+// - The dev app (§8.2) is made once per Electron version at .tmp-dist/electron-dev/Locket Dev.app: a copy of
+//   node_modules/electron's Electron.app named "Locket Dev" (com.locket.app.dev) with our icon, the
 //   RunAsNode, NODE_OPTIONS and inspect fuses off, signed ad hoc with the hardened runtime. The helper verifies the
 //   window by its CDHash. Setting CODESIGN_IDENTITY to a certificate opts into Team ID verification. It runs the app code
 //   built in dev mode into .tmp-dist/electron-dev/build, launched with `open -n -a` so its parent is launchd:
 //   `<dev app> --args <build> --home H --dev-url http://127.0.0.1:PORT/dev.html`.
 // - --offscreen (integration checks) never opens or activates a window: it runs the plain Electron binary with a
-//   test-mode build (.tmp-dist/electron-dev/build-test), --offscreen and LOAD_SECRETS_HELPER=none, logging to
+//   test-mode build (.tmp-dist/electron-dev/build-test), --offscreen and LOCKET_HELPER=none, logging to
 //   <home>/dev-window.log.
 // - The window gets its agent from <home>/window.json's agentCommand (the source agent through tsx), as with
 //   dev-window.mjs. The dev app is made (or re-signed) first; then the helper (and, for the dev app, the activation
@@ -44,19 +44,19 @@ import { electronSigningTargets } from './verify-app.mjs'
 
 // src/bundle.ts DEV_APP_REL, DEV_BUILD_REL, DEV_APP_BUNDLE_ID, DEV_APP_EXECUTABLE.
 export const DEV_DIR = path.join(ROOT, '.tmp-dist', 'electron-dev')
-export const DEV_APP = path.join(DEV_DIR, 'Load Secrets Dev.app')
+export const DEV_APP = path.join(DEV_DIR, 'Locket Dev.app')
 export const DEV_EXE = path.join(DEV_APP, 'Contents', 'MacOS', 'Electron')
 export const DEV_BUILD = path.join(DEV_DIR, 'build')
 export const TEST_BUILD = path.join(DEV_DIR, 'build-test')
-export const DEV_BUNDLE_ID = 'com.load-secrets.app.dev'
-export const DEV_NAME = 'Load Secrets Dev'
+export const DEV_BUNDLE_ID = 'com.locket.app.dev'
+export const DEV_NAME = 'Locket Dev'
 const MARKER = path.join(DEV_DIR, 'dev-app.json')
 const NATIVE_MARKER = path.join(DEV_DIR, 'native-builds.json')
 const SOURCE_APP = path.join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app')
 const ICON = path.join(ROOT, 'packaging', 'AppIcon.icns')
 const ENTITLEMENTS = path.join(ROOT, 'packaging', 'entitlements', 'app.plist')
 const ENTITLEMENTS_ADHOC = path.join(ROOT, 'packaging', 'entitlements', 'app-dev-adhoc.plist')
-const HELPER = path.join(ROOT, 'native', 'helper', 'bin', 'load-secrets-helper')
+const HELPER = path.join(ROOT, 'native', 'helper', 'bin', 'locket-helper')
 const ARCH = process.arch === 'arm64' ? 'arm64' : 'x86_64'
 const ADDON = path.join(ROOT, 'native', 'app-addon', 'bin', `activation-${ARCH}.node`)
 const MAX_SOCKET = 103
@@ -114,7 +114,7 @@ const NORMAL_VAULT = 'Use a separate dev home, not the normal vault.'
  * home.ts isDefaultHome: a $HOME set for one run must not hide the real vault.
  */
 const isDefaultVault = (home, homedir, userHome) => [homedir, userHome]
-  .some(h => samePath(home, path.join(h, 'Library', 'Application Support', 'load-secrets')))
+  .some(h => ['locket', 'load-secrets'].some(name => samePath(home, path.join(h, 'Library', 'Application Support', name))))
 
 /** The safeguards that need no process: platform, port, the default vault, socket path lengths. */
 export function checkOptions(o, { platform = process.platform, homedir = os.homedir(), userHome = os.userInfo().homedir } = {}) {
@@ -166,7 +166,7 @@ export function request(socketPath, body, timeout = 1000) {
  * The environment `open` gets when it launches the dev app. `open` hands its own environment to the app, and the
  * helper refuses to verify a window whose environment has any NODE_*, ELECTRON_* or DYLD_* variable (§5.2): npm run
  * dev's would carry NODE_ENV (Vite) and npm's variables. So the app gets only what src/run/spawn.ts helperEnv() keeps,
- * as `secrets window` does.
+ * as `locket window` does.
  */
 export function launchEnv(env = process.env) {
   const out = {}
@@ -282,7 +282,7 @@ export function* devSigningCommands(identity, app) {
 }
 
 /**
- * Makes .tmp-dist/electron-dev/Load Secrets Dev.app, signed with `identity` (signingIdentity()), when it is missing,
+ * Makes .tmp-dist/electron-dev/Locket Dev.app, signed with `identity` (signingIdentity()), when it is missing,
  * or was made for another Electron version or identity. Returns { rebuilt }. Never launches it.
  */
 export async function ensureDevApp({ identity, log = console.log }) {
@@ -383,7 +383,7 @@ async function main() {
     if (offscreen) {
       logFd ??= fs.openSync(path.join(home, 'dev-window.log'), 'a', 0o600)
       const electron = createRequire(import.meta.url)('electron')
-      const env = { ...process.env, LOAD_SECRETS_HELPER: 'none' }
+      const env = { ...process.env, LOCKET_HELPER: 'none' }
       delete env.ELECTRON_RUN_AS_NODE
       delete env.NODE_OPTIONS
       child = spawn(electron, [build, '--home', home, '--offscreen', '--dev-url', url], { cwd: ROOT, env, stdio: ['ignore', logFd, logFd] })

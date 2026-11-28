@@ -1,5 +1,5 @@
 /**
- * `secrets grants ls | revoke (ID | --all)`, `secrets lock`. Owner: CLI. User grants and agent tokens alike.
+ * `locket grants ls | revoke (ID | --all)`, `locket lock`. Owner: CLI. User grants and agent tokens alike.
  *
  * `grants ls`: `KIND  PROJECT  ENV  NAMES  EXPIRES  WHO  ID`; kinds `run`, `write`, `token`; EXPIRES a time (`MMM D
  * HH:MM` when not today; `lock` for an until-lock grant), or `NAME (PID) exits` for a session token; WHO = the grant's
@@ -58,7 +58,7 @@ export function register(program: Command, deps: CliDeps): void {
     .option('--all', 'revoke every grant and token')
     .action(async (id: string | undefined, opts: { all?: boolean }) => {
       const all = opts.all === true
-      if ((id === undefined) === !all) throw usage('pass a grant or token id (or a unique prefix) or --all, not both', ['secrets grants ls', 'secrets grants revoke --all'])
+      if ((id === undefined) === !all) throw usage('pass a grant or token id (or a unique prefix) or --all, not both', ['locket grants ls', 'locket grants revoke --all'])
       const ctx = await deps.cliContext()
       if (all) {
         const res = deps.expect(await deps.send(ctx.client, { type: 'grant_revoke', ...base(ctx), id: 'all' }), 'revoked')
@@ -71,12 +71,12 @@ export function register(program: Command, deps: CliDeps): void {
         ...list.tokens.map(t => ({ id: t.id, what: 'token', place: placeText(t.project.name, t.env) })),
       ]
       const matches = items.filter(x => x.id.startsWith(id as string))
-      if (matches.length === 0) throw new SecretsError('not_found', `no grant or token matching ${id}`, ['secrets grants ls'])
+      if (matches.length === 0) throw new SecretsError('not_found', `no grant or token matching ${id}`, ['locket grants ls'])
       if (matches.length > 1) {
         throw new SecretsError(
           'ambiguous',
           `several grants or tokens match ${id}; use a longer prefix\n${matches.map(m => `${m.id}  ${m.what}  ${m.place}`).join('\n')}`,
-          matches.map(m => `secrets grants revoke ${m.id}`),
+          matches.map(m => `locket grants revoke ${m.id}`),
         )
       }
       const target = matches[0]!

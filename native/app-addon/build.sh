@@ -7,7 +7,7 @@
 #
 # Node-API is ABI-stable, so there is no node-gyp: clang against node_modules/node-api-headers, a bundle whose
 # napi_* symbols resolve in the host process (Electron's main process) at load. scripts/build-app.mjs copies the
-# addon for the target arch to Load Secrets.app/Contents/Resources/addon/activation.node and re-signs it with the
+# addon for the target arch to Locket.app/Contents/Resources/addon/activation.node and re-signs it with the
 # app's identity (library validation under the hardened runtime). Development loads bin/ directly.
 #
 # Command Line Tools only (clang, codesign).
@@ -35,8 +35,8 @@ for arch in $ARCHS; do
     -bundle -undefined dynamic_lookup -framework AppKit \
     -o "$tmp" "$HERE/activation.m"
   # The linker's own ad hoc signature is replaced ("replacing existing signature" is not worth printing).
-  codesign --force --sign "$IDENTITY" --identifier com.load-secrets.app.activation "$tmp" 2>/dev/null \
-    || codesign --force --sign "$IDENTITY" --identifier com.load-secrets.app.activation "$tmp"
+  codesign --force --sign "$IDENTITY" --identifier com.locket.app.activation "$tmp" 2>/dev/null \
+    || codesign --force --sign "$IDENTITY" --identifier com.locket.app.activation "$tmp"
   mv -f "$tmp" "$out"
   echo "== native/app-addon/bin/activation-$arch.node $(stat -f %z "$out") B, identity: $IDENTITY"
 done

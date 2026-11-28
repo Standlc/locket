@@ -5,7 +5,7 @@ import Security
 /// Data-protection keychain spike (kSecUseDataProtectionKeychain = true).
 /// Expected failure mode for an unentitled binary: -34018 errSecMissingEntitlement.
 enum KC {
-    static let service = "load-secrets-spike"
+    static let service = "locket-spike"
 
     static func baseQuery(account: String) -> [String: Any] {
         [
@@ -49,7 +49,7 @@ enum KC {
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         let ctx = LAContext()
-        ctx.localizedReason = "load-secrets wants to read the spike keychain item"
+        ctx.localizedReason = "locket wants to read the spike keychain item"
         q[kSecUseAuthenticationContext as String] = ctx
         var result: CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary, &result)

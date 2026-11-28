@@ -11,8 +11,8 @@ import { once } from 'node:events'
 import { createServer } from 'vite'
 import { DEFAULT_DEV_HOME, PROJECT_ROOT as ROOT } from './dev-paths.mjs'
 
-const APP = path.join(ROOT, 'native/window/bin/Load Secrets.app')
-const EXE = path.join(APP, 'Contents/MacOS/load-secrets-window')
+const APP = path.join(ROOT, 'native/window/bin/Locket.app')
+const EXE = path.join(APP, 'Contents/MacOS/locket-window')
 const args = process.argv.slice(2)
 if (args.includes('--help')) {
   console.log('Usage: npm run dev -- [--home PATH] [--port PORT] [--offscreen]')
@@ -96,7 +96,7 @@ async function stop(code = 0) {
       await sleep(50)
     }
     if (closed) await request(path.join(home, 'agent.sock'), { v: 2, type: 'shutdown' }).catch(() => {})
-    else { console.error('The dev window did not close. Quit Load Secrets — Development to finish stopping it.'); code = 1 }
+    else { console.error('The dev window did not close. Quit Locket — Development to finish stopping it.'); code = 1 }
   }
   await server?.close()
   if (logFd !== undefined) fs.closeSync(logFd)
@@ -109,15 +109,15 @@ process.on('SIGTERM', () => void stop())
 try {
   if (process.platform !== 'darwin') throw new Error('The native dev window needs macOS.')
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('--port must be between 1 and 65535')
-  const defaultHome = path.join(os.homedir(), 'Library/Application Support/load-secrets')
+  const support = path.join(os.homedir(), 'Library', 'Application Support')
   const real = p => { try { return fs.realpathSync(p) } catch { return p } }
-  if (real(home) === real(defaultHome)) throw new Error('Use a separate dev home, not the normal vault.')
+  if (['locket', 'load-secrets'].some(name => real(home) === real(path.join(support, name)))) throw new Error('Use a separate dev home, not the normal vault.')
   if (Buffer.byteLength(socket) >= 104) throw new Error('The dev home path is too long; use --home /tmp/lsdev.')
   await fsp.mkdir(home, { recursive: true, mode: 0o700 })
   await fsp.chmod(home, 0o700)
   const existing = await request(socket, { v: 1, type: 'dev-status' }).catch(() => null)
   if (existing) throw new Error('A window already uses this dev home. Close it before starting another dev session.')
-  const releaseHosts = ['arm64', 'x64'].map(arch => path.join(ROOT, 'packages', `darwin-${arch}`, 'app', 'Load Secrets.app', 'Contents/MacOS/load-secrets-window'))
+  const releaseHosts = ['arm64', 'x64'].map(arch => path.join(ROOT, 'packages', `darwin-${arch}`, 'app', 'Locket.app', 'Contents/MacOS/locket-window'))
   if (await needsBuild('window', EXE) || releaseHosts.some(executable => !fs.existsSync(executable))) {
     console.log('Building the native dev host (needed once, and after Swift changes)…')
     // The helper validates both release pins even in development; a fresh checkout needs both signed bundles.
@@ -125,7 +125,7 @@ try {
   }
   // Signing the window updates the helper's trusted window pins. Rebuild the helper after the host, before
   // starting the source daemon; otherwise a fresh dev host cannot authenticate its edit session.
-  if (await needsBuild('helper', path.join(ROOT, 'native/helper/bin/load-secrets-helper'))) {
+  if (await needsBuild('helper', path.join(ROOT, 'native/helper/bin/locket-helper'))) {
     console.log('Building the native authentication helper…')
     await command('bash', ['native/helper/build.sh'], { env: { ...process.env, ARCHS: process.arch === 'arm64' ? 'arm64' : 'x86_64' } })
   }
@@ -144,7 +144,7 @@ try {
   if (offscreen) {
     logFd = fs.openSync(path.join(home, 'dev-window.log'), 'a', 0o600)
     native = spawn(EXE, [...hostArgs, '--offscreen', '--test-hooks', '--snapshots', home], {
-      cwd: ROOT, env: { ...process.env, LOAD_SECRETS_HELPER: 'none' }, stdio: ['ignore', logFd, logFd],
+      cwd: ROOT, env: { ...process.env, LOCKET_HELPER: 'none' }, stdio: ['ignore', logFd, logFd],
     })
     native.on('error', error => { console.error(error.message); void stop(1) })
     native.on('exit', code => { if (!stopping) void stop(code ?? 0) })

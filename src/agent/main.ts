@@ -1,6 +1,6 @@
 /**
  * Agent entrypoint: `node dist/agent/main.js` (dev: `node --import <tsx loader> src/agent/main.ts`). Owner: daemon.
- * Starts the server on paths.home() (LOAD_SECRETS_HOME, else the default home); exits when the server stops (a
+ * Starts the server on paths.home() (LOCKET_HOME, else the default home); exits when the server stops (a
  * `shutdown` request, the idle timeout, SIGTERM or SIGINT). Every grant and token lives in this process's memory and
  * ends with it. The umask makes every file it creates 0600 and every directory 0700. An uncaught exception is logged
  * by its code only (never a message, which could carry a value) and ends the process.

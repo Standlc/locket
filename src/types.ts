@@ -1,5 +1,5 @@
 /**
- * Domain types and constants for load-secrets v2 (vault format 2, protocol 2). CONTRACT FILE, FROZEN.
+ * Domain types and constants for locket v2 (vault format 2, protocol 2). CONTRACT FILE, FROZEN.
  *
  * ARCHITECTURE.md is the normative prose for everything declared here; SPEC.md is the product spec. Where this file
  * and ARCHITECTURE.md disagree, stop and report it; do not pick one silently.
@@ -16,11 +16,13 @@
 /** The supported vault file format. */
 export const VAULT_FORMAT = 2 as const
 
-/** Environment variable that marks a process as already running inside `secrets run` (value: the env name). */
+/** Environment variable that marks a process as already running inside `locket run` (value: the env name). */
 export const NESTED_MARKER = '__LOAD_SECRETS_RUN_ENV'
 
-/** The only way a token reaches `secrets run`. Never a flag. `secrets run` removes it from the child's environment. */
-export const TOKEN_ENV = 'SECRETS_TOKEN'
+/** The only way a token reaches `locket run`. Never a flag. `locket run` removes it from the child's environment. */
+export const TOKEN_ENV = 'LOCKET_TOKEN'
+/** Existing client sessions and vault format 2 use this spelling. */
+export const LEGACY_TOKEN_ENV = 'SECRETS_TOKEN'
 /** Agent tokens are `lst_` + base64url (no padding) of 32 random bytes. */
 export const TOKEN_PREFIX = 'lst_'
 export const TOKEN_RE = /^lst_[A-Za-z0-9_-]{43}$/
@@ -44,13 +46,13 @@ export const MAX_GRANT_MINUTES = 720
 export const UNTIL_LOCK_MAX_MS = 12 * 60 * 60 * 1000
 /**
  * Upper bound for a timed agent token, in minutes (30 days). The token panel's Custom… (minutes, hours or days) and
- * `secrets request --for` are 1..this. `session` tokens have no time bound. Every token still ends on vault lock,
+ * `locket request --for` are 1..this. `session` tokens have no time bound. Every token still ends on vault lock,
  * daemon exit, revoke and when its session root exits.
  */
 export const MAX_TOKEN_MINUTES = 30 * 24 * 60
 /** The fixed minute presets of both panels' duration dropdowns (15 minutes, 1 hour, 4 hours). */
 export const DURATION_PRESETS: readonly number[] = [15, 60, 240]
-/** `secrets request` without `--for`. */
+/** `locket request` without `--for`. */
 export const DEFAULT_TOKEN_MINUTES = 60
 /** `--as` labels: at most this many characters, no control characters. */
 export const MAX_LABEL_CHARS = 64
@@ -80,7 +82,7 @@ export const DEFAULT_AGENT_EXECUTABLES: readonly string[] = [
 /**
  * Environment markers recognised by default (Settings.agent_env_markers): `NAME=VALUE` exact, or `NAME` (present).
  * Agents set them for the commands they run, so they mark the agent's descendants (never the agent itself), and they
- * are readable only in processes that are not Apple platform binaries (the `secrets` CLI, node, …; not /bin/zsh).
+ * are readable only in processes that are not Apple platform binaries (the `locket` CLI, node, …; not /bin/zsh).
  */
 export const DEFAULT_AGENT_ENV_MARKERS: readonly string[] = [
   'CLAUDECODE=1', 'CLAUDE_CODE_ENTRYPOINT', 'AI_AGENT', 'CODEX_SANDBOX', 'CODEX_THREAD_ID', 'CURSOR_AGENT=1',
@@ -128,7 +130,7 @@ export type LegacyEntryKind = EntryKind | 'file'
 /** An environment of one project. No `protected` flag in v2. */
 export interface Environment {
   name: string              // ENV_NAME_RE, not reserved, unique within its project
-  /** If set (NAME_RE, not NESTED_MARKER, not TOKEN_ENV), the child of `secrets run` receives `<inject_as>=<env name>`. */
+  /** If set (NAME_RE, not NESTED_MARKER, not TOKEN_ENV), the child of `locket run` receives `<inject_as>=<env name>`. */
   inject_as?: string
 }
 
@@ -273,7 +275,7 @@ export interface Grant {
   until: 'time' | 'lock'
   created_at: number             // epoch ms
   expires_at: number             // epoch ms; until-lock: created_at + UNTIL_LOCK_MAX_MS
-  /** Display only: the approving request's chain, nearest first ("secrets ← zsh ← iTerm2"). */
+  /** Display only: the approving request's chain, nearest first ("locket ← zsh ← iTerm2"). */
   requester: string
 }
 
@@ -370,7 +372,7 @@ export interface ProcessInfo {
 
 /** Why a request's process could not be verified. Every one fails closed (ARCHITECTURE "Process identity"). */
 export type UnverifiedReason =
-  | 'no_helper'       // no usable helper: LOAD_SECRETS_HELPER=none, no package, hash mismatch
+  | 'no_helper'       // no usable helper: LOCKET_HELPER=none, no package, hash mismatch
   | 'helper_failed'   // timeout (PEER_IDENTITY_DEADLINE_MS), crash, malformed or failed answer
   | 'pid_reused'      // chain[0] no longer has the captured pidversion
   | 'link_broken'     // a parent pid now names another process
@@ -387,9 +389,9 @@ export type PeerIdentity =
       verified: true
       /** The audit token of the peer socket at capture time. */
       peer: { pid: number; pidversion: number; uid: number }
-      /** Helper attestation of the socket peer's running Load Secrets window code, never a caller claim. */
+      /** Helper attestation of the socket peer's running Locket window code, never a caller claim. */
       nativeWindow?: boolean
-      /** chain[0] is the peer (the `secrets` CLI or the window host), then its parents, ending with launchd. ≤ 64. */
+      /** chain[0] is the peer (the `locket` CLI or the window host), then its parents, ending with launchd. ≤ 64. */
       chain: ProcessInfo[]
     }
   | { verified: false; reason: UnverifiedReason; /** One line for panels, `doctor` and the audit; never secret. */ detail: string }
@@ -427,7 +429,7 @@ export interface ProcessExitWatcher {
 
 /** One element of a displayed process chain (panels, Sessions, audit), nearest first. */
 export interface ChainItem {
-  name: string          // "secrets" for the peer; the matched agent NAME for an agent; else basename(path) or comm
+  name: string          // "locket" for the peer; the matched agent NAME for an agent; else basename(path) or comm
   pid: number
   agent: boolean
   root: boolean         // the token's session root (token panel) or false
@@ -466,7 +468,7 @@ export interface ApprovalPanel {
   env: string | null
   names: string[]                  // panel shows 8, then "and N more"
   missing: string[]
-  command: string                  // shellJoin(caller.command) or "secrets <op>"
+  command: string                  // shellJoin(caller.command) or "locket <op>"
   cwd: string                      // displayPath(caller.cwd); self-reported
   detail?: string                  // what the approval covers beyond the above (≤ 1024 characters)
   chain: ChainItem[]               // [] when not verified
@@ -478,7 +480,7 @@ export interface ApprovalPanel {
   maxMinutes: number               // MAX_GRANT_MINUTES
 }
 
-/** The token panel (`secrets request`). Names are checkboxes (all ticked; the user may untick, never add). */
+/** The token panel (`locket request`). Names are checkboxes (all ticked; the user may untick, never add). */
 export interface TokenPanel {
   kind: 'token'
   project: string
@@ -550,7 +552,7 @@ export interface AuditEntry {
   grant_id?: string
   token_id?: string
   agent?: string            // "claude (4242)"
-  chain?: string            // "secrets ← bash ← claude (4242) ← zsh ← iTerm2"
+  chain?: string            // "locket ← bash ← claude (4242) ← zsh ← iTerm2"
   verified?: boolean
   detail?: string
 }
@@ -577,7 +579,7 @@ export type ErrorCode =
   | 'denied'              // a panel or the system sheet was denied, cancelled or timed out
   | 'no_auth_method'      // no way to ask the user (no panel path, no terminal)
   | 'no_gui'              // the window or a token panel needs this Mac's screen
-  | 'token_invalid'       // SECRETS_TOKEN unknown, expired, revoked, ended, from another session, or unverifiable
+  | 'token_invalid'       // LOCKET_TOKEN unknown, expired, revoked, ended, from another session, or unverifiable
   | 'token_mismatch'      // a valid token that does not cover this run
   | 'agent_unavailable'
   | 'io'

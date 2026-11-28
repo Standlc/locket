@@ -5,8 +5,8 @@
  * kernel-verified process chain of whatever connects). Nothing shows a panel, touches the Secure Enclave or reads a
  * real process.
  *
- *   secrets request → the token panel's decision → SECRETS_TOKEN=… secrets run → masked output into a pipe (and no
- *   SECRETS_TOKEN in the child) → expiry → exit 7; another session → exit 7; a session root that exits → exit 7;
+ *   locket request → the token panel's decision → LOCKET_TOKEN=… locket run → masked output into a pipe (and no
+ *   LOCKET_TOKEN in the child) → expiry → exit 7; another session → exit 7; a session root that exits → exit 7;
  *   a run the token does not cover → exit 8; a marker-only caller → no token, exit 5.
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
@@ -81,7 +81,7 @@ function secrets(s: Setup, args: string[], env: Record<string, string> = {}): Pr
       cwd: '/', stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: os.homedir(), TMPDIR: os.tmpdir(), LANG: 'en_US.UTF-8',
-        LOAD_SECRETS_HOME: s.home, LOAD_SECRETS_HELPER: 'none', NO_COLOR: '1', ...env,
+        LOCKET_HOME: s.home, LOCKET_HELPER: 'none', NO_COLOR: '1', ...env,
       },
     })
     let out = ''
@@ -93,7 +93,7 @@ function secrets(s: Setup, args: string[], env: Record<string, string> = {}): Pr
   })
 }
 
-/** The `KEY=value` block of `secrets request`, parsed the way an agent would. */
+/** The `KEY=value` block of `locket request`, parsed the way an agent would. */
 function parseRequest(stdout: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const line of stdout.trim().split('\n')) {
@@ -103,15 +103,15 @@ function parseRequest(stdout: string): Record<string, string> {
   return out
 }
 
-const PRINT = ['--', process.execPath, '-e', "console.log('db=' + process.env.DB_URL); console.log('key=' + process.env.API_KEY); console.log('tok=' + (process.env.SECRETS_TOKEN ?? 'none'))"]
+const PRINT = ['--', process.execPath, '-e', "console.log('db=' + process.env.DB_URL); console.log('key=' + process.env.API_KEY); console.log('tok=' + (process.env.LOCKET_TOKEN ?? 'none'))"]
 
 it('a UI-approved run starts the child and masks piped output, and a timeout stops it', async () => {
   const s = await setup(HUMAN_API)
   const args = ['run', '--project', 'api', '--env', 'staging']
   await fs.writeFile(s.modeFile, 'approve')
   const print = ['--', process.execPath, '-e', `
-    const { DB_URL, API_KEY, __LOAD_SECRETS_RUN_ENV, SECRETS_TOKEN } = process.env
-    console.log([DB_URL, encodeURIComponent(DB_URL), Buffer.from(API_KEY).toString('base64'), __LOAD_SECRETS_RUN_ENV, SECRETS_TOKEN === undefined].join('|'))
+    const { DB_URL, API_KEY, __LOAD_SECRETS_RUN_ENV, LOCKET_TOKEN } = process.env
+    console.log([DB_URL, encodeURIComponent(DB_URL), Buffer.from(API_KEY).toString('base64'), __LOAD_SECRETS_RUN_ENV, LOCKET_TOKEN === undefined].join('|'))
   `]
   const masked = await secrets(s, [...args, ...print])
   expect(masked.code).toBe(0)
@@ -129,36 +129,36 @@ it('a UI-approved run starts the child and masks piped output, and a timeout sto
 }, 60_000)
 
 describe('e2e: an agent token from request to expiry (fake helper, fake peer)', () => {
-  it('request → panel decision → run with SECRETS_TOKEN, masked into a pipe → another session 7 → mismatch 8 → expiry 7', async () => {
+  it('request → panel decision → run with LOCKET_TOKEN, masked into a pipe → another session 7 → mismatch 8 → expiry 7', async () => {
     const s = await setup(CLAUDE_NATIVE)
     const req = await secrets(s, ['request', '--project', 'api', '--env', 'staging', '--only', 'DB_URL,API_KEY', '--for', '1h', '--as', 'claude: e2e'])
     expect(req.code).toBe(0)
     const got = parseRequest(req.stdout)
-    sensitive(got['SECRETS_TOKEN']!)
-    expect(got['SECRETS_TOKEN']).toMatch(TOKEN_RE)
-    expect(got).toMatchObject({ SECRETS_TOKEN_PROJECT: 'api', SECRETS_TOKEN_ENV: 'staging', SECRETS_TOKEN_NAMES: 'DB_URL,API_KEY', SECRETS_TOKEN_NOT_GRANTED: '', SECRETS_TOKEN_UNTIL: 'time' })
+    sensitive(got['LOCKET_TOKEN']!)
+    expect(got['LOCKET_TOKEN']).toMatch(TOKEN_RE)
+    expect(got).toMatchObject({ LOCKET_TOKEN_PROJECT: 'api', LOCKET_TOKEN_ENV: 'staging', LOCKET_TOKEN_NAMES: 'DB_URL,API_KEY', LOCKET_TOKEN_NOT_GRANTED: '', LOCKET_TOKEN_UNTIL: 'time' })
     // HH:MM, or MMM D HH:MM when the hour ends tomorrow
     expect(req.stderr).toMatch(/^granted 2 secrets from api \[staging\] until (?:[A-Z][a-z]{2} \d{1,2} )?\d\d:\d\d\n/)
-    expect(req.stderr).toContain('use it: SECRETS_TOKEN=<token> secrets run -- <command>')
-    expect(req.stderr).not.toContain(got['SECRETS_TOKEN'])
+    expect(req.stderr).toContain('use it: LOCKET_TOKEN=<token> locket run -- <command>')
+    expect(req.stderr).not.toContain(got['LOCKET_TOKEN'])
     const panel = (await fs.readFile(path.join(s.home, 'fake-helper.jsonl'), 'utf8')).trim().split('\n').map(l => JSON.parse(l) as { sub: string; request?: { panel?: { kind?: string; root?: { name: string } } } })
       .filter(c => c.sub === 'se-agree').at(-1)!.request!.panel!
     expect(panel).toMatchObject({ kind: 'token', root: { name: 'claude' } })
 
-    const env = { SECRETS_TOKEN: got['SECRETS_TOKEN']! }
+    const env = { LOCKET_TOKEN: got['LOCKET_TOKEN']! }
     const run = await secrets(s, ['run', '--project', 'api', '--env', 'staging', ...PRINT], env)
     expect(run.code).toBe(0)
     // Masked (stdout is a pipe), and the child never sees the token.
     expect(run.stdout).toBe('db=[DB_URL]\nkey=[API_KEY]\ntok=none\n')
     expect(run.stdout + run.stderr).not.toContain(VALUES.api.staging.DB_URL)
-    expect(run.stdout + run.stderr).not.toContain(got['SECRETS_TOKEN'])
+    expect(run.stdout + run.stderr).not.toContain(got['LOCKET_TOKEN'])
 
     // Another Claude session (another root) presenting the same token: exit 7, nothing injected.
     s.peer.fallback = CLAUDE_NPM
     const other = await secrets(s, ['run', '--project', 'api', '--env', 'staging', ...PRINT], env)
     expect(other.code).toBe(EXIT.token_invalid)
     expect(other.code).toBe(7)
-    expect(other.stderr).toMatch(/^error: SECRETS_TOKEN belongs to another session \(claude 4242\); this process does not descend from it\n/)
+    expect(other.stderr).toMatch(/^error: LOCKET_TOKEN belongs to another session \(claude 4242\); this process does not descend from it\n/)
     expect(other.stdout).toBe('')
 
     // Back in the session: a run the token does not cover (another environment): exit 8, saying what it covers.
@@ -166,8 +166,8 @@ describe('e2e: an agent token from request to expiry (fake helper, fake peer)', 
     const mismatch = await secrets(s, ['run', '--project', 'api', '--env', 'prod', ...PRINT], env)
     expect(mismatch.code).toBe(EXIT.token_mismatch)
     expect(mismatch.code).toBe(8)
-    expect(mismatch.stderr).toMatch(/^error: SECRETS_TOKEN covers api \[staging\]: DB_URL, API_KEY\n  this run needs api \[prod\]: API_KEY, DB_URL \(not covered: API_KEY, DB_URL\)\n/)
-    expect(mismatch.stderr).toMatch(/secrets request --env prod --only DB_URL,API_KEY --project api +# ask for a new token/)
+    expect(mismatch.stderr).toMatch(/^error: LOCKET_TOKEN covers api \[staging\]: DB_URL, API_KEY\n  this run needs api \[prod\]: API_KEY, DB_URL \(not covered: API_KEY, DB_URL\)\n/)
+    expect(mismatch.stderr).toMatch(/locket request --env prod --only DB_URL,API_KEY --project api +# ask for a new token/)
     expect(mismatch.stdout).toBe('')
 
     // Expiry: an hour later the token is over: exit 7, no fallback to a prompt.
@@ -186,10 +186,10 @@ describe('e2e: an agent token from request to expiry (fake helper, fake peer)', 
     const req = await secrets(s, ['request', '--project', 'api', '--env', 'staging', '--only', 'DB_URL', '--for', 'session'])
     expect(req.code).toBe(0)
     const got = parseRequest(req.stdout)
-    sensitive(got['SECRETS_TOKEN']!)
-    expect(got['SECRETS_TOKEN_UNTIL']).toBe('session')
-    expect(got['SECRETS_TOKEN_EXPIRES']).toBe('')
-    const env = { SECRETS_TOKEN: got['SECRETS_TOKEN']! }
+    sensitive(got['LOCKET_TOKEN']!)
+    expect(got['LOCKET_TOKEN_UNTIL']).toBe('session')
+    expect(got['LOCKET_TOKEN_EXPIRES']).toBe('')
+    const env = { LOCKET_TOKEN: got['LOCKET_TOKEN']! }
     const ok = await secrets(s, ['run', '--project', 'api', '--env', 'staging', '--only', 'DB_URL', ...PRINT], env)
     expect(ok.code).toBe(0)
     expect(ok.stdout).toContain('db=[DB_URL]')

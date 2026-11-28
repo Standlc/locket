@@ -1,20 +1,20 @@
 /**
- * The native macOS helper `load-secrets-helper`, TypeScript side of helper protocol 2 (ARCHITECTURE §12; v1 basics in
+ * The native macOS helper `locket-helper`, TypeScript side of helper protocol 2 (ARCHITECTURE §12; v1 basics in
  * docs/m2-design.md §3 and §8): Secure Enclave key creation, the approval and token panels followed by the system
  * sheet, lock/sleep notifications with session-root exit watches, the concealed pasteboard write, and the kernel
  * identity of a socket's peer. One process per call; one JSON request on stdin, one JSON line on stdout.
  *
  * - Resolution (findHelper, docs/electron-app.md §5.3) never reads a path from the environment or from a client, and
- *   never uses Node's module resolution (which honours NODE_PATH and ~/.node_modules): `LOAD_SECRETS_HELPER=none`
- *   disables the helper, anything else is ignored. When this module's real path is inside `Load Secrets.app`
+ *   never uses Node's module resolution (which honours NODE_PATH and ~/.node_modules): `LOCKET_HELPER=none`
+ *   disables the helper, anything else is ignored. When this module's real path is inside `Locket.app`
  *   (`BUNDLE/Contents/Resources/cli/dist/native/helper.js`), the only candidate is
- *   `BUNDLE/Contents/Helpers/load-secrets-helper`, accepted once per process when `/usr/bin/codesign --verify --strict
- *   -R '=anchor apple generic and certificate leaf[subject.OU] = "TEAM" and identifier "com.load-secrets.helper"'`
+ *   `BUNDLE/Contents/Helpers/locket-helper`, accepted once per process when `/usr/bin/codesign --verify --strict
+ *   -R '=anchor apple generic and certificate leaf[subject.OU] = "TEAM" and identifier "com.locket.helper"'`
  *   passes (no TEAM compiled in, signing.ts: no helper, fail closed). Before every spawn its file identity (device,
  *   inode, size, mtime, ctime) is compared with the verified one, and any change is verified again before it runs.
- *   Otherwise the only candidate is the dev build `<repo>/native/helper/bin/load-secrets-helper`, while its real path
+ *   Otherwise the only candidate is the dev build `<repo>/native/helper/bin/locket-helper`, while its real path
  *   is inside this repo's native/helper/bin (not code-checked: the dev helper is the developer's own build).
- * - Every child gets helperEnv() (run/spawn.ts), never process.env: inside `secrets run -- zsh` that holds every
+ * - Every child gets helperEnv() (run/spawn.ts), never process.env: inside `locket run -- zsh` that holds every
  *   injected value. `HelperOptions.extraEnv` adds FAKE_HELPER_* variables for the test fake only (any other name is
  *   refused); it is a constructor option set by code, never from a request, a file or the environment.
  * - Every response is validated by hand: wrong type, missing field, non-canonical base64, a wrong length or an out of
@@ -41,7 +41,7 @@ import {
 } from '../types.js'
 import { helperEnv } from '../run/spawn.js'
 import { P256_SCALAR_BYTES, decodeBase64, isP256PublicKey, padScalar, zero } from '../crypto/index.js'
-import { HELPER_ID, HELPER_NAME, bundleOfCliModule, layout } from '../bundle.js'
+import { HELPER_ID, HELPER_NAME, bundleOfCliModule, layout, nativePartsDisabled } from '../bundle.js'
 import { CODESIGN, SIGNING_TEAM, codesignVerifyArgs } from './signing.js'
 
 export const HELPER_BINARY = HELPER_NAME
@@ -265,23 +265,23 @@ function plural(n: number): string {
 
 /**
  * The text of the system sheet (ARCHITECTURE §12.3), already truncated to 120 characters:
- *   run     `unlock 2 secrets from api [staging] for npm test` (no command: `for secrets run`)
+ *   run     `unlock 2 secrets from api [staging] for npm test` (no command: `for locket run`)
  *   get     `reveal DB_URL from api [prod]` / `copy DB_URL from api [prod]`
  *   export  `export 3 secrets from api [dev]`
  *   writes  `change secrets in api [dev]` (set, import, update_entry, remove, rename)
- *   admin   `change api`; settings_update `change load-secrets settings`
+ *   admin   `change api`; settings_update `change Locket settings`
  *   token   `allow a token for 2 secrets from api [staging]`
- *   enrol   `confirm Touch ID for load-secrets` (setup, protector_enroll)
+ *   enrol   `confirm Touch ID for locket` (setup, protector_enroll)
  */
 export function buildReason(p: ReasonParts): string {
-  if (ENROL_OPS.has(p.op)) return 'confirm Touch ID for load-secrets'
-  if (p.op === 'settings_update') return 'change load-secrets settings'
-  const project = typeof p.project === 'string' && p.project !== '' ? p.project : 'load-secrets'
+  if (ENROL_OPS.has(p.op)) return 'confirm Touch ID for locket'
+  if (p.op === 'settings_update') return 'change Locket settings'
+  const project = typeof p.project === 'string' && p.project !== '' ? p.project : 'locket'
   const where = `${project}${typeof p.env === 'string' && p.env !== '' ? ` [${p.env}]` : ''}`
   const n = Number.isInteger(p.count) && p.count >= 0 ? p.count : 0
   switch (p.op) {
     case 'run': {
-      const target = p.command !== undefined && p.command.length > 0 ? p.command : 'secrets run'
+      const target = p.command !== undefined && p.command.length > 0 ? p.command : 'locket run'
       return truncateReason(`unlock ${plural(n)} from ${where} for ${target}`)
     }
     case 'get':
@@ -362,7 +362,7 @@ function approvalPanelForWire(p: ApprovalPanel): ApprovalPanel {
   const out: ApprovalPanel = {
     kind: 'approval',
     op: line(p.op, PANEL_LIMITS.op) || 'request',
-    title: line(p.title, PANEL_LIMITS.title) || 'load-secrets',
+    title: line(p.title, PANEL_LIMITS.title) || 'locket',
     project: nullableLine(p.project, PANEL_LIMITS.project),
     env: nullableLine(p.env, PANEL_LIMITS.env),
     names: lines(p.names, PANEL_LIMITS.name).slice(0, PANEL_LIMITS.names),
@@ -676,13 +676,13 @@ export interface FindHelperOptions {
 }
 
 /**
- * The helper binary with how it was found, or null (see the module header): `LOAD_SECRETS_HELPER=none` → null; not
- * macOS → null; inside `Load Secrets.app` → its Helpers/load-secrets-helper when it is an executable regular file and
+ * The helper binary with how it was found, or null (see the module header): `LOCKET_HELPER=none` → null; not
+ * macOS → null; inside `Locket.app` → its Helpers/locket-helper when it is an executable regular file and
  * the codesign check passes (once per process; null without TEAM); otherwise the dev build while its real path is
  * inside `<root>/native/helper/bin` (realpath'd root). `from` is this module's URL (tests pass another).
  */
 export function resolveHelper(env: NodeJS.ProcessEnv = process.env, from: string = import.meta.url, opts: FindHelperOptions = {}): HelperBinary | null {
-  if (env['LOAD_SECRETS_HELPER'] === 'none') return null
+  if (nativePartsDisabled(env)) return null
   if (process.platform !== 'darwin') return null
   let module: string
   try {
@@ -1021,7 +1021,7 @@ export class Helper {
     const panel = panelForWire(req.panel)
     if (typeof panel === 'string') return failure(panel, 'bad_request')
     const timeoutS = req.timeoutS ?? SE_AGREE_DEFAULT_TIMEOUT_S
-    const reason = truncateReason(req.reason) || 'load-secrets'
+    const reason = truncateReason(req.reason) || 'locket'
     const peer = Buffer.isBuffer(req.peerPublicKey) ? req.peerPublicKey.toString('base64') : ''
     const body: Json = { key_blob: req.keyBlob, peer_public_key: peer, reason, panel, timeout_s: timeoutS }
     if (req.windowAuth !== undefined) body['window_auth'] = { ...req.windowAuth }

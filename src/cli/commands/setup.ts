@@ -1,5 +1,5 @@
 /**
- * `secrets setup`, `secrets passphrase` and `secrets enroll-touch-id [--remove]`. Owner: CLI.
+ * `locket setup`, `locket passphrase` and `locket enroll-touch-id [--remove]`. Owner: CLI.
  * All need a terminal: the passphrase is typed on /dev/tty, never taken from argv or stdin.
  *
  * Touch ID: `setup` and `enroll-touch-id` get a `setup` response whose `touch_id` says what happened (the agent
@@ -9,6 +9,7 @@
  * and exits 1; `declined` exits 4, `failed` exits 1. `--remove` says the backups were purged and warns that removal is
  * not revocation.
  */
+import { nativePartsDisabled } from '../../bundle.js'
 import type { Command } from 'commander'
 import type { CliDeps } from '../main.js'
 import type { HelperStatus, Response, TouchIdOutcome } from '../../protocol.js'
@@ -68,7 +69,7 @@ export function touchIdLine(outcome: TouchIdOutcome, detail?: string): string {
 export function touchIdUnavailable(caller: CallerContext, helper: HelperStatus | null | undefined): string | null {
   if (caller.gui !== true) return 'SSH session: run it at the Mac itself'
   if (helper === null || helper === undefined) {
-    return process.env['LOAD_SECRETS_HELPER'] === 'none' ? 'helper disabled by LOAD_SECRETS_HELPER=none' : 'no helper found'
+    return nativePartsDisabled(process.env) ? 'helper disabled by LOCKET_HELPER=none' : 'no helper found'
   }
   if (helper.why !== undefined && helper.why !== '') return helper.why
   if (!helper.se) return 'no Secure Enclave on this Mac'
@@ -78,8 +79,8 @@ export function touchIdUnavailable(caller: CallerContext, helper: HelperStatus |
 
 /** The hint printed under a touch id line that did not say `enrolled`, or null. */
 function touchIdHint(outcome: TouchIdOutcome, caller: CallerContext): string | null {
-  if (outcome === 'declined' || outcome === 'failed') return '  secrets enroll-touch-id   # try again'
-  if (outcome === 'unavailable' && caller.gui !== true) return '  secrets enroll-touch-id   # later, at the Mac itself'
+  if (outcome === 'declined' || outcome === 'failed') return '  locket enroll-touch-id   # try again'
+  if (outcome === 'unavailable' && caller.gui !== true) return '  locket enroll-touch-id   # later, at the Mac itself'
   return null
 }
 
@@ -97,8 +98,8 @@ export function register(program: Command, deps: CliDeps): void {
       const status = await ctx.status()
       if (status.vaultExists) {
         throw new SecretsError('vault_exists', 'a vault already exists', [
-          'secrets agent status',
-          'secrets passphrase  # change the passphrase',
+          'locket agent status',
+          'locket passphrase  # change the passphrase',
         ])
       }
       if (!deps.hasTty()) throw noTerminal('set up')
@@ -117,7 +118,7 @@ export function register(program: Command, deps: CliDeps): void {
       if (hint !== null) ui.info(hint)
       const read = await deps.readVaultFile(vaultPath).catch(() => null)
       if (read !== null) ui.info(labelLine('identity', `x25519:${read.identity.public_key.slice(0, 8)}…`))
-      ui.info(labelLine('next', 'cd into a repository and run: secrets add NAME --env ENV'))
+      ui.info(labelLine('next', 'cd into a repository and run: locket add NAME --env ENV'))
     })
 
   program
@@ -127,7 +128,7 @@ export function register(program: Command, deps: CliDeps): void {
     .action(async (opts: { remove?: boolean }) => {
       const ctx = await deps.cliContext()
       const status = await ctx.status()
-      if (!status.vaultExists) throw new SecretsError('no_vault', 'no vault; run secrets setup', ['secrets setup'])
+      if (!status.vaultExists) throw new SecretsError('no_vault', 'no vault; run locket setup', ['locket setup'])
       const enrolled = status.protectors.includes('se')
 
       if (opts.remove === true) {

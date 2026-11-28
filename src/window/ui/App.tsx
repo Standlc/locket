@@ -94,7 +94,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
   const [windowSession, setWindowSession] = useState<WindowSessionState | null>(null)
   const initialUnlockAttempted = useRef(false)
 
-  /** A selection from the host (launch, or a second `secrets`) waiting for the projects to be known. */
+  /** A selection from the host (launch, or a second `locket`) waiting for the projects to be known. */
   const [pendingSel, setPendingSel] = useState<WindowSelection | null>(null)
   const [readyDone, setReadyDone] = useState(false)
 
@@ -504,7 +504,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
 }
 
 function EmptyVault({ onNew }: { onNew: () => void }): React.JSX.Element {
-  const cli = typeof location !== 'undefined' && location.hostname === '127.0.0.1' ? 'npm run dev:cli --' : 'secrets'
+  const cli = typeof location !== 'undefined' && location.hostname === '127.0.0.1' ? 'npm run dev:cli --' : 'locket'
   return (
     <section className="empty-state" data-testid="empty-vault">
       <div className="empty-illustration" aria-hidden="true"><FolderPlus /></div>

@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-// peer-helper: prototype of the subcommands load-secrets-helper would gain (see ../README.md).
+// peer-helper: prototype of the subcommands locket-helper would gain (see ../README.md).
 //   peer-helper peer              request {"markers":[...]} on stdin, the socket at fd 3 → one JSON line
 //   peer-helper chain PID [V]     the chain of PID (V: expected pidversion) → one JSON line
 //   peer-helper exit-watch        long-running kqueue NOTE_EXIT watcher (ExitWatch.swift)

@@ -6,7 +6,7 @@ import AppKit
 @MainActor
 enum UI {
     static let contentWidth: CGFloat = 352
-    static let errorTextColor = NSColor(name: NSColor.Name("LoadSecretsErrorText")) { appearance in
+    static let errorTextColor = NSColor(name: NSColor.Name("LocketErrorText")) { appearance in
         if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
             return NSColor(srgbRed: 1, green: 0.42, blue: 0.42, alpha: 1)
         }

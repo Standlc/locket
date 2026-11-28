@@ -1,5 +1,5 @@
 /**
- * `secrets env ls | add E [--inject-as VAR | --no-inject-as] | rename FROM TO | rm E [--yes] | default [E]
+ * `locket env ls | add E [--inject-as VAR | --no-inject-as] | rename FROM TO | rm E [--yes] | default [E]
  * [--project P]`: the environments of one project. Owner: CLI.
  *
  * - `add E`: env_add; in a repo without a project of its own the repo's project is created with it (create.project).
@@ -48,7 +48,7 @@ export function register(program: Command, deps: CliDeps): void {
   env
     .command('add <name>')
     .description('add an environment, or change the --inject-as of an existing one')
-    .option('--inject-as <var>', 'the child of `secrets run` also receives <var>=<environment name>')
+    .option('--inject-as <var>', 'the child of `locket run` also receives <var>=<environment name>')
     .option('--no-inject-as', 'stop injecting the variable')
     .option(...PROJECT_OPTION)
     .action(async (name: string, opts: { injectAs?: string | false; project?: string }) => {
@@ -124,7 +124,7 @@ export function register(program: Command, deps: CliDeps): void {
           return
         }
         const suggested = (p.environments.find(e => e.name !== 'prod') ?? p.environments[0])?.name ?? 'ENV'
-        ui.info(`${p.name} has no default environment  (${shellJoin(['secrets', 'env', 'default', suggested, ...projectArgs(t)])})`)
+        ui.info(`${p.name} has no default environment  (${shellJoin(['locket', 'env', 'default', suggested, ...projectArgs(t)])})`)
         return
       }
       const req = { type: 'env_default' as const, ...base(ctx), env: name, ...(opts.project !== undefined ? { project: { name: opts.project } } : {}) }

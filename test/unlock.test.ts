@@ -1,5 +1,5 @@
 /**
- * cli/unlock.ts send() (ARCHITECTURE §13): the token path (no silent fallback), the SECRETS_TOKEN note, the waiting
+ * cli/unlock.ts send() (ARCHITECTURE §13): the token path (no silent fallback), the LOCKET_TOKEN note, the waiting
  * line, the prompt lock and the gui:false re-send, the header (verified: false included), the grant question, three
  * passphrase attempts, the retry pins, the remembered line and the warnings. A fake agent client answers from a
  * script; a fake terminal answers each prompt as it appears.
@@ -114,13 +114,13 @@ describe('send: plain responses', () => {
     vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 10, 8, 12, 0).getTime())
     const grant: GrantView = {
       id: 'g1', kind: 'write', project: { id: 'p-api', name: 'api' }, env: 'staging', names: 'all', until: 'time',
-      created_at: Date.now(), expires_at: Date.now() + 15 * 60_000, requester: 'secrets ← zsh ← iTerm2',
+      created_at: Date.now(), expires_at: Date.now() + 15 * 60_000, requester: 'locket ← zsh ← iTerm2',
     }
     const res: Response = { type: 'project', project: {} as never, warnings: ['a', 'b'], grant }
     const { client, requests } = fakeClient([res])
     expect(await send(client, { type: 'list', v: PROTOCOL_VERSION, caller })).toBe(res)
     expect(requests).toHaveLength(1)
-    expect(err()).toBe(`note: a\nnote: b\nremembered until ${clock(grant.expires_at)} for api [staging] (writes)  (secrets grants ls)\n`)
+    expect(err()).toBe(`note: a\nnote: b\nremembered until ${clock(grant.expires_at)} for api [staging] (writes)  (locket grants ls)\n`)
   })
 
   it('report: false leaves the warnings and the remembered line to the command', async () => {
@@ -130,11 +130,11 @@ describe('send: plain responses', () => {
   })
 })
 
-describe('send: SECRETS_TOKEN', () => {
+describe('send: LOCKET_TOKEN', () => {
   it('run carries the token; the answer is returned as it is (errors exit 7 / 8 through expect)', async () => {
-    const tokenErr: Response = { type: 'error', code: 'token_invalid', message: 'SECRETS_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)', hints: ['x'] }
+    const tokenErr: Response = { type: 'error', code: 'token_invalid', message: 'LOCKET_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)', hints: ['x'] }
     const { client, requests } = fakeClient([tokenErr])
-    const res = await send(client, runReq, { env: { SECRETS_TOKEN: TOKEN } })
+    const res = await send(client, runReq, { env: { LOCKET_TOKEN: TOKEN } })
     expect((requests[0] as Extract<Request, { type: 'run' }>).token).toBe(TOKEN)
     expect(res).toBe(tokenErr)
     try {
@@ -150,28 +150,28 @@ describe('send: SECRETS_TOKEN', () => {
   it('needs_unlock to a token run is internal: nothing is prompted, no second request, no waiting line', async () => {
     const t = fakeTerminal(['hunter2\r'])
     const { client, requests } = fakeClient([need()])
-    await expect(send(client, runReq, { env: { SECRETS_TOKEN: TOKEN }, io: t.io, hasTty: true, waitingAfterMs: 0 })).rejects.toMatchObject({ code: 'internal', message: TOKEN_NEEDS_UNLOCK })
+    await expect(send(client, runReq, { env: { LOCKET_TOKEN: TOKEN }, io: t.io, hasTty: true, waitingAfterMs: 0 })).rejects.toMatchObject({ code: 'internal', message: TOKEN_NEEDS_UNLOCK })
     expect(requests).toHaveLength(1)
     expect(t.shown).toEqual([])
     expect(err()).toBe('')
     expect(await fs.readFile(lockPath()).catch(() => null)).toBeNull()
   })
 
-  it('an empty SECRETS_TOKEN is no token', async () => {
+  it('an empty LOCKET_TOKEN is no token', async () => {
     const { client, requests } = fakeClient([runOk()])
-    await send(client, runReq, { env: { SECRETS_TOKEN: '' } })
+    await send(client, runReq, { env: { LOCKET_TOKEN: '' } })
     expect((requests[0] as Extract<Request, { type: 'run' }>).token).toBeUndefined()
   })
 
   it('other ops never send it; one that can need approval prints the note once per client; list does not', async () => {
     const setReq: Request = { type: 'set', v: PROTOCOL_VERSION, caller, name: 'A', value: 'eA==' }
     const { client, requests } = fakeClient([{ type: 'ok' }, { type: 'ok' }, { type: 'ok' }])
-    await send(client, { type: 'list', v: PROTOCOL_VERSION, caller }, { env: { SECRETS_TOKEN: TOKEN } })
+    await send(client, { type: 'list', v: PROTOCOL_VERSION, caller }, { env: { LOCKET_TOKEN: TOKEN } })
     expect(err()).toBe('')
-    await send(client, setReq, { env: { SECRETS_TOKEN: TOKEN } })
-    await send(client, setReq, { env: { SECRETS_TOKEN: TOKEN } })
+    await send(client, setReq, { env: { LOCKET_TOKEN: TOKEN } })
+    await send(client, setReq, { env: { LOCKET_TOKEN: TOKEN } })
     expect(err()).toBe(`note: ${TOKEN_IGNORED_NOTE}\n`)
-    expect(TOKEN_IGNORED_NOTE).toBe('SECRETS_TOKEN is ignored here; tokens cover secrets run only')
+    expect(TOKEN_IGNORED_NOTE).toBe('LOCKET_TOKEN is ignored here; tokens cover locket run only')
     expect(requests.every(r => !('token' in r))).toBe(true)
   })
 
@@ -190,7 +190,7 @@ describe('send: the waiting line', () => {
     const { client } = fakeClient([async () => { await sleep(80); return runOk() }])
     await send(client, runReq, { waitingAfterMs: 10 })
     expect(err()).toBe(`${WAITING_LINE}\n`)
-    expect(WAITING_LINE).toBe('waiting for approval in the load-secrets panel…')
+    expect(WAITING_LINE).toBe('waiting for approval in the Locket panel…')
   })
 
   it('not before the delay, not for list, not over SSH, not with auth', async () => {
@@ -254,7 +254,7 @@ describe('send: needs_unlock', () => {
     await send(client, setReq, { io: t.io, hasTty: true })
     expect(t.shown).toEqual(['Passphrase: '])
     expect(err()).toBe([
-      'secrets: change A in api [staging]',
+      'locket: change A in api [staging]',
       'this approval covers this request only: the native helper is not available, so the calling process cannot be verified',
       '',
     ].join('\n'))
@@ -270,7 +270,7 @@ describe('send: needs_unlock', () => {
     vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 10, 8, 12, 0).getTime())
     const grant: GrantView = {
       id: 'g2', kind: 'write', project: { id: 'p-api', name: 'api' }, env: 'staging', names: 'all', until: 'time',
-      created_at: Date.now(), expires_at: Date.now() + 15 * 60_000, requester: 'secrets ← zsh ← iTerm2',
+      created_at: Date.now(), expires_at: Date.now() + 15 * 60_000, requester: 'locket ← zsh ← iTerm2',
     }
     const n = writeNeed({ verified: true, whyUnverified: undefined, canGrant: true, grantKind: 'write', untilLock: false, maxMinutes: 720 })
     const { client, requests } = fakeClient([n, n, { ...projectOk, grant }])
@@ -281,8 +281,8 @@ describe('send: needs_unlock', () => {
     expect(t.shown).toEqual([`${label} `, 'Passphrase: '])
     expect((requests[2] as Extract<Request, { type: 'set' }>).grant).toEqual({ type: 'minutes', minutes: 15 })
     expect(err()).toBe([
-      'secrets: change A in api [staging]',
-      `remembered until ${clock(grant.expires_at)} for api [staging] (writes)  (secrets grants ls)`,
+      'locket: change A in api [staging]',
+      `remembered until ${clock(grant.expires_at)} for api [staging] (writes)  (locket grants ls)`,
       '',
     ].join('\n'))
   })
@@ -325,25 +325,25 @@ describe('the header (§13 step 3)', () => {
   const get = (purpose: 'reveal' | 'copy'): Request => ({ type: 'get', v: PROTOCOL_VERSION, caller, name: 'DB_URL', purpose })
 
   it('run, reveal, copy, export, write, admin', () => {
-    expect(unlockHeader(need({ verified: true, whyUnverified: undefined }), runReq).map(plain)).toEqual(['secrets: npm test needs 2 secrets from api [staging]'])
-    expect(unlockHeader(need({ verified: true, whyUnverified: undefined, names: ['A'] }), runReq).map(plain)).toEqual(['secrets: npm test needs 1 secret from api [staging]'])
+    expect(unlockHeader(need({ verified: true, whyUnverified: undefined }), runReq).map(plain)).toEqual(['locket: npm test needs 2 secrets from api [staging]'])
+    expect(unlockHeader(need({ verified: true, whyUnverified: undefined, names: ['A'] }), runReq).map(plain)).toEqual(['locket: npm test needs 1 secret from api [staging]'])
     const reveal = need({ reason: 'reveal', op: 'get', names: ['DB_URL'], verified: true, whyUnverified: undefined })
-    expect(unlockHeader(reveal, get('reveal')).map(plain)).toEqual(['secrets: reveal DB_URL from api [staging]'])
-    expect(unlockHeader(reveal, get('copy')).map(plain)).toEqual(['secrets: copy DB_URL from api [staging]'])
+    expect(unlockHeader(reveal, get('reveal')).map(plain)).toEqual(['locket: reveal DB_URL from api [staging]'])
+    expect(unlockHeader(reveal, get('copy')).map(plain)).toEqual(['locket: copy DB_URL from api [staging]'])
     const exp = need({ reason: 'reveal', op: 'export', names: ['A', 'B', 'C'], verified: true, whyUnverified: undefined })
-    expect(unlockHeader(exp, { type: 'export', v: PROTOCOL_VERSION, caller }).map(plain)).toEqual(['secrets: export 3 secrets from api [staging]'])
+    expect(unlockHeader(exp, { type: 'export', v: PROTOCOL_VERSION, caller }).map(plain)).toEqual(['locket: export 3 secrets from api [staging]'])
     const write = need({ reason: 'write', op: 'rename', names: ['A', 'B'], verified: true, whyUnverified: undefined })
-    expect(unlockHeader(write, runReq).map(plain)).toEqual(['secrets: change A, B in api [staging]'])
+    expect(unlockHeader(write, runReq).map(plain)).toEqual(['locket: change A, B in api [staging]'])
     const admin = need({ reason: 'admin', op: 'env_default', env: null, names: [], verified: true, whyUnverified: undefined, detail: 'sets the default of api to staging' })
-    expect(unlockHeader(admin, runReq).map(plain)).toEqual(['secrets: env_default api', 'sets the default of api to staging'])
+    expect(unlockHeader(admin, runReq).map(plain)).toEqual(['locket: env_default api', 'sets the default of api to staging'])
     const vault = need({ reason: 'admin', op: 'settings_update', project: null, env: null, names: [], verified: true, whyUnverified: undefined })
-    expect(unlockHeader(vault, runReq).map(plain)).toEqual(['secrets: settings_update'])
+    expect(unlockHeader(vault, runReq).map(plain)).toEqual(['locket: settings_update'])
   })
 
   it('a project being created (id null) is named; detail then the agent line', () => {
     const n = need({ reason: 'write', op: 'set', project: { id: null, name: 'new' }, names: ['PSQL_URL'], agent: 'claude (4242)', verified: true, whyUnverified: undefined, detail: 'creates project new (repo:github.com/acme/new)' })
     expect(unlockHeader(n, runReq).map(plain)).toEqual([
-      'secrets: change PSQL_URL in new [staging]',
+      'locket: change PSQL_URL in new [staging]',
       'creates project new (repo:github.com/acme/new)',
       'requested by an AI agent: claude (4242); this approval covers this request only',
     ])
@@ -390,16 +390,16 @@ describe('rememberedLine, reportOutcome, expect', () => {
   it('time and until-lock grants; MMM D when not today', () => {
     const now = new Date(2026, 10, 8, 22, 0).getTime()
     const g: GrantView = { id: 'g', kind: 'run', project: { id: 'p', name: 'api' }, env: 'staging', names: 'all', until: 'time', created_at: now, expires_at: now + 60 * 60_000, requester: 'x' }
-    expect(plain(rememberedLine(g, now))).toBe('remembered until 23:00 for api [staging] (runs)  (secrets grants ls)')
+    expect(plain(rememberedLine(g, now))).toBe('remembered until 23:00 for api [staging] (runs)  (locket grants ls)')
     const lock = { ...g, kind: 'write' as const, until: 'lock' as const, expires_at: now + 12 * 3_600_000 }
-    expect(plain(rememberedLine(lock, now))).toBe(`remembered until the screen locks (at most until ${when(lock.expires_at, now)}) for api [staging] (writes)  (secrets grants ls)`)
+    expect(plain(rememberedLine(lock, now))).toBe(`remembered until the screen locks (at most until ${when(lock.expires_at, now)}) for api [staging] (writes)  (locket grants ls)`)
     expect(when(lock.expires_at, now)).toBe('Nov 9 10:00')
   })
 
   it('reportOutcome prints a run response\'s grant too', () => {
     const g: GrantView = { id: 'g', kind: 'run', project: { id: 'p', name: 'api' }, env: 'staging', names: ['A'], until: 'time', created_at: 0, expires_at: Date.now() + 60_000, requester: 'x' }
     reportOutcome(runOk({ grant: g }))
-    expect(err()).toMatch(/^remembered until \d\d:\d\d for api \[staging\] \(runs\) {2}\(secrets grants ls\)\n$/)
+    expect(err()).toMatch(/^remembered until \d\d:\d\d for api \[staging\] \(runs\) {2}\(locket grants ls\)\n$/)
   })
 
   it('expect: errors throw with their code and hints; an empty denial says request denied; a wrong type is internal', () => {

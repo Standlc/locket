@@ -1,6 +1,6 @@
 import Foundation
 
-// load-secrets day-one native spike. Plain CLI, no bundle. See README.md.
+// locket day-one native spike. Plain CLI, no bundle. See README.md.
 
 let usageText = """
 usage: spike <subcommand> [args]

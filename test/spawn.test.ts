@@ -25,7 +25,7 @@ const TOKEN = 'lst_' + 'A'.repeat(43)
 let tmp: string
 let stderr: string[]
 let origWrite: typeof process.stderr.write
-const envKeys = ['FROM_PARENT', 'OVERRIDE', 'APP_ENV', 'PLAIN', 'SA_JSON', 'F', 'A', NESTED_MARKER, TOKEN_ENV]
+const envKeys = ['FROM_PARENT', 'OVERRIDE', 'APP_ENV', 'PLAIN', 'SA_JSON', 'F', 'A', NESTED_MARKER, TOKEN_ENV, 'SECRETS_TOKEN']
 const savedEnv: Record<string, string | undefined> = {}
 
 beforeEach(async () => {
@@ -137,13 +137,15 @@ describe('runWithSecrets: environment', () => {
     expect(process.env[NESTED_MARKER]).toBe('forged')
   })
 
-  it('removes SECRETS_TOKEN from the child environment, leaving the parent untouched', async () => {
+  it('removes LOCKET_TOKEN from the child environment, leaving the parent untouched', async () => {
     process.env[TOKEN_ENV] = TOKEN
+    process.env['SECRETS_TOKEN'] = TOKEN
     process.env['FROM_PARENT'] = 'parent'
     const out = path.join(tmp, 'env.json')
     expect(await runWithSecrets(nodeCmd(DUMP_ENV, out), [value('PLAIN', 'v')], opts())).toBe(0)
     const env = await readJson(out)
     expect(env[TOKEN_ENV]).toBeUndefined()
+    expect(env['SECRETS_TOKEN']).toBeUndefined()
     expect(Object.values(env)).not.toContain(TOKEN)
     expect(env['FROM_PARENT']).toBe('parent')
     expect(env['PLAIN']).toBe('v')
@@ -324,14 +326,14 @@ describe('helperEnv', () => {
   })
 
   it('copies only PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG and LC_* from process.env, then the extras', () => {
-    const env = helperEnv({ LOAD_SECRETS_HOME: '/tmp/ls-x' })
-    const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_[A-Z_]+|LOAD_SECRETS_HOME)$/
+    const env = helperEnv({ LOCKET_HOME: '/tmp/ls-x' })
+    const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_[A-Z_]+|LOCKET_HOME)$/
     expect(Object.keys(env).filter(k => !allowed.test(k))).toEqual([])
     expect(env['PATH']).toBe(process.env['PATH'])
     expect(env['LANG']).toBe('en_US.UTF-8')
     expect(env['LC_ALL']).toBe('en_US.UTF-8')
     expect(env['LC_CTYPE']).toBe('UTF-8')
-    expect(env['LOAD_SECRETS_HOME']).toBe('/tmp/ls-x')
+    expect(env['LOCKET_HOME']).toBe('/tmp/ls-x')
     for (const k of ['LS_CANARY_SECRET', NESTED_MARKER, 'NODE_OPTIONS', 'TERM', 'LCX', 'AWS_SECRET_ACCESS_KEY']) expect(env[k]).toBeUndefined()
     env['PATH'] = '/changed'
     expect(process.env['PATH']).not.toBe('/changed')   // a fresh object, never process.env itself
@@ -339,7 +341,7 @@ describe('helperEnv', () => {
 })
 
 describe('the launcher\'s NODE_* hand-over (takeLauncherEnv)', () => {
-  // packaging/bin/secrets moves each NODE_* to LOAD_SECRETS_CHILD_<name>; the CLI takes them out at startup.
+  // packaging/bin/locket moves each NODE_* to LOCKET_CHILD_<name>; the CLI takes them out at startup.
   const names = ['NODE_OPTIONS', 'NODE_X', 'NODE_COMPILE_CACHE']
   const saved: Record<string, string | undefined> = {}
   const planted = (): string[] => Object.keys(process.env).filter(k => k.startsWith(LAUNCHER_ENV_PREFIX))
@@ -360,7 +362,7 @@ describe('the launcher\'s NODE_* hand-over (takeLauncherEnv)', () => {
     return takeLauncherEnv()
   }
 
-  it('removes every LOAD_SECRETS_CHILD_* from the environment and keeps only NODE_* names', () => {
+  it('removes every LOCKET_CHILD_* from the environment and keeps only NODE_* names', () => {
     const env: NodeJS.ProcessEnv = {
       [`${LAUNCHER_ENV_PREFIX}NODE_OPTIONS`]: '--max-old-space-size=123', [`${LAUNCHER_ENV_PREFIX}NODE_X`]: 'a\nb',
       [`${LAUNCHER_ENV_PREFIX}PATH`]: '/evil', [LAUNCHER_ENV_PREFIX]: 'x', [`${LAUNCHER_ENV_PREFIX}NODE_A-B`]: 'y', OTHER: 'o',
@@ -369,7 +371,7 @@ describe('the launcher\'s NODE_* hand-over (takeLauncherEnv)', () => {
     expect(env).toEqual({ OTHER: 'o' })
   })
 
-  it('gives them back, under their own names, to the command `secrets run` starts: NODE_OPTIONS takes effect there', async () => {
+  it('gives them back, under their own names, to the command `locket run` starts: NODE_OPTIONS takes effect there', async () => {
     expect(handOver({ NODE_OPTIONS: '--max-old-space-size=123', NODE_X: 'multi\nline $HOME' })).toEqual(['NODE_OPTIONS', 'NODE_X'])
     expect(planted()).toEqual([])
     expect(process.env['NODE_OPTIONS']).toBeUndefined()   // never in the CLI's own environment
@@ -482,14 +484,14 @@ describe('runWithSecrets: stderr output', () => {
   it('warns when nothing is injected and prints no banner, still running the command', async () => {
     const code = await runWithSecrets(nodeCmd('process.exit(4)'), [], opts({ quiet: false }))
     expect(code).toBe(4)
-    expect(lines()).toEqual(['! no secrets in api [dev]  (secrets ls)'])
+    expect(lines()).toEqual(['! no secrets in api [dev]  (locket ls)'])
   })
 
   it('missing warnings precede the no-secrets warning', async () => {
     await runWithSecrets(cmd, [], opts({ quiet: false, missing: [{ name: 'X', has: ['prod'] }] }))
     expect(lines()).toEqual([
       '! X has no dev entry (has: prod)',
-      '! no secrets in api [dev]  (secrets ls)',
+      '! no secrets in api [dev]  (locket ls)',
     ])
   })
 
@@ -752,13 +754,15 @@ describe('passThrough', () => {
     expect(env['A']).toBeUndefined()
   })
 
-  it('removes SECRETS_TOKEN from the passed-through environment', async () => {
+  it('removes LOCKET_TOKEN from the passed-through environment', async () => {
     process.env[TOKEN_ENV] = TOKEN
+    process.env['SECRETS_TOKEN'] = TOKEN
     process.env['FROM_PARENT'] = 'parent'
     const out = path.join(tmp, 'env.json')
     await passThrough(nodeCmd(DUMP_ENV, out), 'dev', false)
     const env = await readJson(out)
     expect(env[TOKEN_ENV]).toBeUndefined()
+    expect(env['SECRETS_TOKEN']).toBeUndefined()
     expect(env['FROM_PARENT']).toBe('parent')
   })
 

@@ -1,6 +1,6 @@
 /**
  * End-to-end helpers: drive the real CLI (`node node_modules/tsx/dist/cli.mjs src/cli/main.ts …`) as a
- * subprocess against a throwaway LOAD_SECRETS_HOME, with or without a pseudo-terminal for the /dev/tty prompts.
+ * subprocess against a throwaway LOCKET_HOME, with or without a pseudo-terminal for the /dev/tty prompts.
  *
  * - `cli()` spawns the CLI detached (its own session → no controlling terminal → /dev/tty is NOT openable), so
  *   every prompt path fails the way it does over a plain pipe, whatever terminal vitest itself runs in.
@@ -32,7 +32,7 @@ const DEFAULT_TIMEOUT_MS = 30_000
 const CODE_POLL_MS = 25
 
 export interface World {
-  /** LOAD_SECRETS_HOME (raw mkdtemp path, as a user would set it). */
+  /** LOCKET_HOME (raw mkdtemp path, as a user would set it). */
   home: string
   /** realpath of the scratch tree root. */
   root: string
@@ -79,7 +79,7 @@ export interface TtyOptions {
   cwd?: string
   /** When given, the CLI's stdin inside the pty session is a pipe carrying these bytes (else it is the pty). */
   stdin?: string
-  /** Extra environment for the CLI (LOAD_SECRETS_HELPER=none always wins). */
+  /** Extra environment for the CLI (LOCKET_HELPER=none always wins). */
   env?: Record<string, string>
   steps: Step[]
   timeoutMs?: number
@@ -121,12 +121,12 @@ export async function destroyWorld(w: World): Promise<void> {
 
 /**
  * Environment for the CLI: the throwaway home, colours off, never inside a nested run, and always
- * LOAD_SECRETS_HELPER=none (set last, so no `extra` can override it): the CLI never uses the helper and the agent it
+ * LOCKET_HELPER=none (set last, so no `extra` can override it): the CLI never uses the helper and the agent it
  * auto-starts inherits the variable (agent/client.ts allow-list), so no real Touch ID panel or pasteboard write can
- * ever happen in an e2e run, even with native/helper/bin/load-secrets-helper built.
+ * ever happen in an e2e run, even with native/helper/bin/locket-helper built.
  */
 export function cliEnv(w: World, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, LOAD_SECRETS_HOME: w.home, NO_COLOR: '1', TERM: 'dumb', ...extra, LOAD_SECRETS_HELPER: 'none' }
+  const env: NodeJS.ProcessEnv = { ...process.env, LOCKET_HOME: w.home, NO_COLOR: '1', TERM: 'dumb', ...extra, LOCKET_HELPER: 'none' }
   delete env['__LOAD_SECRETS_RUN_ENV']
   delete env['FORCE_COLOR']
   return env
@@ -166,7 +166,7 @@ export function cli(w: World, args: string[], opts: CliOptions = {}): Promise<Cl
     child.stderr.on('data', (d: string) => { stderr += d })
     const timer = setTimeout(() => {
       killGroup(child.pid)
-      reject(new Error(`secrets ${args.join(' ')} did not exit within ${timeoutMs} ms\n--- stdout\n${stdout}\n--- stderr\n${stderr}`))
+      reject(new Error(`locket ${args.join(' ')} did not exit within ${timeoutMs} ms\n--- stdout\n${stdout}\n--- stderr\n${stderr}`))
     }, timeoutMs)
     child.once('error', e => { clearTimeout(timer); reject(e) })
     child.once('close', (code, signal) => {
@@ -262,7 +262,7 @@ export async function cliTty(w: World, args: string[], opts: TtyOptions): Promis
       killGroup(child.pid)
       void Promise.all([fs.readFile(outFile, 'utf8').catch(() => ''), fs.readFile(errFile, 'utf8').catch(() => '')]).then(([o, e]) => {
         reject(new Error(
-          `secrets ${args.join(' ')} (pty) did not finish within ${timeoutMs} ms; ${step}/${steps.length} prompts answered`
+          `locket ${args.join(' ')} (pty) did not finish within ${timeoutMs} ms; ${step}/${steps.length} prompts answered`
           + `\n--- pty\n${pty}\n--- script stderr\n${scriptErr}\n--- stdout\n${o}\n--- stderr\n${e}`,
         ))
       })

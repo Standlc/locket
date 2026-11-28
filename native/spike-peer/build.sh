@@ -38,7 +38,7 @@ for f in peer-exe peer-serve probe peer-helper peer.node; do
 done
 
 # Optional, bench only: the REAL helper sources (read-only copy of native/helper/Sources) plus PeerIdentity.swift
-# and a `peer` dispatch, to measure exactly what a new subcommand of load-secrets-helper would cost per call.
+# and a `peer` dispatch, to measure exactly what a new subcommand of locket-helper would cost per call.
 # Non-fatal: native/helper is another work area and may not compile at every moment.
 PROD="$B/prodcopy"
 rm -rf "$PROD"
@@ -65,13 +65,13 @@ if anchor in s:
 else:
     sys.exit(1)
 PY
-  if swiftc -O -wmo -swift-version 6 -target "$(uname -m)-apple-macos13.0" -module-name LoadSecretsHelper \
+  if swiftc -O -wmo -swift-version 6 -target "$(uname -m)-apple-macos13.0" -module-name LocketHelper \
        -module-cache-path "$PROD/module-cache" -Xlinker -dead_strip \
-       -o "$PROD/load-secrets-helper-peer" "$PROD/Sources/"*.swift >"$PROD/build.log" 2>&1; then
-    codesign --force --sign - "$PROD/load-secrets-helper-peer" 2>/dev/null || true
+       -o "$PROD/locket-helper-peer" "$PROD/Sources/"*.swift >"$PROD/build.log" 2>&1; then
+    codesign --force --sign - "$PROD/locket-helper-peer" 2>/dev/null || true
   else
     echo "build.sh: the helper copy with \`peer\` did not build (see $PROD/build.log); its bench is skipped" >&2
-    rm -f "$PROD/load-secrets-helper-peer"
+    rm -f "$PROD/locket-helper-peer"
   fi
   else
     echo "build.sh: native/helper/Sources/main.swift changed shape; the helper-copy bench is skipped" >&2

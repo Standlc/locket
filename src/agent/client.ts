@@ -17,16 +17,16 @@
  *
  * Never use process.execArgv (vitest's flags are not a TS loader) and never import.meta.resolve.
  * The agent's environment is an allow-list (helperEnv in run/spawn.ts: PATH, HOME, USER, LOGNAME, SHELL, TMPDIR,
- * LANG, LC_*) plus LOAD_SECRETS_HOME pinned to `home`, plus LOAD_SECRETS_HELPER=none when the CLI has it (the only
- * value the agent honours), plus LOAD_SECRETS_AGENT_ORIGIN=ssh|gui (guiSession() of the starting CLI); never
- * process.env: a CLI typed inside `secrets run -- zsh` holds every injected plaintext value, NESTED_MARKER and maybe
- * SECRETS_TOKEN in its environment, and the agent it auto-starts lives as long as grants and tokens do.
+ * LANG, LC_*) plus LOCKET_HOME pinned to `home`, plus LOCKET_HELPER=none when the CLI has it (the only
+ * value the agent honours), plus LOCKET_AGENT_ORIGIN=ssh|gui (guiSession() of the starting CLI); never
+ * process.env: a CLI typed inside `locket run -- zsh` holds every injected plaintext value, NESTED_MARKER and maybe
+ * LOCKET_TOKEN in its environment, and the agent it auto-starts lives as long as grants and tokens do.
  *
  * Errors: cannot start → SecretsError('agent_unavailable', 'could not start the agent',
- *   [`tail -n 40 ${shellJoin([agentLog])}`, 'secrets doctor']); connection closed before a response line →
+ *   [`tail -n 40 ${shellJoin([agentLog])}`, 'locket doctor']); connection closed before a response line →
  *   'agent_unavailable' "the agent stopped while handling the request", same hints.
  *
- * Another protocol on the same socket (an agent of another load-secrets version, e.g. a 0.3 agent still running
+ * Another protocol on the same socket (an agent of another locket version, e.g. a 0.3 agent still running
  * after an upgrade): it answers `error invalid_request` "protocol v<ours> != v<theirs>" and acts on nothing (both
  * versions check `v` before anything else, so a request of the other version can neither unlock nor write). Then:
  * - the agent is OLDER (theirs < ours): send it `{type: 'shutdown', v: theirs}` (the shutdown of ITS protocol: an
@@ -35,16 +35,17 @@
  *   does; the vault file is never touched by any of this.
  * - the agent is NEWER (theirs > ours), or its version cannot be read: nothing is stopped (an older agent cannot
  *   read a newer vault, and stopping the newer one would end its grants and tokens for nothing); the answer is
- *   `agent_unavailable` naming both versions, with the hint to use the newer `secrets`.
+ *   `agent_unavailable` naming both versions, with the hint to use the newer `locket`.
  * Either way the exchange is bounded (the 120 s deadline, 3 s waits) and a request carrying `auth` is never
  * replayed. A request that waited in the agent's queue for more than 45 s gets needs_unlock instead of a panel, and
  * when this client gives up (deadline, Ctrl-C) the closed socket makes the agent drop the request, or kill its panel.
  *
  * Other errors (not pinned by the contract): autoStart off and nothing listens → 'agent_unavailable'
- * "the agent is not running" (hints `secrets agent status`, `secrets doctor`); no response within the timeout →
+ * "the agent is not running" (hints `locket agent status`, `locket doctor`); no response within the timeout →
  * 'agent_unavailable' "the agent did not answer within N s" (log/doctor hints); an unparseable response line →
  * 'internal' "unreadable response from the agent".
  */
+import { nativePartsDisabled } from '../bundle.js'
 import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import net from 'node:net'
@@ -96,7 +97,7 @@ function exists(p: string): Promise<boolean> {
 
 /** The hints every agent_unavailable error carries. */
 function agentHints(home: string): string[] {
-  return [`tail -n 40 ${shellJoin([pathsFor(home).agentLog])}`, 'secrets doctor']
+  return [`tail -n 40 ${shellJoin([pathsFor(home).agentLog])}`, 'locket doctor']
 }
 
 function isProtocolMismatch(res: Response): boolean {
@@ -204,17 +205,17 @@ function exchange(socket: net.Socket, line: string, deadlineMs: number, timeoutM
 }
 
 /**
- * The auto-started agent's environment: helperEnv() + LOAD_SECRETS_HOME pinned to `home`, + LOAD_SECRETS_HELPER=none
+ * The auto-started agent's environment: helperEnv() + LOCKET_HOME pinned to `home`, + LOCKET_HELPER=none
  * when this process has exactly that (tests and users opting out of Touch ID). Exported for tests.
  */
 export function agentEnv(home: string, env: NodeJS.ProcessEnv = process.env, tmux: TmuxProbe = tmuxSessionSsh): Record<string, string> {
-  const extra: Record<string, string> = { LOAD_SECRETS_HOME: home, LOAD_SECRETS_AGENT_ORIGIN: guiSession(env, tmux) ? 'gui' : 'ssh' }
-  if (env['LOAD_SECRETS_HELPER'] === 'none') extra['LOAD_SECRETS_HELPER'] = 'none'
+  const extra: Record<string, string> = { LOCKET_HOME: home, LOCKET_AGENT_ORIGIN: guiSession(env, tmux) ? 'gui' : 'ssh' }
+  if (nativePartsDisabled(env)) extra['LOCKET_HELPER'] = 'none'
   return helperEnv(extra)
 }
 
 /**
- * Spawn the real agent, detached, logging to agentLog, with an allow-listed environment and LOAD_SECRETS_HOME
+ * Spawn the real agent, detached, logging to agentLog, with an allow-listed environment and LOCKET_HOME
  * pinned to `home` (never process.env: see the module header).
  */
 async function spawnAgentProcess(home: string): Promise<void> {
@@ -282,8 +283,8 @@ export class AgentClient {
         code: 'agent_unavailable',
         message: theirs === null
           ? `the running agent speaks another protocol (${res.type === 'error' ? res.message : 'unknown'}); it was left running`
-          : `the running agent speaks protocol ${theirs}, newer than this secrets (protocol ${PROTOCOL_VERSION}); it was left running`,
-        hints: ['secrets --version  # use the newest load-secrets, or stop that agent with it: secrets agent stop'],
+          : `the running agent speaks protocol ${theirs}, newer than this locket (protocol ${PROTOCOL_VERSION}); it was left running`,
+        hints: ['locket --version  # use the newest locket, or stop that agent with it: locket agent stop'],
       }
     }
     await this.recoverProtocol(theirs)
@@ -326,7 +327,7 @@ export class AgentClient {
         throw new SecretsError('agent_unavailable', `cannot reach the agent (${code})`, agentHints(this.home))
       }
       if (!this.autoStart) {
-        throw new SecretsError('agent_unavailable', 'the agent is not running', ['secrets agent status', 'secrets doctor'])
+        throw new SecretsError('agent_unavailable', 'the agent is not running', ['locket agent status', 'locket doctor'])
       }
     }
     try {

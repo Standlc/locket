@@ -1,6 +1,6 @@
 /**
  * End-to-end, the minimal v2 flow of ARCHITECTURE §18 "cli": the real CLI as a subprocess (tsx), a real auto-started
- * agent with the helper off (LOAD_SECRETS_HELPER=none, test/helpers/e2e.ts), a real git repo with a second worktree,
+ * agent with the helper off (LOCKET_HELPER=none, test/helpers/e2e.ts), a real git repo with a second worktree,
  * a pseudo-terminal (macOS `script`) for the /dev/tty prompts. Setup, add (the repo's project created, the missing
  * environment asked), UI-only run approval with no helper, ls, rm through the default environment. Tests run in
  * order and share one vault.
@@ -37,10 +37,10 @@ afterAll(async () => {
 }, T)
 
 describe('e2e (helper off)', () => {
-  it('without a terminal, bare secrets prints the help, first line first; --version is 0.4.0', async () => {
+  it('without a terminal, bare locket prints the help, first line first; --version is 0.4.0', async () => {
     const help = await cli(w, [])
     expect(help.code).toBe(0)
-    expect(help.stdout.split('\n')[0]).toBe('open the window: secrets window')
+    expect(help.stdout.split('\n')[0]).toBe('open the window: locket window')
     const v = await cli(w, ['--version'])
     expect(v.stdout).toBe('0.4.0\n')
   }, T)
@@ -58,7 +58,7 @@ describe('e2e (helper off)', () => {
     expect(r.stdout).toBe('')
     expect(r.stderr).toContain('passphrase  set (asked at every approval)\n')
     expect(r.stderr).toMatch(/^touch id {4}unavailable( \(.+\))?$/m)
-    expect(r.stderr).toContain('next        cd into a repository and run: secrets add NAME --env ENV\n')
+    expect(r.stderr).toContain('next        cd into a repository and run: locket add NAME --env ENV\n')
     expect(r.stderr).not.toContain('waiting for approval')
     expect((await fs.stat(pathsFor(w.home).vault)).mode & 0o777).toBe(0o600)
     const pid = await agentPid(w)
@@ -78,7 +78,7 @@ describe('e2e (helper off)', () => {
     expect(r.stderr).toContain('created project app for this repo')
     expect(r.code).toBe(0)
     expect(r.pty).not.toContain('Remember for')
-    expect(r.stderr.split('\n')[0]).toBe('secrets: change DATABASE_URL in app [staging]')
+    expect(r.stderr.split('\n')[0]).toBe('locket: change DATABASE_URL in app [staging]')
     expect(r.stderr).toMatch(/^this approval covers this request only: .+$/m)
     expect(r.stderr).toContain(`created project app for this repo (${REPO_IDENTITY})\nadded DATABASE_URL to app [staging]\n`)
     expect(r.stderr).not.toContain('remembered until')
@@ -99,7 +99,7 @@ describe('e2e (helper off)', () => {
   it('a missing environment without a terminal fails with the env add hint (exit 2)', async () => {
     const r = await cli(w, ['add', 'X', '--env', 'qa'], { cwd: w.repo, stdin: 'value-not-read' })
     expect(r.code).toBe(2)
-    expect(r.stderr).toBe(errorText('"qa" doesn\'t exist in app yet\nenvironments: prod, staging', ['secrets env add qa', 'secrets env ls']))
+    expect(r.stderr).toBe(errorText('"qa" doesn\'t exist in app yet\nenvironments: prod, staging', ['locket env add qa', 'locket env ls']))
   }, T)
 
   it('ls: the project line and the names per environment, never values', async () => {
@@ -122,7 +122,7 @@ describe('e2e (helper off)', () => {
     for (const result of [tty, piped]) {
       expect(result.code).toBe(5)
       expect(result.stdout).toBe('')
-      expect(result.stderr).toContain(OVER_SSH ? 'approval on the Mac’s screen' : 'approval in the Load Secrets window')
+      expect(result.stderr).toContain(OVER_SSH ? 'approval on the Mac’s screen' : 'approval in the Locket window')
     }
     expect(tty.pty).not.toMatch(/Remember for|Passphrase:/)
     const g = await cli(w, ['grants', 'ls'], { cwd: w.repo })
@@ -131,12 +131,12 @@ describe('e2e (helper off)', () => {
   }, T)
 
   it('a presented token is the only path: malformed and unknown tokens fail at once (exit 7), nothing prompted', async () => {
-    const bad = await cli(w, ['run', '--env', 'staging', '--', 'true'], { cwd: w.repo, env: { SECRETS_TOKEN: 'not-a-token' } })
+    const bad = await cli(w, ['run', '--env', 'staging', '--', 'true'], { cwd: w.repo, env: { LOCKET_TOKEN: 'not-a-token' } })
     expect(bad.code).toBe(7)
-    expect(bad.stderr.split('\n')[0]).toBe('error: SECRETS_TOKEN is not a load-secrets token')
-    const unknown = await cli(w, ['run', '--env', 'staging', '--', 'true'], { cwd: w.repo, env: { SECRETS_TOKEN: 'lst_' + 'A'.repeat(43) } })
+    expect(bad.stderr.split('\n')[0]).toBe('error: LOCKET_TOKEN is not a Locket token')
+    const unknown = await cli(w, ['run', '--env', 'staging', '--', 'true'], { cwd: w.repo, env: { LOCKET_TOKEN: 'lst_' + 'A'.repeat(43) } })
     expect(unknown.code).toBe(7)
-    expect(unknown.stderr.split('\n')[0]).toBe('error: SECRETS_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)')
+    expect(unknown.stderr.split('\n')[0]).toBe('error: LOCKET_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)')
     expect(unknown.stderr).not.toContain(NO_TERMINAL)
   }, T)
 
@@ -156,7 +156,7 @@ describe('e2e (helper off)', () => {
     expect(def.stderr).toContain('the default environment of app is now staging\n')
     const noTty = await cli(w, ['rm', 'API_TOKEN'], { cwd: w.repo })
     expect(noTty.code).toBe(3)
-    expect(noTty.stderr).toBe(errorText('name the environment: --env staging (the default of app is used only after a confirmation)', ['secrets rm API_TOKEN --env staging']))
+    expect(noTty.stderr).toBe(errorText('name the environment: --env staging (the default of app is used only after a confirmation)', ['locket rm API_TOKEN --env staging']))
     const r = await cliTty(w, ['rm', 'API_TOKEN'], {
       cwd: w.repo,
       steps: [

@@ -93,11 +93,11 @@ describe('project', () => {
     expect(await f.run(['project', 'rm', 'api', '--yes'])).toBe(0)
     expect(f.requests[1]).toMatchObject({ type: 'project_remove', deleteEntries: true })
     resetOutput()
-    const refusal: Response = { type: 'error', code: 'invalid_request', message: 'api still has 5 entries', hints: ['secrets project rm api --yes  # deletes them too'] }
+    const refusal: Response = { type: 'error', code: 'invalid_request', message: 'api still has 5 entries', hints: ['locket project rm api --yes  # deletes them too'] }
     const g = fake({ tty: false, respond: () => refusal })
     expect(await g.run(['project', 'rm', 'api'])).toBe(2)
     expect((g.requests[1] as Extract<Request, { type: 'project_remove' }>).deleteEntries).toBeUndefined()
-    expect(stderr()).toBe(errorText('api still has 5 entries', ['secrets project rm api --yes  # deletes them too']))
+    expect(stderr()).toBe(errorText('api still has 5 entries', ['locket project rm api --yes  # deletes them too']))
     resetOutput()
     const h = fake({ respond: () => ({ type: 'ok' }) })
     expect(await h.run(['project', 'rm', 'web'])).toBe(0)
@@ -195,7 +195,7 @@ describe('env', () => {
     const multiple = { ...sandbox, environments: [...sandbox.environments, { name: 'prod' }] }
     expect(await fake({ caller: IN_WEB, list: listFor(IN_WEB, [multiple]) }).run(['env', 'default'])).toBe(0)
     expect(stdout()).toBe('')
-    expect(stderr()).toBe('web has no default environment  (secrets env default sandbox)\n')
+    expect(stderr()).toBe('web has no default environment  (locket env default sandbox)\n')
   })
 
   it('rm with entries: the TTY question; --yes without one; an empty environment asks nothing', async () => {
@@ -221,7 +221,7 @@ describe('env', () => {
 
 const RUN_GRANT: GrantView = {
   id: 'aaaa1111-0000-4000-8000-000000000001', kind: 'run', project: { id: 'p-api', name: 'api' }, env: 'staging', names: 'all',
-  until: 'time', created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'secrets ← zsh ← iTerm2',
+  until: 'time', created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'locket ← zsh ← iTerm2',
 }
 const WRITE_GRANT: GrantView = { ...RUN_GRANT, id: 'bbbb2222-0000-4000-8000-000000000002', kind: 'write', until: 'lock', expires_at: NOW + 12 * 3_600_000 }
 const SESSION_TOKEN: TokenView = {
@@ -240,8 +240,8 @@ describe('grants and lock', () => {
     const f = fake({ now: NOW, respond: () => ({ type: 'grants', grants: [RUN_GRANT, WRITE_GRANT], tokens: [SESSION_TOKEN, TIMED_TOKEN] }) })
     expect(await f.run(['grants', 'ls'])).toBe(0)
     expect(stdout()).toBe(table([
-      ['run', 'api', 'staging', 'all', when(NOW + 15 * 60_000, NOW), 'secrets ← zsh ← iTerm2', 'aaaa1111'],
-      ['write', 'api', 'staging', 'all', `lock (max ${when(NOW + 12 * 3_600_000, NOW)})`, 'secrets ← zsh ← iTerm2', 'bbbb2222'],
+      ['run', 'api', 'staging', 'all', when(NOW + 15 * 60_000, NOW), 'locket ← zsh ← iTerm2', 'aaaa1111'],
+      ['write', 'api', 'staging', 'all', `lock (max ${when(NOW + 12 * 3_600_000, NOW)})`, 'locket ← zsh ← iTerm2', 'bbbb2222'],
       ['token', 'api', 'staging', 'PSQL_URL,STRIPE_KEY', 'claude (4242) exits', 'claude (4242) "claude: fix the failing…"', 'cccc3333'],
       ['token', 'api', 'staging', 'DB_URL', when(NOW + 60 * 60_000, NOW), 'zsh (812)', 'abcd4444'],
     ], { header: ['KIND', 'PROJECT', 'ENV', 'NAMES', 'EXPIRES', 'WHO', 'ID'] }) + '\n')
@@ -262,7 +262,7 @@ describe('grants and lock', () => {
     expect(stderr().split('\n')[0]).toBe('error: several grants or tokens match a; use a longer prefix')
     resetOutput()
     expect(await fake({ respond: () => list }).run(['grants', 'revoke', 'zz'])).toBe(1)
-    expect(stderr()).toBe(errorText('no grant or token matching zz', ['secrets grants ls']))
+    expect(stderr()).toBe(errorText('no grant or token matching zz', ['locket grants ls']))
     resetOutput()
     const h = fake({ respond: () => ({ type: 'revoked', count: 3 }) })
     expect(await h.run(['grants', 'revoke', '--all'])).toBe(0)
@@ -286,16 +286,16 @@ describe('log', () => {
     const f = fake({ now: NOW })
     const base = { pid: 1, cwd: '/work/api', repo: 'github.com/acme/api', names: ['DB_URL'] }
     const entries: AuditEntry[] = [
-      { ...base, ts: new Date(NOW - 60_000).toISOString(), op: 'run', project: 'api', env: 'staging', command: ['npm', 'test'], outcome: 'token', token_id: 'cccc3333-x', agent: 'claude (4242)', chain: 'secrets ← zsh ← claude (4242)', verified: true },
+      { ...base, ts: new Date(NOW - 60_000).toISOString(), op: 'run', project: 'api', env: 'staging', command: ['npm', 'test'], outcome: 'token', token_id: 'cccc3333-x', agent: 'claude (4242)', chain: 'locket ← zsh ← claude (4242)', verified: true },
       { ...base, ts: new Date(NOW - 30_000).toISOString(), op: 'set', project: 'api', env: 'prod', command: [], outcome: 'prompt', verified: false, detail: 'unverified: no_helper' },
-      { ...base, ts: new Date(NOW - 10_000).toISOString(), op: 'get', project: 'web', env: 'prod', command: [], outcome: 'denied', detail: 'user', chain: 'secrets ← zsh ← iTerm2', verified: true },
+      { ...base, ts: new Date(NOW - 10_000).toISOString(), op: 'get', project: 'web', env: 'prod', command: [], outcome: 'denied', detail: 'user', chain: 'locket ← zsh ← iTerm2', verified: true },
     ]
     fs.writeFileSync(path.join(f.home, 'audit.jsonl'), entries.map(e => JSON.stringify(e)).join('\n') + '\n')
     expect(await f.run(['log'])).toBe(0)
     expect(stdout()).toBe(table([
       [when(NOW - 60_000, NOW), 'api', 'staging', 'npm test', '1', 'token cccc3333', 'claude (4242)'],
       [when(NOW - 30_000, NOW), 'api', 'prod', 'set', '1', 'prompt', 'unverified'],
-      [when(NOW - 10_000, NOW), 'web', 'prod', 'get', '1', 'denied user', 'secrets ← zsh ← iTerm2'],
+      [when(NOW - 10_000, NOW), 'web', 'prod', 'get', '1', 'denied user', 'locket ← zsh ← iTerm2'],
     ], { header: ['TIME', 'PROJECT', 'ENV', 'WHAT', 'N', 'OUTCOME', 'BY'] }) + '\n')
     expect(f.requests).toEqual([])
     resetOutput()
@@ -363,19 +363,19 @@ describe('agent status and doctor', () => {
   })
 
   it('agent status of a running agent: vault format, peer identity, tokens, the window', async () => {
-    const f = fake({ running: { ...STATUS, tokens: [SESSION_TOKEN], vaultFormat: 2 }, window: { ok: true, bundle: { path: '/opt/ls/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.app', args: [] } } })
+    const f = fake({ running: { ...STATUS, tokens: [SESSION_TOKEN], vaultFormat: 2 }, window: { ok: true, bundle: { path: '/opt/ls/Locket.app', dev: false, bundleId: 'com.locket.app', args: [] } } })
     expect(await f.run(['agent', 'status'])).toBe(0)
     const lines = stdout().split('\n')
     expect(lines).toContain('agent: running (pid 777)')
     expect(lines).toContain(`vault: ${f.home}/vault.json (format 2)`)
     expect(lines).toContain('tokens: 1')
-    expect(lines).toContain('peer identity: none (the native helper is disabled (LOAD_SECRETS_HELPER=none); no user grants, no tokens: every run asks)')
-    expect(lines).toContain('window: /opt/ls/Load Secrets.app')
+    expect(lines).toContain('peer identity: none (the native helper is disabled (LOCKET_HELPER=none); no user grants, no tokens: every run asks)')
+    expect(lines).toContain('window: /opt/ls/Locket.app')
     expect(f.connects).toEqual([{ home: f.home, autoStart: false }])
   })
 
   it('doctor asks the agent who this process is (whoami) and prints the chain, the agent and the token root', async () => {
-    const requester = { verified: true, chain: 'secrets ← zsh ← iTerm2', agent: null, tokenRoot: 'zsh (812)' }
+    const requester = { verified: true, chain: 'locket ← zsh ← iTerm2', agent: null, tokenRoot: 'zsh (812)' }
     const f = fake({ running: { ...STATUS, requester } })
     const code = await f.run(['doctor'])
     expect(code).toBe(1)   // the fake home has no vault: a failed check
@@ -383,19 +383,19 @@ describe('agent status and doctor', () => {
     expect(out).toContain('✗ vault ')
     expect(out).toContain('! window unavailable (the window is not built in this version)\n')
     expect(out).toContain('! peer identity: none (')
-    expect(out).toContain('\nthis process: secrets ← zsh ← iTerm2\n  no AI agent detected\n  a token would bind to zsh (812)\n')
+    expect(out).toContain('\nthis process: locket ← zsh ← iTerm2\n  no AI agent detected\n  a token would bind to zsh (812)\n')
     expect(out).toContain(`agent executables: ${DEFAULT_SETTINGS.agent_executables.join(', ')}\nagent markers: ${DEFAULT_SETTINGS.agent_env_markers.join(', ')}\n`)
     expect(f.requests.find(r => r.type === 'status' && r.whoami === true)).toBeDefined()
     expect(f.connects).toContainEqual({ home: f.home, autoStart: true })
   })
 
   it('requesterLines: an agent, refused tokens, an unverified process', () => {
-    expect(requesterLines({ verified: true, chain: 'secrets ← bash ← claude (4242) ← zsh', agent: 'claude (4242)', tokenRoot: 'claude (4242)' })).toEqual([
-      'this process: secrets ← bash ← claude (4242) ← zsh',
+    expect(requesterLines({ verified: true, chain: 'locket ← bash ← claude (4242) ← zsh', agent: 'claude (4242)', tokenRoot: 'claude (4242)' })).toEqual([
+      'this process: locket ← bash ← claude (4242) ← zsh',
       '  AI agent: claude (4242) (user grants never cover it)',
       '  a token would bind to claude (4242)',
     ])
-    expect(requesterLines({ verified: true, chain: 'secrets ← zsh ← Cursor', agent: 'an AI agent (CURSOR_AGENT=1)', tokenRoot: null, tokenRefused: 'marker-only agent' })[2]).toBe('  no token: marker-only agent')
+    expect(requesterLines({ verified: true, chain: 'locket ← zsh ← Cursor', agent: 'an AI agent (CURSOR_AGENT=1)', tokenRoot: null, tokenRefused: 'marker-only agent' })[2]).toBe('  no token: marker-only agent')
     expect(requesterLines({ verified: false, whyUnverified: 'the native helper is not available, so the calling process cannot be verified', chain: '', agent: null, tokenRoot: null })).toEqual([
       'this process: not verified (the native helper is not available, so the calling process cannot be verified)',
       '  treated as possibly an AI agent: no user grant covers it and no token is issued or accepted',
@@ -443,7 +443,7 @@ describe('import and export', () => {
 
   it('export needs --i-know; prints NAME=value lines and a warning', async () => {
     expect(await fake().run(['export', '--env', 'prod'])).toBe(2)
-    expect(stderr()).toBe(errorText('export prints every value in plaintext; add --i-know to confirm', ['secrets export --env prod --i-know']))
+    expect(stderr()).toBe(errorText('export prints every value in plaintext; add --i-know to confirm', ['locket export --env prod --i-know']))
     resetOutput()
     const res: Response = { type: 'export', project: { id: 'p-api', name: 'api' }, env: 'prod', entries: [{ name: 'DB_URL', kind: 'value', value: Buffer.from('postgres://p').toString('base64') }] }
     const f = fake({ respond: () => res })

@@ -14,7 +14,7 @@ import IOKit.pwr_mgt
 ///      does not depend on AppKit at all. We acknowledge sleep immediately so
 ///      we never delay it.
 enum Notify {
-    static let selfTestName = Notification.Name("com.load-secrets.spike.selftest")
+    static let selfTestName = Notification.Name("com.locket.spike.selftest")
 
     // IOMessage.h macros (iokit_common_msg(x) = sys_iokit | sub_iokit_common | x,
     // sys_iokit = 0xE0000000) are not importable into Swift, so spell them out.

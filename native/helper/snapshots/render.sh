@@ -4,7 +4,7 @@
 # Offscreen only: no window is shown, the app never activates. Usage: ./render.sh [helper-path]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-HELPER="${1:-$HERE/../bin/load-secrets-helper}"
+HELPER="${1:-$HERE/../bin/locket-helper}"
 for fixture in "$HERE"/*.json; do
   base="${fixture%.json}"
   for appearance in light dark; do

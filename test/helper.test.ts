@@ -1,6 +1,6 @@
 /**
  * src/native/helper.ts, helper protocol 2 (ARCHITECTURE §12), against the fake helper (test/fixtures/fake-helper,
- * every mode) and against the real one (native/helper/bin/load-secrets-helper, 0.4.0 / protocol 2; skipped when not
+ * every mode) and against the real one (native/helper/bin/locket-helper, 0.4.0 / protocol 2; skipped when not
  * built). The real helper's `se-agree` is only ever refused by its launcher check (this test process is not the
  * agent) or given a bogus key blob it rejects before any UI; the panels and decisions are checked through its
  * `debug-decision` subcommand, which shares the panel's validation and decision code; `copy` only ever targets a
@@ -30,7 +30,7 @@ import type { ApprovalPanel, Panel, TokenPanel } from '../src/types.js'
 import { CLAUDE_MARKERS, CLAUDE_NATIVE, SPIKE_ANSWER, peerAnswerJson } from './fixtures/fake-peer.js'
 
 const FAKE_HELPER = fileURLToPath(new URL('./fixtures/fake-helper', import.meta.url))
-const REAL_HELPER = fileURLToPath(new URL('../native/helper/bin/load-secrets-helper', import.meta.url))
+const REAL_HELPER = fileURLToPath(new URL('../native/helper/bin/locket-helper', import.meta.url))
 const HAS_REAL_HELPER = process.platform === 'darwin' && fs.existsSync(REAL_HELPER)
 
 const APPROVAL: ApprovalPanel = {
@@ -43,7 +43,7 @@ const APPROVAL: ApprovalPanel = {
   missing: ['SENTRY_DSN'],
   command: 'npm test',
   cwd: '~/code/api',
-  chain: [{ name: 'secrets', pid: 5101, agent: false, root: false }, { name: 'zsh', pid: 5100, agent: false, root: false }, { name: 'iTerm2', pid: 5000, agent: false, root: false }],
+  chain: [{ name: 'locket', pid: 5101, agent: false, root: false }, { name: 'zsh', pid: 5100, agent: false, root: false }, { name: 'iTerm2', pid: 5000, agent: false, root: false }],
   verified: true,
   agent: null,
   durations: [...APPROVAL_DURATIONS],
@@ -57,7 +57,7 @@ const TOKEN: TokenPanel = {
   names: ['PSQL_URL', 'STRIPE_KEY'],
   cwd: '~/code/api',
   chain: [
-    { name: 'secrets', pid: 6102, agent: false, root: false }, { name: 'zsh', pid: 6101, agent: false, root: false },
+    { name: 'locket', pid: 6102, agent: false, root: false }, { name: 'zsh', pid: 6101, agent: false, root: false },
     { name: 'claude', pid: 4242, agent: true, root: true }, { name: 'zsh', pid: 6000, agent: false, root: false },
   ],
   root: { name: 'claude', pid: 4242, agent: true, root: true },
@@ -183,7 +183,7 @@ describe('buildReason (ARCHITECTURE §12.3 wording)', () => {
     const b = (p: Partial<Parameters<typeof buildReason>[0]>) => buildReason({ op: 'run', project: 'api', env: 'staging', count: 0, ...p })
     expect(b({ count: 2, command: 'npm test' })).toBe('unlock 2 secrets from api [staging] for npm test')
     expect(b({ count: 1, env: 'prod', command: 'prisma migrate deploy' })).toBe('unlock 1 secret from api [prod] for prisma migrate deploy')
-    expect(b({ count: 3, command: '' })).toBe('unlock 3 secrets from api [staging] for secrets run')
+    expect(b({ count: 3, command: '' })).toBe('unlock 3 secrets from api [staging] for locket run')
     expect(b({ op: 'get', name: 'DB_URL', purpose: 'reveal', env: 'prod' })).toBe('reveal DB_URL from api [prod]')
     expect(b({ op: 'get', name: 'DB_URL', purpose: 'copy' })).toBe('copy DB_URL from api [staging]')
     expect(b({ op: 'export', count: 3, env: 'dev' })).toBe('export 3 secrets from api [dev]')
@@ -192,11 +192,11 @@ describe('buildReason (ARCHITECTURE §12.3 wording)', () => {
     for (const op of ['project_add', 'project_rename', 'project_remove', 'scope_add', 'scope_remove', 'env_add', 'env_update', 'env_remove', 'env_rename', 'env_default', 'copy_value']) {
       expect(b({ op, env: null })).toBe('change api')
     }
-    expect(b({ op: 'settings_update', project: null, env: null })).toBe('change load-secrets settings')
+    expect(b({ op: 'settings_update', project: null, env: null })).toBe('change Locket settings')
     expect(b({ op: 'token_request', count: 2 })).toBe('allow a token for 2 secrets from api [staging]')
     expect(b({ op: 'token_request', count: 1 })).toBe('allow a token for 1 secret from api [staging]')
-    expect(b({ op: 'setup', project: null, env: null })).toBe('confirm Touch ID for load-secrets')
-    expect(b({ op: 'protector_enroll', project: null, env: null })).toBe('confirm Touch ID for load-secrets')
+    expect(b({ op: 'setup', project: null, env: null })).toBe('confirm Touch ID for locket')
+    expect(b({ op: 'protector_enroll', project: null, env: null })).toBe('confirm Touch ID for locket')
   })
 
   it('stays within 120 characters, on one line', () => {
@@ -375,10 +375,10 @@ describe('markerSpecsProblem and parsePeerAnswer', () => {
 })
 
 describe('findHelper', () => {
-  it('LOAD_SECRETS_HELPER=none disables the helper (the global test setup sets it)', () => {
-    expect(process.env['LOAD_SECRETS_HELPER']).toBe('none')
+  it('LOCKET_HELPER=none disables the helper (the global test setup sets it)', () => {
+    expect(process.env['LOCKET_HELPER']).toBe('none')
     expect(findHelper()).toBeNull()
-    expect(findHelper({ LOAD_SECRETS_HELPER: 'none' })).toBeNull()
+    expect(findHelper({ LOCKET_HELPER: 'none' })).toBeNull()
   })
 
   it.skipIf(!HAS_REAL_HELPER)('finds the dev build from src/ (this checkout is not inside a bundle)', () => {
@@ -386,10 +386,10 @@ describe('findHelper', () => {
     expect(resolveHelper({})).toEqual({ path: REAL_HELPER, source: 'dev' })
   })
 
-  it('no variable can name a binary: any other LOAD_SECRETS_HELPER value is ignored', () => {
+  it('no variable can name a binary: any other LOCKET_HELPER value is ignored', () => {
     const expected = findHelper({})
-    expect(findHelper({ LOAD_SECRETS_HELPER: FAKE_HELPER })).toBe(expected)
-    expect(findHelper({ LOAD_SECRETS_HELPER: '/bin/sh', LOAD_SECRETS_HELPER_PATH: '/bin/sh' })).toBe(expected)
+    expect(findHelper({ LOCKET_HELPER: FAKE_HELPER })).toBe(expected)
+    expect(findHelper({ LOCKET_HELPER: '/bin/sh', LOCKET_HELPER_PATH: '/bin/sh' })).toBe(expected)
   })
 
   it.skipIf(process.platform !== 'darwin')('outside a bundle: only the dev build two levels up, while its real path is in native/helper/bin', async () => {
@@ -404,10 +404,10 @@ describe('findHelper', () => {
     await fsp.mkdir(path.dirname(dev), { recursive: true })
     await fsp.writeFile(dev, '#!/bin/sh\n', { mode: 0o755 })
     expect(resolveHelper({}, from)).toEqual({ path: fs.realpathSync(dev), source: 'dev' })
-    expect(findHelper({ LOAD_SECRETS_HELPER: 'none' }, from)).toBeNull()
+    expect(findHelper({ LOCKET_HELPER: 'none' }, from)).toBeNull()
 
     // An 0.4 npm package next to it is never a candidate any more.
-    const pkg = path.join(root, 'node_modules', '@load-secrets', `darwin-${process.arch}`, 'bin', HELPER_BINARY)
+    const pkg = path.join(root, 'node_modules', '@locket', `darwin-${process.arch}`, 'bin', HELPER_BINARY)
     await fsp.mkdir(path.dirname(pkg), { recursive: true })
     await fsp.writeFile(pkg, '#!/bin/sh\necho planted\n', { mode: 0o755 })
     expect(findHelper({}, from)).toBe(fs.realpathSync(dev))
@@ -424,8 +424,8 @@ describe('findHelper', () => {
     expect(findHelper({}, from), 'a link out of native/helper/bin').toBeNull()
   })
 
-  /** A fake `Load Secrets.app` under dir/<name>: the CLI module and Helpers/load-secrets-helper. */
-  async function fakeBundle(name: string, app = 'Load Secrets.app'): Promise<{ from: string; helper: string; cli: string }> {
+  /** A fake `Locket.app` under dir/<name>: the CLI module and Helpers/locket-helper. */
+  async function fakeBundle(name: string, app = 'Locket.app'): Promise<{ from: string; helper: string; cli: string }> {
     const bundle = path.join(dir, name, 'Applications', app)
     const cli = path.join(bundle, 'Contents', 'Resources', 'cli')
     const module = path.join(cli, 'dist', 'native', 'helper.js')
@@ -447,18 +447,18 @@ describe('findHelper', () => {
     expect(SIGNING_TEAM).toBeNull()
   })
 
-  it.skipIf(process.platform !== 'darwin')('inside Load Secrets.app: BUNDLE/Contents/Helpers/load-secrets-helper, verified once with codesign against TEAM', async () => {
+  it.skipIf(process.platform !== 'darwin')('inside Locket.app: BUNDLE/Contents/Helpers/locket-helper, verified once with codesign against TEAM', async () => {
     const b = await fakeBundle('a')
     const r = recorder(() => true)
     expect(resolveHelper({}, b.from, { verify: r.verify }), 'no TEAM (the committed signing.ts): fail closed').toBeNull()
     expect(resolveHelper({}, b.from, { team: null, verify: r.verify })).toBeNull()
     expect(resolveHelper({}, b.from, { team: 'abcde12345', verify: r.verify }), 'a malformed TEAM').toBeNull()
     expect(r.calls).toEqual([])
-    expect(resolveHelper({ LOAD_SECRETS_HELPER: 'none' }, b.from, { team: TEAM, verify: r.verify })).toBeNull()
+    expect(resolveHelper({ LOCKET_HELPER: 'none' }, b.from, { team: TEAM, verify: r.verify })).toBeNull()
 
     expect(resolveHelper({}, b.from, { team: TEAM, verify: r.verify })).toEqual({ path: b.helper, source: 'release' })
     expect(r.calls).toEqual([['--verify', '--strict', '-R',
-      `=anchor apple generic and certificate leaf[subject.OU] = "${TEAM}" and identifier "com.load-secrets.helper"`, b.helper]])
+      `=anchor apple generic and certificate leaf[subject.OU] = "${TEAM}" and identifier "com.locket.helper"`, b.helper]])
     expect(findHelper({}, b.from, { team: TEAM, verify: r.verify })).toBe(b.helper)
     expect(r.calls, 'verified once per process').toHaveLength(1)
   })
@@ -475,7 +475,7 @@ describe('findHelper', () => {
     expect(resolveHelper({}, b.from, { team: TEAM, verify: () => false })).toBeNull()
   })
 
-  it.skipIf(process.platform !== 'darwin')('the bundled helper must be an executable regular file at its own path, in a bundle named Load Secrets.app', async () => {
+  it.skipIf(process.platform !== 'darwin')('the bundled helper must be an executable regular file at its own path, in a bundle named Locket.app', async () => {
     const ok = recorder(() => true)
     const link = await fakeBundle('c')
     const elsewhere = path.join(dir, 'elsewhere-helper')
@@ -492,16 +492,16 @@ describe('findHelper', () => {
     await fsp.rm(missing.helper)
     expect(resolveHelper({}, missing.from, { team: TEAM, verify: ok.verify }), 'missing').toBeNull()
 
-    const renamed = await fakeBundle('f', 'Load Secrets 2.app')
+    const renamed = await fakeBundle('f', 'Locket 2.app')
     expect(resolveHelper({}, renamed.from, { team: TEAM, verify: ok.verify }), 'another bundle name: not a release install').toBeNull()
     expect(ok.calls).toEqual([])
   })
 
   it.skipIf(process.platform !== 'darwin')('NODE_PATH and $HOME/.node_modules are never searched (the R3 repro, in a child process)', async () => {
     const plant = async (nodeModules: string) => {
-      const b = path.join(nodeModules, '@load-secrets', `darwin-${process.arch}`, 'bin', HELPER_BINARY)
+      const b = path.join(nodeModules, '@locket', `darwin-${process.arch}`, 'bin', HELPER_BINARY)
       await fsp.mkdir(path.dirname(b), { recursive: true })
-      await fsp.writeFile(path.join(nodeModules, '@load-secrets', `darwin-${process.arch}`, 'package.json'), '{"name":"x","version":"0.3.0"}')
+      await fsp.writeFile(path.join(nodeModules, '@locket', `darwin-${process.arch}`, 'package.json'), '{"name":"x","version":"0.3.0"}')
       await fsp.writeFile(b, '#!/bin/sh\necho planted >&2\n', { mode: 0o755 })
     }
     await plant(path.join(dir, 'np'))
@@ -519,7 +519,7 @@ describe('findHelper', () => {
 
 describe('Helper: a verified bundled helper is checked again before every spawn', () => {
   it.skipIf(process.platform !== 'darwin')('a helper whose file changed runs only after it passes its codesign check again', async () => {
-    const bundle = path.join(dir, 'g', 'Load Secrets.app')
+    const bundle = path.join(dir, 'g', 'Locket.app')
     const module = path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'native', 'helper.js')
     const bin = path.join(bundle, 'Contents', 'Helpers', HELPER_BINARY)
     await fsp.mkdir(path.dirname(module), { recursive: true })
@@ -979,7 +979,7 @@ describe('Helper × fake helper: environment', () => {
     expect(env).toContain('FAKE_HELPER_MODE')
     expect(env).toContain('FAKE_HELPER_LOG')
     expect(env).toContain('PATH')
-    for (const name of ['SOME_INJECTED_SECRET', NESTED_MARKER, 'LOAD_SECRETS_HOME', 'LOAD_SECRETS_HELPER']) expect(env).not.toContain(name)
+    for (const name of ['SOME_INJECTED_SECRET', NESTED_MARKER, 'LOCKET_HOME', 'LOCKET_HELPER']) expect(env).not.toContain(name)
     for (const name of env) expect(ALLOWED.has(name) || /^LC_[A-Z_]+$/.test(name) || name.startsWith('FAKE_HELPER_'), name).toBe(true)
   })
 })
@@ -1057,8 +1057,8 @@ describe('Helper × fake helper: copy', () => {
 
   it('passes the private pasteboard name and the helper\'s refusals through', async () => {
     const h = fake({ FAKE_HELPER_CLIPBOARD: clipboardFile })
-    expect(await h.copy(Buffer.from('x'), 0.2, { pasteboard: 'load-secrets-test' })).toEqual({ type: 'ok' })
-    expect((await logEntries()).find(l => l.sub === 'copy')!.request!['pasteboard']).toBe('load-secrets-test')
+    expect(await h.copy(Buffer.from('x'), 0.2, { pasteboard: 'locket-test' })).toEqual({ type: 'ok' })
+    expect((await logEntries()).find(l => l.sub === 'copy')!.request!['pasteboard']).toBe('locket-test')
     expectFailure(await h.copy(Buffer.from([0xff, 0xfe]), 1), 'bad_utf8')
     expectFailure(await h.copy(Buffer.from('x'), 0), 'bad_request')
     expectFailure(await h.copy(Buffer.from('x'), 1, { pasteboard: 'Apple CFPasteboard general' }), 'bad_request')
@@ -1110,7 +1110,7 @@ function realDebug(request: Record<string, unknown>): Promise<Record<string, unk
 
 describe.skipIf(!HAS_REAL_HELPER)('Helper × real helper', () => {
   const real = () => new Helper(REAL_HELPER)
-  const pasteboard = `load-secrets-test-${process.pid}-${randomBytes(4).toString('hex')}`
+  const pasteboard = `locket-test-${process.pid}-${randomBytes(4).toString('hex')}`
 
   afterAll(async () => {
     await realDebug({ pasteboard, release: true }).catch(() => undefined)
@@ -1178,7 +1178,7 @@ describe.skipIf(!HAS_REAL_HELPER)('Helper × real helper', () => {
   })
 
   it('copy into a private pasteboard: value with the concealed and transient types, cleared after clear_after_s', async () => {
-    const value = Buffer.from(`load-secrets test value ${randomBytes(6).toString('hex')}`)
+    const value = Buffer.from(`locket test value ${randomBytes(6).toString('hex')}`)
     expect(await real().copy(value, 1, { pasteboard })).toEqual({ type: 'ok' })
     const read = await realDebug({ pasteboard })
     expect(read['type']).toBe('pasteboard')
@@ -1198,7 +1198,7 @@ describe.skipIf(!HAS_REAL_HELPER)('Helper × real helper', () => {
     const f = expectFailure(await real().seAgree({
       keyBlob: randomBytes(300).toString('base64'), peerPublicKey: key.publicKey, reason: 'unlock 2 secrets from api [staging] for npm test', panel: APPROVAL,
     }), 'untrusted_launcher')
-    expect(f.message).toMatch(/load-secrets agent/)
+    expect(f.message).toMatch(/locket agent/)
   })
 
   it('launcher-check: refused from this process; accepted for `node <repo>/dist/agent/main.js` of a temporary dev layout, refused there with NODE_OPTIONS', async () => {
@@ -1221,7 +1221,7 @@ describe.skipIf(!HAS_REAL_HELPER)('Helper × real helper', () => {
     const { agentEnv } = await import('../src/agent/client.js')
     const { agentEnvironment } = await import('../src/app/main/agent-start.js')
     // A release layout: the parent_env rule of debug-trust is the launcher check's for this installation.
-    const bundle = path.join(fs.realpathSync(dir), 'Load Secrets.app')
+    const bundle = path.join(fs.realpathSync(dir), 'Locket.app')
     const helper = path.join(bundle, 'Contents', 'Helpers', HELPER_BINARY)
     const entry = path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'agent', 'main.js')
     await fsp.mkdir(path.dirname(helper), { recursive: true })
@@ -1237,9 +1237,9 @@ describe.skipIf(!HAS_REAL_HELPER)('Helper × real helper', () => {
     Object.assign(process.env, injected)
     try {
       const home = path.join(dir, 'home')
-      const cli = agentEnv(home, { LOAD_SECRETS_HELPER: 'none' }, () => null)
-      const app = agentEnvironment(home, { LOAD_SECRETS_HELPER: 'none' })
-      expect(Object.keys(cli).filter(k => !/^LC_/.test(k)).sort()).toEqual(expect.arrayContaining(['HOME', 'LANG', 'LOAD_SECRETS_AGENT_ORIGIN', 'LOAD_SECRETS_HELPER', 'LOAD_SECRETS_HOME', 'PATH']))
+      const cli = agentEnv(home, { LOCKET_HELPER: 'none' }, () => null)
+      const app = agentEnvironment(home, { LOCKET_HELPER: 'none' })
+      expect(Object.keys(cli).filter(k => !/^LC_/.test(k)).sort()).toEqual(expect.arrayContaining(['HOME', 'LANG', 'LOCKET_AGENT_ORIGIN', 'LOCKET_HELPER', 'LOCKET_HOME', 'PATH']))
       expect(why(cli)).toBe('')
       expect(why(app)).toBe('')
       expect(why({ ...cli, NODE_COMPILE_CACHE: path.join(dir, 'cc') })).toBe('a NODE_ variable is set in the parent\'s environment')

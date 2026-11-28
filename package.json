@@ -1,5 +1,5 @@
 {
-  "name": "load-secrets",
+  "name": "locket",
   "version": "0.4.0",
   "description": "Locally encrypted secrets, injected into a process environment after Touch ID. macOS.",
   "type": "module",
@@ -8,7 +8,7 @@
     "node": ">=22"
   },
   "bin": {
-    "secrets": "./dist/cli/main.js"
+    "locket": "./dist/cli/main.js"
   },
   "files": [
     "dist",

@@ -1,5 +1,5 @@
 {
-  "name": "load-secrets-window-spike-web",
+  "name": "locket-window-spike-web",
   "private": true,
   "version": "0.0.0",
   "description": "Spike only: React 19 UI bundled with esbuild for the native window (native/spike-window).",

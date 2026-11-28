@@ -2,13 +2,13 @@ One file per command group (ARCHITECTURE §16). Each exports `register(program: 
 `CliDeps` (main.ts) is the only way a command reaches the agent, the terminal, the clipboard, a child process or the
 window, so tests replace it with fakes.
 
-- window.ts    bare `secrets` (the window on a terminal; the CLI summary over SSH or without a window; the help
-               otherwise, first line `open the window: secrets window`) and `secrets window`
+- window.ts    bare `locket` (the window on a terminal; the CLI summary over SSH or without a window; the help
+               otherwise, first line `open the window: locket window`) and `locket window`
 - setup.ts     setup | passphrase | enroll-touch-id [--remove]
 
 - secrets.ts   add | edit | rm | mv | cp | ls | get
 - transfer.ts  import | export
-- run.ts       run (nested pass-through, SECRETS_TOKEN through unlock.ts, masking, the agent flag)
+- run.ts       run (nested pass-through, LOCKET_TOKEN through unlock.ts, masking, the agent flag)
 - request.ts   request (`--for` parsing, the KEY=value stdout block)
 - project.ts   project ls | add | rename | rm (and the "delete its secrets too?" question env rm shares)
 - env.ts       env ls | add | rename | rm | default

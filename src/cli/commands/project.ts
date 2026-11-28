@@ -1,5 +1,5 @@
 /**
- * `secrets project ls | add NAME | rename OLD NEW | rm NAME [--yes]`. Owner: CLI.
+ * `locket project ls | add NAME | rename OLD NEW | rm NAME [--yes]`. Owner: CLI.
  *
  * `ls`: `NAME  REPOSITORY  ENVIRONMENTS  DEFAULT  ENTRIES`, `*` before the project this directory resolves to.
  * `add`: the agent binds this repository, or the current folder's future Git repository. `rm` of a project with entries: on a TTY `PROJECT has N
@@ -37,7 +37,7 @@ export function register(program: Command, deps: CliDeps): void {
       const ctx = await deps.cliContext()
       const list = await fetchList(deps, ctx)
       if (list.projects.length === 0) {
-        ui.info('no projects yet  (cd into a repository and run: secrets add NAME --env ENV)')
+        ui.info('no projects yet  (cd into a repository and run: locket add NAME --env ENV)')
         return
       }
       const here = list.resolved.kind === 'project' ? list.resolved.projectId : null

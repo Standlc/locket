@@ -20,7 +20,7 @@ const agents: AgentHandle[] = []
 beforeAll(async () => {
   checkout = await fs.realpath(await fs.mkdtemp('/tmp/ls-devcli-'))
   devHome = path.join(checkout, '.tmp-dist/window-dev')
-  regularHome = path.join(checkout, 'Library/Application Support/load-secrets')
+  regularHome = path.join(checkout, 'Library/Application Support/locket')
   await fs.mkdir(path.join(checkout, 'scripts'))
   for (const file of ['dev-cli.mjs', 'dev-paths.mjs']) {
     await fs.copyFile(path.join(root, 'scripts', file), path.join(checkout, 'scripts', file))
@@ -43,15 +43,15 @@ afterAll(async () => {
 })
 
 function cli(override: string | undefined, args = ['project', 'ls']) {
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: checkout, LOAD_SECRETS_HELPER: 'none' }
-  delete env.LOAD_SECRETS_HOME
-  if (override !== undefined) env.LOAD_SECRETS_HOME = override
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: checkout, LOCKET_HELPER: 'none' }
+  delete env.LOCKET_HOME
+  if (override !== undefined) env.LOCKET_HOME = override
   // Run from outside the checkout: the dev home is relative to the launcher, not the caller's cwd.
   return exec(process.execPath, [path.join(checkout, 'scripts/dev-cli.mjs'), ...args], { cwd: '/tmp', env, timeout: 10000 })
 }
 
 describe('dev CLI vault selection', () => {
-  it.each([undefined, ''])('uses the dev vault when LOAD_SECRETS_HOME is %s', async override => {
+  it.each([undefined, ''])('uses the dev vault when LOCKET_HOME is %s', async override => {
     const result = await cli(override)
     expect(result.stdout).toContain('dev-only')
     expect(result.stdout).not.toContain('regular-only')

@@ -227,7 +227,7 @@ function labelProblem(label: string): string | null {
   return null
 }
 
-/** A token duration as `secrets request --for` sends it: minutes 1..MAX_TOKEN_MINUTES, or session. */
+/** A token duration as `locket request --for` sends it: minutes 1..MAX_TOKEN_MINUTES, or session. */
 export function isTokenDuration(d: unknown): d is TokenDuration {
   if (typeof d !== 'object' || d === null) return false
   const o = d as { type?: unknown; minutes?: unknown }
@@ -247,7 +247,7 @@ export interface TokenRequestParts {
 /**
  * Step 1, after selectProject and the environment check (`unknown_env`, §6): `names` non-empty (`invalid_request`
  * "name the secrets the command needs: --only A,B"), each a valid name (`invalid_name`), deduplicated, each with an
- * entry in (project, env) (`not_found` "no entry named X in PROJECT [ENV]", hint `secrets ls --project PROJECT`);
+ * entry in (project, env) (`not_found` "no entry named X in PROJECT [ENV]", hint `locket ls --project PROJECT`);
  * `duration` minutes 1..MAX_TOKEN_MINUTES or session (`invalid_request`); `label` at most MAX_LABEL_CHARS without
  * control characters (`invalid_request`; empty means none).
  */
@@ -273,7 +273,7 @@ export function validateTokenRequest(
   for (const n of names) {
     const e = project.entries.find(x => x.env === env && x.name === n)
     if (e === undefined) {
-      throw new SecretsError('not_found', `no entry named ${n} in ${where(project.name, env)}`, [`secrets ls --project ${project.name}`])
+      throw new SecretsError('not_found', `no entry named ${n} in ${where(project.name, env)}`, [`locket ls --project ${project.name}`])
     }
     entries.push({ id: e.id, name: e.name })
   }
@@ -298,26 +298,26 @@ export function rootLabel(root: Pick<TokenRoot, 'name' | 'pid'>): string {
 
 /**
  * Step 2: the identity must be verified (`no_auth_method` "agent tokens need the kernel-verified identity of the
- * requesting process: WHY", hint `secrets doctor`); then the detection: an agent found only by a marker has no
- * process of its own to bind to (`no_auth_method`, hint `secrets doctor  # shows the chain and the agent list`); no
+ * requesting process: WHY", hint `locket doctor`); then the detection: an agent found only by a marker has no
+ * process of its own to bind to (`no_auth_method`, hint `locket doctor  # shows the chain and the agent list`); no
  * root (no agent and the parent is launchd) is `invalid_request`. Returns the detection and the session root.
  */
 export function tokenBinding(identity: PeerIdentity | null, settings: Pick<Settings, 'agent_executables' | 'agent_env_markers'>): { detection: AgentDetection; root: TokenRoot } {
   if (identity === null || identity.verified !== true) {
     const why = identity === null ? unverifiedText('helper_failed') : unverifiedText(identity.reason)
-    throw new SecretsError('no_auth_method', `agent tokens need the kernel-verified identity of the requesting process: ${why}`, ['secrets doctor'])
+    throw new SecretsError('no_auth_method', `agent tokens need the kernel-verified identity of the requesting process: ${why}`, ['locket doctor'])
   }
   const detection = detectAgent(identity, settings)
   if (detection.agent !== null && detection.agent.via === 'marker') {
     throw new SecretsError(
       'no_auth_method',
       `this command runs under an AI agent (marker ${detection.agent.marker ?? '?'}) that has no process of its own in the chain, so a token cannot be bound to its session\n`
-        + 'add the agent\'s executable to the agent list, or run without a token: each secrets run then asks for approval',
-      ['secrets doctor  # shows the chain and the agent list'],
+        + 'add the agent\'s executable to the agent list, or run without a token: each locket run then asks for approval',
+      ['locket doctor  # shows the chain and the agent list'],
     )
   }
   if (detection.root === null) {
-    throw new SecretsError('invalid_request', 'secrets request must run inside a session (its parent is launchd)')
+    throw new SecretsError('invalid_request', 'locket request must run inside a session (its parent is launchd)')
   }
   return { detection, root: { ...detection.root } }
 }
@@ -343,7 +343,7 @@ export function tokenNeedsSecureEnclave(why: string): SecretsError {
   return new SecretsError(
     'no_auth_method',
     `agent tokens are approved at this Mac with the Secure Enclave key (Touch ID, or the login password on a Mac without Touch ID): ${why}`,
-    ['secrets enroll-touch-id  # works with the login password on a Mac without Touch ID', 'secrets doctor'],
+    ['locket enroll-touch-id  # works with the login password on a Mac without Touch ID', 'locket doctor'],
   )
 }
 
@@ -441,7 +441,7 @@ export function tokenFields(p: {
 export interface TokenHintContext {
   /** The environment of the run (req.env), else the token's; null when neither is known. */
   env: string | null
-  /** The names for `secrets request --only`: what the run needs (req.only, the injected names), else the token's. */
+  /** The names for `locket request --only`: what the run needs (req.only, the injected names), else the token's. */
   names: readonly string[] | null
   /** `''`, or ` --project NAME` when the project did not come from the directory (named, or the token's). */
   projectFlag: string
@@ -450,23 +450,23 @@ export interface TokenHintContext {
 }
 
 /**
- * `secrets request --env ENV --only NAMES<flag>  # ask for a new token` and `env -u SECRETS_TOKEN secrets run --env
+ * `locket request --env ENV --only NAMES<flag>  # ask for a new token` and `env -u LOCKET_TOKEN locket run --env
  * ENV<flag> -- CMD  # approve this run once instead`. An unknown environment or names (a token that was never ours,
  * with a run naming neither) shows ENV / NAMES in the first and leaves `--env` out of the second.
  */
 export function tokenHints(ctx: TokenHintContext): string[] {
   const env = ctx.env !== null && ctx.env !== '' ? ctx.env : null
   const names = ctx.names !== null && ctx.names.length > 0 ? ctx.names.join(',') : 'NAMES'
-  const run = `env -u ${TOKEN_ENV} secrets run${env !== null ? ` --env ${env}` : ''}${ctx.projectFlag}${ctx.command !== '' ? ` -- ${ctx.command}` : ''}`
+  const run = `env -u ${TOKEN_ENV} locket run${env !== null ? ` --env ${env}` : ''}${ctx.projectFlag}${ctx.command !== '' ? ` -- ${ctx.command}` : ''}`
   return [
-    `secrets request --env ${env ?? 'ENV'} --only ${names}${ctx.projectFlag}  # ask for a new token`,
+    `locket request --env ${env ?? 'ENV'} --only ${names}${ctx.projectFlag}  # ask for a new token`,
     `${run}  # approve this run once instead`,
   ]
 }
 
 /** Step 1: not TOKEN_RE. */
 export function tokenFormatError(ctx: TokenHintContext): SecretsError {
-  return new SecretsError('token_invalid', `${TOKEN_ENV} is not a load-secrets token`, tokenHints(ctx))
+  return new SecretsError('token_invalid', `${TOKEN_ENV} is not a Locket token`, tokenHints(ctx))
 }
 
 /** Step 2, unknown. */
@@ -485,7 +485,7 @@ export function endTime(at: number, now: number): string {
   return today ? hhmm : `${MONTHS[d.getMonth()]} ${d.getDate()} ${hhmm}`
 }
 
-/** Step 2, ended: the reason, as a sentence about SECRETS_TOKEN. */
+/** Step 2, ended: the reason, as a sentence about LOCKET_TOKEN. */
 export function tokenEndedText(reason: TokenEndReason, at: number, record: AgentToken, now: number): string {
   switch (reason) {
     case 'expired': return `${TOKEN_ENV} expired at ${endTime(at, now)}`
@@ -515,14 +515,14 @@ export function liveToken(store: TokenStore, token: unknown, now: number, ctx: (
 
 /**
  * Steps 4-5, after the run's own validation (step 3): the presenting process must be verified (`token_invalid`
- * "cannot check which process presented SECRETS_TOKEN: WHY", hints plus `secrets doctor`) and descend from the
- * token's session root (`token_invalid` "SECRETS_TOKEN belongs to another session (NAME PID); this process does not
+ * "cannot check which process presented LOCKET_TOKEN: WHY", hints plus `locket doctor`) and descend from the
+ * token's session root (`token_invalid` "LOCKET_TOKEN belongs to another session (NAME PID); this process does not
  * descend from it", ending ", or that session has ended" when the exit watch is not running).
  */
 export function checkTokenSession(identity: PeerIdentity | null, record: AgentToken, watchRunning: boolean, ctx: TokenHintContext): void {
   if (identity === null || identity.verified !== true) {
     const why = identity === null ? unverifiedText('helper_failed') : unverifiedText(identity.reason)
-    throw new SecretsError('token_invalid', `cannot check which process presented ${TOKEN_ENV}: ${why}`, [...tokenHints(ctx), 'secrets doctor'])
+    throw new SecretsError('token_invalid', `cannot check which process presented ${TOKEN_ENV}: ${why}`, [...tokenHints(ctx), 'locket doctor'])
   }
   const root = record.root
   if (!insideSession(identity, root)) {
@@ -545,7 +545,7 @@ export interface TokenRunTarget {
 
 /**
  * Step 6: same project id, same environment, every injected entry's id among the token's entryIds; else
- * `token_mismatch` "SECRETS_TOKEN covers PROJECT [ENV]: A, B\nthis run needs PROJECT2 [ENV2]: A, C (not covered: C)".
+ * `token_mismatch` "LOCKET_TOKEN covers PROJECT [ENV]: A, B\nthis run needs PROJECT2 [ENV2]: A, C (not covered: C)".
  * `tokenProject` is the token's project name (by its id). A run that injects nothing still needs the same project
  * and environment.
  */

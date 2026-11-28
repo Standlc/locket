@@ -66,7 +66,7 @@ final class ConsentPanel: NSObject, NSWindowDelegate {
         form.onOutcome = { [weak self] outcome in self?.decide(outcome) }
         form.acceptsInput = { [weak panel] in panel?.inputAllowed ?? false }
         panel.onEscape = { [weak self] in self?.decide(.deny) }
-        panel.title = "load-secrets"
+        panel.title = "locket"
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.level = .floating

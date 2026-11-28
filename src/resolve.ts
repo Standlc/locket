@@ -39,7 +39,7 @@ function flagText(flag: string | undefined): string {
   return flag.startsWith(' ') ? flag : projectFlag(flag)
 }
 
-/** True for a name `secrets env add` would accept: ENV_NAME_RE and not reserved. Extra export. */
+/** True for a name `locket env add` would accept: ENV_NAME_RE and not reserved. Extra export. */
 export function isValidEnvName(name: unknown): name is string {
   return typeof name === 'string' && ENV_NAME_RE.test(name) && !RESERVED_ENV_NAMES.includes(name)
 }
@@ -54,11 +54,11 @@ function suggestedEnvironment(envs: Environment[]): string | null {
 
 /**
  * ARCHITECTURE §6. `explicit` must be an environment of the project, else `unknown_env`
- * `"E" doesn't exist in PROJECT yet\nenvironments: prod, staging`, hints `secrets env add E<flag>` (only for a valid,
- * unreserved name) and `secrets env ls<flag>`. Without `explicit`: the saved default, or the sole environment;
+ * `"E" doesn't exist in PROJECT yet\nenvironments: prod, staging`, hints `locket env add E<flag>` (only for a valid,
+ * unreserved name) and `locket env ls<flag>`. Without `explicit`: the saved default, or the sole environment;
  * otherwise `no_env`
- * `no environment selected for PROJECT\nenvironments: …`, hints: the one-off form (`secrets run --env E<flag> -- CMD
- * # once` when `opts.command` is non-empty, else `opts.onceHint(E)  # once` when given), then `secrets env default
+ * `no environment selected for PROJECT\nenvironments: …`, hints: the one-off form (`locket run --env E<flag> -- CMD
+ * # once` when `opts.command` is non-empty, else `opts.onceHint(E)  # once` when given), then `locket env default
  * E<flag>  # remember for PROJECT`. No environment variable or built-in name selects an environment.
  * `opts.projectFlag`: the ` --project NAME` text when the request named its project (see projectFlag()), else absent.
  */
@@ -72,8 +72,8 @@ export function selectEnvironment(
   if (explicit !== undefined) {
     if (envs.some(e => e.name === explicit)) return explicit
     const hints: string[] = []
-    if (isValidEnvName(explicit)) hints.push(`secrets env add ${explicit}${flag}`)
-    hints.push(`secrets env ls${flag}`)
+    if (isValidEnvName(explicit)) hints.push(`locket env add ${explicit}${flag}`)
+    hints.push(`locket env ls${flag}`)
     throw new SecretsError(
       'unknown_env',
       `${JSON.stringify(explicit)} doesn't exist in ${project.name} yet\nenvironments: ${environmentList(envs)}`,
@@ -88,9 +88,9 @@ export function selectEnvironment(
   const e = suggestedEnvironment(envs)
   if (e !== null) {
     const command = opts?.command ?? []
-    if (command.length > 0) hints.push(`secrets run --env ${e}${flag} -- ${shellJoin(command)}  # once`)
+    if (command.length > 0) hints.push(`locket run --env ${e}${flag} -- ${shellJoin(command)}  # once`)
     else if (opts?.onceHint !== undefined) hints.push(`${opts.onceHint(e)}  # once`)
-    hints.push(`secrets env default ${e}${flag}  # remember for ${project.name}`)
+    hints.push(`locket env default ${e}${flag}  # remember for ${project.name}`)
   }
   throw new SecretsError(
     'no_env',
@@ -106,7 +106,7 @@ function byName<T extends { name: string }>(a: T, b: T): number {
 /**
  * ARCHITECTURE §6 (pure). With `only` (deduplicated): each name with an entry in `env` → chosen; a name with entries
  * only in other environments → `missing` {name, has}; a name with no entry at all → `not_found`
- * `no entry named X in PROJECT` (hint `secrets add X --env ENV<flag>`). Without `only`: every entry of `env` → chosen,
+ * `no entry named X in PROJECT` (hint `locket add X --env ENV<flag>`). Without `only`: every entry of `env` → chosen,
  * and `missing` = the names the project has in other environments only. Both sorted by name; `has` in project order.
  */
 export function resolveRun(
@@ -126,7 +126,7 @@ export function resolveRun(
     names = [...new Set(opts.only)]
     for (const name of names) {
       if (!project.entries.some(x => x.name === name)) {
-        throw new SecretsError('not_found', `no entry named ${name} in ${project.name}`, [`secrets add ${name} --env ${env}${flag}`])
+        throw new SecretsError('not_found', `no entry named ${name} in ${project.name}`, [`locket add ${name} --env ${env}${flag}`])
       }
     }
   } else {

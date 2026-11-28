@@ -23,7 +23,7 @@ const FRAGMENT_MAX_CHARS = 200
 const PRINTABLE = /^[^\u0000-\u001f\u007f-\u009f]+$/u
 const SCRIPT_SUFFIX = /\.(?:js|mjs|cjs|ts|py)$/i
 const PYTHON = /^python\d+(?:\.\d+)*$/i
-const WINDOW_HOST = 'Load Secrets'
+const WINDOW_HOST = 'Locket'
 
 /**
  * One `agent_executables` entry: `NAME` (1-64 printable characters without `/` or `:`) or `NAME:FRAGMENT` (FRAGMENT
@@ -116,12 +116,12 @@ function markersOf(p: ProcessInfo, known: ReadonlySet<string>): string[] {
   return p.markers.filter(m => known.has(m))
 }
 
-/** The display name: `secrets` for our CLI, `Load Secrets` for the window host, else basename(path) ?? comm. */
+/** The display name: `locket` for our CLI, `Locket` for the window host, else basename(path) ?? comm. */
 function displayName(p: ProcessInfo, index: number): string {
   if (index === 0) {
-    const names = processNames(p)
-    if (names.has('node') || names.has('secrets')) return 'secrets'
     if (basename(p.path) === WINDOW_HOST || p.comm === WINDOW_HOST) return WINDOW_HOST
+    const names = processNames(p)
+    if (names.has('node') || names.has('locket')) return 'locket'
   }
   return basename(p.path) ?? (p.comm !== '' ? p.comm : p.name !== '' ? p.name : String(p.pid))
 }
@@ -137,7 +137,7 @@ function rootOf(p: ProcessInfo, name: string): NonNullable<AgentDetection['root'
  * - by marker: otherwise, a process with a marker of `agent_env_markers` (only readable environments carry any) →
  *   agent {name 'an AI agent', pid null, via 'marker', marker: the first spec of the nearest marked process}, root
  *   null (the agent has no process of its own in the chain: tokens are refused);
- * - no agent: root = chain[1] (the process that ran `secrets`) unless it is launchd, else null.
+ * - no agent: root = chain[1] (the process that ran `locket`) unless it is launchd, else null.
  * `chain`: the display items for chain[0..] up to and excluding launchd, at most 8, with `agent` and `root` flags.
  */
 export function detectAgent(identity: VerifiedIdentity, settings: Pick<Settings, 'agent_executables' | 'agent_env_markers'>): AgentDetection {
@@ -194,7 +194,7 @@ export function detectAgent(identity: VerifiedIdentity, settings: Pick<Settings,
   return { agent, root, chain }
 }
 
-/** `secrets ← zsh ← claude (4242) ← zsh ← Code Helper ← Code`: names, with ` (pid)` after agent and root items. */
+/** `locket ← zsh ← claude (4242) ← zsh ← Code Helper ← Code`: names, with ` (pid)` after agent and root items. */
 export function chainText(chain: ChainItem[]): string {
   return chain.map(c => (c.agent || c.root ? `${c.name} (${c.pid})` : c.name)).join(' ← ')
 }

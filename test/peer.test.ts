@@ -19,7 +19,7 @@ import { defaultPeerIdentityProvider, helperExitWatcher, inspectPeerAnswer } fro
 import { insideSession } from '../src/agent/detect.js'
 import type { PeerIdentity, PeerIdentityProvider, ProcessInfo, ProcessRef } from '../src/types.js'
 
-const REAL_HELPER = fileURLToPath(new URL('../native/helper/bin/load-secrets-helper', import.meta.url))
+const REAL_HELPER = fileURLToPath(new URL('../native/helper/bin/locket-helper', import.meta.url))
 const HAS_REAL_HELPER = process.platform === 'darwin' && fs.existsSync(REAL_HELPER)
 
 /** The client: connects, says hi, then obeys `bye` (end), `exit`, `spawn` (a copy of itself, which connects too). */

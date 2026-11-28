@@ -6,7 +6,7 @@ import Security
 enum ConsentPanelLauncher {
     private static func helperRequirement(at path: String) -> SecRequirement? {
         if let team = CodeSigning.team {
-            return CodeSigning.requirement(identifier: "com.load-secrets.helper", team: team)
+            return CodeSigning.requirement(identifier: "com.locket.helper", team: team)
         }
         #if !LS_RELEASE
         var me: SecStaticCode?
@@ -16,7 +16,7 @@ enum ConsentPanelLauncher {
               let hash = (information as? [String: Any])?[kSecCodeInfoUnique as String] as? Data,
               !hash.isEmpty else { return nil }
         let hex = hash.map { String(format: "%02x", $0) }.joined()
-        return CodeSigning.requirement(CodeSigning.pinRequirementText(identifier: "com.load-secrets.helper", cdhash: hex))
+        return CodeSigning.requirement(CodeSigning.pinRequirementText(identifier: "com.locket.helper", cdhash: hex))
         #else
         return nil
         #endif

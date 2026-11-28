@@ -73,7 +73,7 @@ export class MainWindow {
       minHeight: MIN_HEIGHT,
       center: true,
       show: false,
-      title: o.devUrl === null ? 'Load Secrets' : 'Load Secrets — Development',
+      title: o.devUrl === null ? 'Locket' : 'Locket — Development',
       titleBarStyle: 'hidden',
       backgroundColor: backgroundColor(),
       webPreferences: hardenedWebPreferences({ build: o.build, partition: MAIN_PARTITION, preload: path.join(o.appPath, 'preload', 'bridge.cjs') }),

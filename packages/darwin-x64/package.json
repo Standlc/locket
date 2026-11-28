@@ -1,7 +1,7 @@
 {
-  "name": "@load-secrets/darwin-x64",
+  "name": "@locket/darwin-x64",
   "version": "0.4.0",
-  "description": "load-secrets native helper and window for macOS on Intel (Secure Enclave, Touch ID panels, lock notifications, process identity, the Load Secrets app).",
+  "description": "locket native helper and window for macOS on Intel (Secure Enclave, Touch ID panels, lock notifications, process identity, the Locket app).",
   "license": "MIT",
   "os": ["darwin"],
   "cpu": ["x64"],

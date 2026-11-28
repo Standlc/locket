@@ -138,7 +138,7 @@ export class Sheets implements Presenter {
       minimizable: false,
       maximizable: false,
       fullscreenable: false,
-      title: 'Load Secrets',
+      title: 'Locket',
       backgroundColor: backgroundColor(),
       webPreferences: hardenedWebPreferences({
         build: this.o.build, partition: SHEET_PARTITION, preload: path.join(this.o.appPath, 'preload', 'sheet.cjs'),

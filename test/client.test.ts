@@ -3,7 +3,7 @@
  * environment, the 120 s deadline, and how a protocol-2 client meets an agent of another version on the same socket:
  * an older one is stopped with the shutdown of ITS protocol, then this version's agent starts and the request is sent
  * again once; a newer one is left running. Neither ever hangs or touches the vault file (also shown against the real
- * 0.3.0 agent of the v1 reference tree when LOAD_SECRETS_BASELINE names it).
+ * 0.3.0 agent of the v1 reference tree when LOCKET_BASELINE names it).
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs/promises'
@@ -177,7 +177,7 @@ describe('AgentClient against a fake server', () => {
     expect(e).toBeInstanceOf(SecretsError)
     expect(e.code).toBe('agent_unavailable')
     expect(e.message).toMatch(/^the agent did not answer within \d+ s$/)
-    expect(e.hints).toEqual([`tail -n 40 ${shellJoin([pathsFor(home).agentLog])}`, 'secrets doctor'])
+    expect(e.hints).toEqual([`tail -n 40 ${shellJoin([pathsFor(home).agentLog])}`, 'locket doctor'])
   })
 
   it('a connection closed before a response line → agent_unavailable with the pinned text, socket left alone', async () => {
@@ -187,7 +187,7 @@ describe('AgentClient against a fake server', () => {
     const e = await failure(client.request(statusReq))
     expect(e.code).toBe('agent_unavailable')
     expect(e.message).toBe('the agent stopped while handling the request')
-    expect(e.hints).toEqual([`tail -n 40 ${shellJoin([pathsFor(home).agentLog])}`, 'secrets doctor'])
+    expect(e.hints).toEqual([`tail -n 40 ${shellJoin([pathsFor(home).agentLog])}`, 'locket doctor'])
     expect(await exists(pathsFor(home).socket)).toBe(true)
   })
 
@@ -267,8 +267,8 @@ describe('AgentClient against a fake server', () => {
     const r = await client.request(statusReq)
     expect(r).toEqual({
       type: 'error', code: 'agent_unavailable',
-      message: 'the running agent speaks protocol 3, newer than this secrets (protocol 2); it was left running',
-      hints: ['secrets --version  # use the newest load-secrets, or stop that agent with it: secrets agent stop'],
+      message: 'the running agent speaks protocol 3, newer than this locket (protocol 2); it was left running',
+      hints: ['locket --version  # use the newest locket, or stop that agent with it: locket agent stop'],
     })
     expect(newer.received).toEqual([{ type: 'status', v: 2 }])
     expect(await AgentClient.isRunning(home)).toBe(true)   // an agent answers, in another protocol
@@ -347,7 +347,7 @@ describe('AgentClient against a fake server', () => {
     const e = await failure(AgentClient.connect({ home, autoStart: false }))
     expect(e.code).toBe('agent_unavailable')
     expect(e.message).toBe('the agent is not running')
-    expect(e.hints).toEqual(['secrets agent status', 'secrets doctor'])
+    expect(e.hints).toEqual(['locket agent status', 'locket doctor'])
 
     await fs.writeFile(p.socket, '')   // a regular file where the socket should be
     const e2 = await failure(AgentClient.connect({ home, autoStart: false }))
@@ -362,7 +362,7 @@ describe('AgentClient against a fake server', () => {
     const elapsed = Date.now() - t0
     expect(e.code).toBe('agent_unavailable')
     expect(e.message).toBe('could not start the agent')
-    expect(e.hints).toEqual([`tail -n 40 ${shellJoin([pathsFor(home).agentLog])}`, 'secrets doctor'])
+    expect(e.hints).toEqual([`tail -n 40 ${shellJoin([pathsFor(home).agentLog])}`, 'locket doctor'])
     expect(elapsed).toBeGreaterThanOrEqual(2900)
     expect(elapsed).toBeLessThan(6000)
   }, 10_000)
@@ -383,10 +383,10 @@ describe('AgentClient against the real agent', () => {
     expect(await AgentClient.isRunning(home)).toBe(true)
   })
 
-  it('cliContext: home from LOAD_SECRETS_HOME, caller, client, status() cached', async () => {
+  it('cliContext: home from LOCKET_HOME, caller, client, status() cached', async () => {
     await realAgent()
-    const saved = process.env['LOAD_SECRETS_HOME']
-    process.env['LOAD_SECRETS_HOME'] = home
+    const saved = process.env['LOCKET_HOME']
+    process.env['LOCKET_HOME'] = home
     try {
       const ctx = await cliContext(['npm', 'start'])
       expect(ctx.home).toBe(home)
@@ -403,8 +403,8 @@ describe('AgentClient against the real agent', () => {
       expect(s.settings.clipboard_clear_seconds).toBe(30)
       expect(await ctx.status()).toBe(s)
     } finally {
-      if (saved === undefined) delete process.env['LOAD_SECRETS_HOME']
-      else process.env['LOAD_SECRETS_HOME'] = saved
+      if (saved === undefined) delete process.env['LOCKET_HOME']
+      else process.env['LOCKET_HOME'] = saved
     }
   })
 
@@ -431,7 +431,7 @@ describe('AgentClient against the real agent', () => {
   }, 15_000)
 
   it('the auto-started agent gets an allow-listed environment: a planted secret and NESTED_MARKER never reach it', async () => {
-    // R-1 / S-5: a CLI typed inside `secrets run -- zsh` holds injected plaintext values in its environment.
+    // R-1 / S-5: a CLI typed inside `locket run -- zsh` holds injected plaintext values in its environment.
     const canaryName = `LS_CANARY_${randomBytes(4).toString('hex').toUpperCase()}`
     const canaryValue = `planted-${randomBytes(8).toString('hex')}`
     const planted: Record<string, string> = { [canaryName]: canaryValue, [NESTED_MARKER]: 'dev', NODE_OPTIONS: '--no-warnings' }
@@ -451,11 +451,11 @@ describe('AgentClient against the real agent', () => {
     expect(Number.isInteger(pid) && pid > 0 && pid !== process.pid).toBe(true)
     // `ps -E` prints the command line followed by the environment the process was started with.
     const environ = execFileSync('/bin/ps', ['-E', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8' })
-    expect(environ).toContain(` LOAD_SECRETS_HOME=${home}`)
+    expect(environ).toContain(` LOCKET_HOME=${home}`)
     expect(environ).toContain(' PATH=')
-    // test/setup.ts sets LOAD_SECRETS_HELPER=none: it must reach the agent, or a real Touch ID panel could appear
-    expect(process.env['LOAD_SECRETS_HELPER']).toBe('none')
-    expect(environ).toContain(' LOAD_SECRETS_HELPER=none')
+    // test/setup.ts sets LOCKET_HELPER=none: it must reach the agent, or a real Touch ID panel could appear
+    expect(process.env['LOCKET_HELPER']).toBe('none')
+    expect(environ).toContain(' LOCKET_HELPER=none')
     expect(environ).not.toContain(canaryName)
     expect(environ).not.toContain(canaryValue)
     expect(environ).not.toContain(`${NESTED_MARKER}=`)
@@ -466,10 +466,10 @@ describe('AgentClient against the real agent', () => {
   }, 15_000)
 })
 
-const BASELINE = process.env['LOAD_SECRETS_BASELINE'] ?? ''
+const BASELINE = process.env['LOCKET_BASELINE'] ?? ''
 const haveBaseline = BASELINE !== '' && await fs.stat(path.join(BASELINE, 'dist', 'agent', 'main.js')).then(() => true, () => false)
 
-describe('a v2 client meets the real 0.3.0 agent on the same socket (LOAD_SECRETS_BASELINE)', () => {
+describe('a v2 client meets the real 0.3.0 agent on the same socket (LOCKET_BASELINE)', () => {
   it.skipIf(!haveBaseline)('the 0.3 agent is stopped by its own shutdown, this agent starts, the format-1 vault is left byte for byte', async () => {
     const p = pathsFor(home)
     const fixture = JSON.parse(await fs.readFile(new URL('./fixtures/v1/walkthrough.json', import.meta.url), 'utf8')) as { vault: unknown }
@@ -516,20 +516,20 @@ export async function resolve(specifier, context, next) {
 })
 
 describe('agentEnv: the auto-started agent\'s allow-list', () => {
-  it('pins LOAD_SECRETS_HOME and passes LOAD_SECRETS_HELPER only as "none"', () => {
-    expect(agentEnv('/h', { LOAD_SECRETS_HELPER: 'none' })).toMatchObject({ LOAD_SECRETS_HOME: '/h', LOAD_SECRETS_HELPER: 'none' })
-    // any other value is dropped: the agent ignores it anyway, and a secret could be called LOAD_SECRETS_HELPER
-    for (const v of ['/bin/sh', 'NONE', '', 'none ']) expect(agentEnv('/h', { LOAD_SECRETS_HELPER: v })).not.toHaveProperty('LOAD_SECRETS_HELPER')
-    expect(agentEnv('/h', {})).not.toHaveProperty('LOAD_SECRETS_HELPER')
+  it('pins LOCKET_HOME and passes LOCKET_HELPER only as "none"', () => {
+    expect(agentEnv('/h', { LOCKET_HELPER: 'none' })).toMatchObject({ LOCKET_HOME: '/h', LOCKET_HELPER: 'none' })
+    // any other value is dropped: the agent ignores it anyway, and a secret could be called LOCKET_HELPER
+    for (const v of ['/bin/sh', 'NONE', '', 'none ']) expect(agentEnv('/h', { LOCKET_HELPER: v })).not.toHaveProperty('LOCKET_HELPER')
+    expect(agentEnv('/h', {})).not.toHaveProperty('LOCKET_HELPER')
   })
 
-  it('tells the agent which session started it: LOAD_SECRETS_AGENT_ORIGIN gui or ssh (review #8)', () => {
+  it('tells the agent which session started it: LOCKET_AGENT_ORIGIN gui or ssh (review #8)', () => {
     const noTmux = () => { throw new Error('tmux must not be asked without TMUX') }
-    expect(agentEnv('/h', {}, noTmux)['LOAD_SECRETS_AGENT_ORIGIN']).toBe('gui')
-    expect(agentEnv('/h', { SSH_CONNECTION: '10.0.0.2 51022 10.0.0.1 22' }, noTmux)['LOAD_SECRETS_AGENT_ORIGIN']).toBe('ssh')
-    expect(agentEnv('/h', { TMUX: '/tmp/t,1,0' }, () => 'SSH_CONNECTION=10.0.0.2 51022 10.0.0.1 22\n')['LOAD_SECRETS_AGENT_ORIGIN']).toBe('ssh')
-    // only the value it computed: a planted LOAD_SECRETS_AGENT_ORIGIN never passes through
-    expect(agentEnv('/h', { LOAD_SECRETS_AGENT_ORIGIN: 'ssh' }, noTmux)['LOAD_SECRETS_AGENT_ORIGIN']).toBe('gui')
+    expect(agentEnv('/h', {}, noTmux)['LOCKET_AGENT_ORIGIN']).toBe('gui')
+    expect(agentEnv('/h', { SSH_CONNECTION: '10.0.0.2 51022 10.0.0.1 22' }, noTmux)['LOCKET_AGENT_ORIGIN']).toBe('ssh')
+    expect(agentEnv('/h', { TMUX: '/tmp/t,1,0' }, () => 'SSH_CONNECTION=10.0.0.2 51022 10.0.0.1 22\n')['LOCKET_AGENT_ORIGIN']).toBe('ssh')
+    // only the value it computed: a planted LOCKET_AGENT_ORIGIN never passes through
+    expect(agentEnv('/h', { LOCKET_AGENT_ORIGIN: 'ssh' }, noTmux)['LOCKET_AGENT_ORIGIN']).toBe('gui')
   })
 
   it('the request timeout is 120 s, longer than the helper\'s 60 s Touch ID timeout', () => {

@@ -59,7 +59,7 @@ describe('the approval loop', () => {
     }
     const o = await approval.run({ type: 'window_session' })
     expect(o.kind).toBe('response')
-    expect(presenter.asks.map(a => [a.title, a.canGrant, a.attemptsLeft, a.wrong])).toEqual([['Unlock Load Secrets', false, 3, false], ['Unlock Load Secrets', false, 2, true]])
+    expect(presenter.asks.map(a => [a.title, a.canGrant, a.attemptsLeft, a.wrong])).toEqual([['Unlock Locket', false, 3, false], ['Unlock Locket', false, 2, true]])
     expect(agent.sent.every(s => s.request['grant'] === undefined)).toBe(true)
   })
 
@@ -172,7 +172,7 @@ describe('ask()', () => {
     expect(title({ reason: 'write', names: [] })).toBe('Change secrets in api [prod]')
     expect(title({ reason: 'run', names: ['A'], env: null })).toBe('Use 1 secret from api')
     expect(title({ reason: 'admin', op: 'project_remove' })).toBe('Remove project api')
-    expect(title({ reason: 'admin', op: 'window_session', project: null })).toBe('Unlock Load Secrets')
+    expect(title({ reason: 'admin', op: 'window_session', project: null })).toBe('Unlock Locket')
     expect(title({ reason: 'admin', op: 'some_new_op', project: null })).toBe('some new op')
     expect(title({ reason: 'admin', op: 'constructor', project: null })).toBe('constructor')
     expect(title({ reason: undefined, op: undefined, project: null }, { type: 'env_default' })).toBe('Set the default environment of')

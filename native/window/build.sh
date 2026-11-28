@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build `Load Secrets.app`, the window (ARCHITECTURE §15.1), with the Command Line Tools only (swiftc, codesign;
+# Build `Locket.app`, the window (ARCHITECTURE §15.1), with the Command Line Tools only (swiftc, codesign;
 # no Xcode, no signing identity), Swift 6 language mode, macOS 13 deployment target:
 #
 #   native/window/.build/web/                         the React UI (scripts/build-window.mjs: index.html, app.js, app.css)
-#   native/window/.build/<arch>/load-secrets-window   per-arch executable
-#   packages/darwin-arm64/app/Load Secrets.app        npm payloads, one slice each, bundle id com.load-secrets.window
-#   packages/darwin-x64/app/Load Secrets.app
-#   native/window/bin/Load Secrets.app                dev build (host arch), bundle id com.load-secrets.window.dev
+#   native/window/.build/<arch>/locket-window   per-arch executable
+#   packages/darwin-arm64/app/Locket.app        npm payloads, one slice each, bundle id com.locket.window
+#   packages/darwin-x64/app/Locket.app
+#   native/window/bin/Locket.app                dev build (host arch), bundle id com.locket.window.dev
 #
 # The 0.4 Swift host, kept until the Electron cutover (docs/electron-app.md §11, phase 4). The CLI no longer finds it
 # (src/window/launch.ts finds the Electron app) and the helper no longer attests it: there are no window pins or hash
@@ -25,10 +25,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 IDENTITY="${CODESIGN_IDENTITY:--}"
 ARCHS="${ARCHS:-arm64 x86_64}"
-NAME="load-secrets-window"
-APP="Load Secrets.app"
-RELEASE_ID="com.load-secrets.window"
-DEV_ID="com.load-secrets.window.dev"
+NAME="locket-window"
+APP="Locket.app"
+RELEASE_ID="com.locket.window"
+DEV_ID="com.locket.window.dev"
 MIN_MACOS="13.0"
 OUT="$HERE/.build"
 REDRAW_ICON=0
@@ -87,7 +87,7 @@ compile() { # arch out
   mkdir -p "$cache"
   swiftc -O -wmo -swift-version 6 \
     -target "$arch-apple-macos$MIN_MACOS" \
-    -module-name LoadSecretsWindow \
+    -module-name LocketWindow \
     -module-cache-path "$cache" \
     -Xlinker -dead_strip \
     -o "$out.tmp" "${SOURCES[@]}"

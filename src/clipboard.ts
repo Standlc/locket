@@ -1,5 +1,5 @@
 /**
- * macOS clipboard. Owner: cli. Two callers: `secrets get --copy` (the CLI writes the value it received) and the agent
+ * macOS clipboard. Owner: cli. Two callers: `locket get --copy` (the CLI writes the value it received) and the agent
  * for `get` with `deliver: 'clipboard'` (the window's Copy: the value never leaves the agent; ARCHITECTURE "Request
  * handling"). Unchanged from v1.
  *
@@ -8,22 +8,22 @@
  * `--reveal` hint, since the pasteboard is the Mac's, not the remote user's. Then:
  *
  * 1. The native helper (docs/m2-design.md §3/§5/§8.11; `copy` is unchanged in helper protocol 2), when findHelper()
- *    finds one (the same resolution as the agent: LOAD_SECRETS_HELPER=none disables it, no variable can name a binary,
- *    a package binary must match its recorded SHA-256) and the value is valid UTF-8 text: `load-secrets-helper copy`
+ *    finds one (the same resolution as the agent: LOCKET_HELPER=none disables it, no variable can name a binary,
+ *    a package binary must match its recorded SHA-256) and the value is valid UTF-8 text: `locket-helper copy`
  *    writes it for this Mac only (`.currentHostOnly`: Universal Clipboard does not carry it to other devices) with
  *    the `org.nspasteboard.ConcealedType` and `org.nspasteboard.TransientType` markers (clipboard managers that honour
  *    them do not record it), answers `ok` and clears the pasteboard itself after `seconds` unless something else was
  *    copied meanwhile. It runs detached with helperEnv() and survives the CLI exiting. Any helper failure (spawn
  *    error, crash, timeout, an `error` answer such as no GUI session) falls through to 2.
  * 2. pbcopy: pipe the value into `pbcopy`; non-zero exit → SecretsError('io', 'no clipboard in this session (SSH?)',
- *    ['secrets get NAME --env E --reveal']). Then spawn a detached clearer that receives the hex sha256 of the exact
+ *    ['locket get NAME --env E --reveal']). Then spawn a detached clearer that receives the hex sha256 of the exact
  *    bytes on STDIN (never argv/env):
  *      spawn('sh', ['-c', 'read -r h; sleep "$1"; [ "$(pbpaste | shasum -a 256 | cut -d" " -f1)" = "$h" ] && pbcopy </dev/null', 'sh', String(seconds)],
  *            { detached: true, stdio: ['pipe', 'ignore', 'ignore'], env: helperEnv() })  → write hash + "\n", end stdin, unref.
  *    Binary (non-UTF-8) values always take this path: the helper refuses them (`bad_utf8`).
  *
  * The helper, pbcopy and the clearer get helperEnv() (run/spawn.ts: PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG,
- * LC_*), never process.env: `get --copy` typed inside `secrets run -- zsh` would otherwise hand every injected value
+ * LC_*), never process.env: `get --copy` typed inside `locket run -- zsh` would otherwise hand every injected value
  * and NESTED_MARKER to a detached process that sleeps up to an hour. pbcopy and the clearer get the same LANG/LC_*,
  * which pbcopy and pbpaste use for the text encoding, so the clearer's hash compares like with like.
  * Nothing else is interpolated. Best effort either way: clipboard managers that ignore the markers may retain a copy,
@@ -43,7 +43,7 @@ const MIN_SECONDS = 1
 const MAX_SECONDS = 3600
 
 function noClipboard(): SecretsError {
-  return new SecretsError('io', 'no clipboard in this session (SSH?)', ['secrets get NAME --env E --reveal'])
+  return new SecretsError('io', 'no clipboard in this session (SSH?)', ['locket get NAME --env E --reveal'])
 }
 
 /** Pipe `value` into pbcopy and wait for it to exit 0. A missing or failing pbcopy rejects with `io`. */
@@ -107,7 +107,7 @@ export async function copyToClipboard(value: Buffer, clearAfterSeconds: number, 
     )
   }
   if (!(opts.gui ?? guiSession())) {
-    throw new SecretsError('io', "no clipboard over SSH: the clipboard is the Mac's, not this terminal's", ['secrets get NAME --env E --reveal'])
+    throw new SecretsError('io', "no clipboard over SSH: the clipboard is the Mac's, not this terminal's", ['locket get NAME --env E --reveal'])
   }
   if (await helperCopy(value, clearAfterSeconds, opts)) return 'helper'
   await pbcopy(value)

@@ -1,5 +1,5 @@
 /**
- * CLI group A (ARCHITECTURE §13-§16): main wiring, bare `secrets` and `secrets window`, setup, add/edit/rm/mv/cp/ls/get,
+ * CLI group A (ARCHITECTURE §13-§16): main wiring, bare `locket` and `locket window`, setup, add/edit/rm/mv/cp/ls/get,
  * run and request, through run(argv) with fakes for everything outside (test/helpers/cli.ts) and the real send() over a
  * fake agent client. Golden outputs on a fake TTY (hasTty true, confirm answers scripted) and without one.
  */
@@ -34,7 +34,7 @@ const NOW = new Date(2026, 10, 8, 14, 22, 0).getTime()
 function writeGrant(project: string, env: string, over: Partial<GrantView> = {}): GrantView {
   return {
     id: '7c1d2e3f-0000-4000-8000-000000000001', kind: 'write', project: { id: `p-${project}`, name: project }, env,
-    names: 'all', until: 'time', created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'secrets ← zsh ← iTerm2', ...over,
+    names: 'all', until: 'time', created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'locket ← zsh ← iTerm2', ...over,
   }
 }
 
@@ -72,7 +72,7 @@ describe('format', () => {
 })
 
 // ---------------------------------------------------------------------------
-// main, bare secrets, window
+// main, bare locket, window
 
 describe('main', () => {
   it('splitRunArgv splits only `run` on the first --', () => {
@@ -81,12 +81,12 @@ describe('main', () => {
     expect(splitRunArgv(['run', 'x'])).toEqual({ head: ['run', 'x'], tail: null })
   })
 
-  it('bare secrets without a terminal prints the help, whose first line says how to open the window; no request', async () => {
+  it('bare locket without a terminal prints the help, whose first line says how to open the window; no request', async () => {
     const f = fake()
     expect(await f.run([])).toBe(0)
     expect(stdout().split('\n')[0]).toBe(HELP_FIRST_LINE)
-    expect(HELP_FIRST_LINE).toBe('open the window: secrets window')
-    expect(stdout()).toContain('Usage: secrets')
+    expect(HELP_FIRST_LINE).toBe('open the window: locket window')
+    expect(stdout()).toContain('Usage: locket')
     expect(f.requests).toEqual([])
     expect(f.launched).toEqual([])
   })
@@ -104,29 +104,29 @@ describe('main', () => {
     expect(stderr()).toContain("unknown command 'tui'")
   })
 
-  it('bare secrets on a terminal over SSH prints that the window needs the Mac and the CLI summary (exit 0)', async () => {
-    const f = fake({ stdoutTty: true, gui: false, window: { ok: true, bundle: { path: '/x/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.app', args: [] } } })
+  it('bare locket on a terminal over SSH prints that the window needs the Mac and the CLI summary (exit 0)', async () => {
+    const f = fake({ stdoutTty: true, gui: false, window: { ok: true, bundle: { path: '/x/Locket.app', dev: false, bundleId: 'com.locket.app', args: [] } } })
     expect(await f.run([])).toBe(0)
     expect(stdout()).toBe([SSH_LINE, ...COMMAND_SUMMARY.map(l => `  ${l}`)].join('\n') + '\n')
-    expect(SSH_LINE).toBe("the load-secrets window needs this Mac's screen; over SSH, use the CLI:")
+    expect(SSH_LINE).toBe("the Locket window needs this Mac's screen; over SSH, use the CLI:")
     expect(f.launched).toEqual([])
     expect(f.requests).toEqual([])
   })
 
-  it('bare secrets on a terminal without a window says why and prints the summary (exit 0, nothing launched)', async () => {
+  it('bare locket on a terminal without a window says why and prints the summary (exit 0, nothing launched)', async () => {
     const f = fake({ stdoutTty: true })
     expect(await f.run([])).toBe(0)
-    expect(stderr()).toBe('the load-secrets window is not available (the window is not built in this version)\n')
+    expect(stderr()).toBe('the Locket window is not available (the window is not built in this version)\n')
     expect(stdout().split('\n')[0]).toBe('use the CLI:')
     expect(f.launched).toEqual([])
   })
 
-  const WINDOW = { ok: true as const, bundle: { path: '/opt/ls/Load Secrets.app', dev: false, bundleId: 'com.load-secrets.app', args: [] } }
+  const WINDOW = { ok: true as const, bundle: { path: '/opt/ls/Locket.app', dev: false, bundleId: 'com.locket.app', args: [] } }
 
-  it('bare secrets on a terminal opens the window on the resolved project', async () => {
+  it('bare locket on a terminal opens the window on the resolved project', async () => {
     const f = fake({ stdoutTty: true, window: WINDOW, caller: IN_API })
     expect(await f.run([])).toBe(0)
-    expect(f.launched).toEqual([{ home: f.home, selection: { kind: 'project', projectId: 'p-api' }, agentCommand: ['/usr/local/bin/node', '/opt/load-secrets/dist/agent/main.js'] }])
+    expect(f.launched).toEqual([{ home: f.home, selection: { kind: 'project', projectId: 'p-api' }, agentCommand: ['/usr/local/bin/node', '/opt/locket/dist/agent/main.js'] }])
     expect(f.requests.map(r => r.type)).toEqual(['list'])
     expect(stdout()).toBe('')
   })
@@ -153,7 +153,7 @@ describe('main', () => {
     expect(cmd).toHaveLength(4)
   })
 
-  it('secrets window: no terminal needed; no_gui over SSH (exit 5); io when the window is not available (exit 1)', async () => {
+  it('locket window: no terminal needed; no_gui over SSH (exit 5); io when the window is not available (exit 1)', async () => {
     const ok = fake({ window: WINDOW, caller: IN_API })
     expect(await ok.run(['window'])).toBe(0)
     expect(ok.launched).toHaveLength(1)
@@ -163,15 +163,15 @@ describe('main', () => {
     resetOutput()
     const missing = fake()
     expect(await missing.run(['window'])).toBe(1)
-    expect(stderr()).toBe(errorText('the load-secrets window is not available (the window is not built in this version)', ['secrets doctor']))
+    expect(stderr()).toBe(errorText('the Locket window is not available (the window is not built in this version)', ['locket doctor']))
     expect(missing.launched).toEqual([])
   })
 
   it('a failing launch is the io error of launchWindow', async () => {
     const { SecretsError } = await import('../src/types.js')
-    const f = fake({ window: WINDOW, launch: async () => { throw new SecretsError('io', 'the load-secrets window did not start (timeout)') } })
+    const f = fake({ window: WINDOW, launch: async () => { throw new SecretsError('io', 'the Locket window did not start (timeout)') } })
     expect(await f.run(['window'])).toBe(1)
-    expect(stderr()).toBe(errorText('the load-secrets window did not start (timeout)'))
+    expect(stderr()).toBe(errorText('the Locket window did not start (timeout)'))
   })
 
   it('unknown commands and options are usage errors (exit 2); SecretsError maps through exitCodeFor', async () => {
@@ -209,7 +209,7 @@ describe('setup', () => {
       'passphrase  set (asked at every approval)',
       'touch id    unavailable (helper disabled)',
       'identity    x25519:AbCdEfGh…',
-      'next        cd into a repository and run: secrets add NAME --env ENV',
+      'next        cd into a repository and run: locket add NAME --env ENV',
       '',
     ].join('\n'))
   })
@@ -223,7 +223,7 @@ describe('setup', () => {
   it('refuses a second setup without prompting (exit 1), and without a terminal (exit 5)', async () => {
     const f = fake()
     expect(await f.run(['setup'])).toBe(1)
-    expect(stderr()).toBe(errorText('a vault already exists', ['secrets agent status', 'secrets passphrase  # change the passphrase']))
+    expect(stderr()).toBe(errorText('a vault already exists', ['locket agent status', 'locket passphrase  # change the passphrase']))
     expect(f.prompts).toEqual([])
     resetOutput()
     const g = fake({ status: { ...STATUS, vaultExists: false }, tty: false })
@@ -234,7 +234,7 @@ describe('setup', () => {
   it('enroll-touch-id reports unavailable before any prompt (exit 1); passphrase changes it', async () => {
     const f = fake()
     expect(await f.run(['enroll-touch-id'])).toBe(1)
-    expect(stderr()).toBe('touch id    unavailable (helper disabled by LOAD_SECRETS_HELPER=none)\n')
+    expect(stderr()).toBe('touch id    unavailable (helper disabled by LOCKET_HELPER=none)\n')
     expect(f.prompts).toEqual([])
     resetOutput()
     const g = fake({ respond: () => ({ type: 'ok' }) })
@@ -265,7 +265,7 @@ describe('add: auto-creation of the repo\'s project', () => {
     expect(stderr()).toBe([
       'created project new for this repo (github.com/acme/new)',
       'added PSQL_URL to new [staging]',
-      `remembered until ${clock(grant.expires_at)} for new [staging] (writes)  (secrets grants ls)`,
+      `remembered until ${clock(grant.expires_at)} for new [staging] (writes)  (locket grants ls)`,
       '',
     ].join('\n'))
   })
@@ -305,17 +305,17 @@ describe('add: auto-creation of the repo\'s project', () => {
     }
   })
 
-  it('missing environment without a TTY: the unknown_env error and secrets env add (exit 2), before the value is read', async () => {
+  it('missing environment without a TTY: the unknown_env error and locket env add (exit 2), before the value is read', async () => {
     const f = fake({ caller: IN_NEW, list: listFor(IN_NEW, [API, WEB]), tty: false })
     expect(await f.run(['add', 'PSQL_URL', '--env', 'staging'])).toBe(2)
-    expect(stderr()).toBe(errorText('"staging" doesn\'t exist in new yet\nenvironments: prod', ['secrets env add staging']))
+    expect(stderr()).toBe(errorText('"staging" doesn\'t exist in new yet\nenvironments: prod', ['locket env add staging']))
     expect(f.requests.map(r => r.type)).toEqual(['list'])
     expect(f.prompts).toEqual([])
     resetOutput()
     // an existing project: both hints
     const g = fake({ caller: IN_WEB, tty: false })
     expect(await g.run(['add', 'X', '--env', 'staging'])).toBe(2)
-    expect(stderr()).toBe(errorText('"staging" doesn\'t exist in web yet\nenvironments: prod', ['secrets env add staging', 'secrets env ls']))
+    expect(stderr()).toBe(errorText('"staging" doesn\'t exist in web yet\nenvironments: prod', ['locket env add staging', 'locket env ls']))
   })
 
   it('missing environment on a TTY answered no: cancelled (exit 130), nothing sent', async () => {
@@ -339,8 +339,8 @@ describe('add: auto-creation of the repo\'s project', () => {
     const f = fake({ caller: IN_API, list: listFor(IN_API, [{ ...API, default_env: null }]) })
     expect(await f.run(['add', 'PSQL_URL'])).toBe(3)
     expect(stderr()).toBe(errorText('no environment selected for api\nenvironments: prod, staging', [
-      'secrets add PSQL_URL --env staging  # once',
-      'secrets env default staging  # remember for api',
+      'locket add PSQL_URL --env staging  # once',
+      'locket env default staging  # remember for api',
     ]))
   })
 
@@ -386,7 +386,7 @@ describe('add / edit', () => {
   it('add refuses an existing entry before reading the value (exit 1)', async () => {
     const f = fake({ stdinTty: true })
     expect(await f.run(['add', 'DB_URL', '--env', 'staging'])).toBe(1)
-    expect(stderr()).toBe(errorText('DB_URL already has a staging entry in api', ['secrets edit DB_URL --env staging  # replace it']))
+    expect(stderr()).toBe(errorText('DB_URL already has a staging entry in api', ['locket edit DB_URL --env staging  # replace it']))
     expect(f.prompts).toEqual([])
     expect(f.requests.map(r => r.type)).toEqual(['list'])
   })
@@ -394,11 +394,11 @@ describe('add / edit', () => {
   it('edit refuses a missing entry (exit 1) and replaces an existing one', async () => {
     const f = fake()
     expect(await f.run(['edit', 'NOPE', '--env', 'staging'])).toBe(1)
-    expect(stderr()).toBe(errorText('no entry named NOPE in api', ['secrets add NOPE --env staging']))
+    expect(stderr()).toBe(errorText('no entry named NOPE in api', ['locket add NOPE --env staging']))
     resetOutput()
     const g = fake()
     expect(await g.run(['edit', 'STRIPE_KEY', '--env', 'prod'])).toBe(1)
-    expect(stderr()).toBe(errorText('STRIPE_KEY has no prod entry in api (has: staging)', ['secrets add STRIPE_KEY --env prod']))
+    expect(stderr()).toBe(errorText('STRIPE_KEY has no prod entry in api (has: staging)', ['locket add STRIPE_KEY --env prod']))
     resetOutput()
     const h = fake({ respond: () => projectResponse(API, IN_API) })
     expect(await h.run(['edit', 'DB_URL', '--env', 'prod'])).toBe(0)
@@ -453,7 +453,7 @@ describe('rm and mv through the default environment', () => {
   it('rm without a TTY needs --yes or --env (no_env, exit 3); with --yes it uses the default', async () => {
     const f = fake({ tty: false })
     expect(await f.run(['rm', 'STRIPE_KEY'])).toBe(3)
-    expect(stderr()).toBe(errorText('name the environment: --env staging (the default of api is used only after a confirmation)', ['secrets rm STRIPE_KEY --env staging']))
+    expect(stderr()).toBe(errorText('name the environment: --env staging (the default of api is used only after a confirmation)', ['locket rm STRIPE_KEY --env staging']))
     resetOutput()
     const g = fake({ tty: false, respond: () => projectResponse(API, IN_API) })
     expect(await g.run(['rm', 'STRIPE_KEY', '--yes'])).toBe(0)
@@ -469,14 +469,14 @@ describe('rm and mv through the default environment', () => {
     resetOutput()
     const g = fake()
     expect(await g.run(['rm', 'NOPE'])).toBe(1)
-    expect(stderr()).toBe(errorText('no entry named NOPE in api', ['secrets ls']))
+    expect(stderr()).toBe(errorText('no entry named NOPE in api', ['locket ls']))
     expect(g.confirmLabels).toEqual([])
   })
 
   it('rm in a project without a default: no_env with the rm form as the once hint', async () => {
     const f = fake({ caller: IN_WEB, list: listFor(IN_WEB, [{ ...WEB, environments: [{ name: 'prod' }, { name: 'staging' }] }]) })
     expect(await f.run(['rm', 'X'])).toBe(3)
-    expect(stderr()).toBe(errorText('no environment selected for web\nenvironments: prod, staging', ['secrets rm X --env staging  # once', 'secrets env default staging  # remember for web']))
+    expect(stderr()).toBe(errorText('no environment selected for web\nenvironments: prod, staging', ['locket rm X --env staging  # once', 'locket env default staging  # remember for web']))
   })
 
   it('mv confirms on a TTY, never takes the default without one (exit 3)', async () => {
@@ -488,7 +488,7 @@ describe('rm and mv through the default environment', () => {
     resetOutput()
     const g = fake({ tty: false })
     expect(await g.run(['mv', 'STRIPE_KEY', 'STRIPE_SECRET'])).toBe(3)
-    expect(stderr()).toBe(errorText('name the environment: --env staging (the default of api is used only after a confirmation)', ['secrets mv STRIPE_KEY STRIPE_SECRET --env staging']))
+    expect(stderr()).toBe(errorText('name the environment: --env staging (the default of api is used only after a confirmation)', ['locket mv STRIPE_KEY STRIPE_SECRET --env staging']))
     resetOutput()
     const h = fake({ tty: false, respond: () => projectResponse(API, IN_API) })
     expect(await h.run(['mv', 'DB_URL', 'DATABASE_URL', '--env', 'prod'])).toBe(0)
@@ -505,7 +505,7 @@ describe('cp', () => {
     resetOutput()
     const g = fake()
     expect(await g.run(['cp', 'DB_URL', '--from', 'prod', '--to', 'staging'])).toBe(1)
-    expect(stderr()).toBe(errorText('DB_URL already has a staging entry in api', ['secrets cp DB_URL --from prod --to staging --replace  # replace it']))
+    expect(stderr()).toBe(errorText('DB_URL already has a staging entry in api', ['locket cp DB_URL --from prod --to staging --replace  # replace it']))
     resetOutput()
     const h = fake({ respond: () => projectResponse(API, IN_API) })
     expect(await h.run(['cp', 'DB_URL', '--from', 'prod', '--to', 'staging', '--replace'])).toBe(0)
@@ -539,11 +539,11 @@ describe('ls', () => {
     resetOutput()
     expect(await fake().run(['ls', '--all'])).toBe(0)
     expect(stdout()).toContain('global  github.com/acme/global  no default\nNAME            prod  staging\nOPENAI_API_KEY  ●     ●\n\nweb  github.com/acme/web  default prod\n')
-    expect(stderr()).toBe('no secrets in web yet  (secrets add NAME --env prod --project web)\n')
+    expect(stderr()).toBe('no secrets in web yet  (locket add NAME --env prod --project web)\n')
     resetOutput()
     expect(await fake({ caller: IN_WEB }).run(['ls'])).toBe(0)
     expect(stdout()).toBe('web  github.com/acme/web  default prod\n')
-    expect(stderr()).toBe('no secrets in web yet  (secrets add NAME --env prod)\n')
+    expect(stderr()).toBe('no secrets in web yet  (locket add NAME --env prod)\n')
   })
 
   it('no project here: the pinned no_project error (exit 3)', async () => {
@@ -574,7 +574,7 @@ describe('get', () => {
   it('--copy over SSH fails before any request (exit 1); exactly one of --reveal/--copy (exit 2)', async () => {
     const f = fake({ caller: { ...IN_API, gui: false } })
     expect(await f.run(['get', 'DB_URL', '--copy'])).toBe(1)
-    expect(stderr()).toBe(errorText("get --copy is not available over SSH: the clipboard is the Mac's, not this terminal's", ['secrets get DB_URL --reveal  # prints the value here instead']))
+    expect(stderr()).toBe(errorText("get --copy is not available over SSH: the clipboard is the Mac's, not this terminal's", ['locket get DB_URL --reveal  # prints the value here instead']))
     expect(f.requests).toEqual([])
     resetOutput()
     expect(await fake().run(['get', 'DB_URL'])).toBe(2)
@@ -583,7 +583,7 @@ describe('get', () => {
   it('no default: the once hint carries the purpose flag', async () => {
     const f = fake({ caller: IN_WEB, list: listFor(IN_WEB, [{ ...WEB, environments: [{ name: 'prod' }, { name: 'staging' }] }]) })
     expect(await f.run(['get', 'X', '--copy'])).toBe(3)
-    expect(stderr()).toBe(errorText('no environment selected for web\nenvironments: prod, staging', ['secrets get X --env staging --copy  # once', 'secrets env default staging  # remember for web']))
+    expect(stderr()).toBe(errorText('no environment selected for web\nenvironments: prod, staging', ['locket get X --env staging --copy  # once', 'locket env default staging  # remember for web']))
   })
 })
 
@@ -620,7 +620,7 @@ describe('run', () => {
     expect(f.spawned[0]?.opts).toMatchObject({ quiet: true, mask: false, agent: 'claude (4242)', outcome: 'grant' })
   })
 
-  it('SECRETS_TOKEN is sent with run (and only run); the token outcome reaches the runner', async () => {
+  it('LOCKET_TOKEN is sent with run (and only run); the token outcome reaches the runner', async () => {
     process.env[TOKEN_ENV] = 'lst_' + 'A'.repeat(43)
     const f = fake({ respond: () => runRes({ outcome: 'token', token: { id: 't1', expires_at: null }, agent: 'claude (4242)' }) })
     expect(await run(['run', '--', 'npm', 'test'], { ...f.deps, tail: ['npm', 'test'] })).toBe(0)
@@ -641,21 +641,21 @@ describe('run', () => {
     expect(f.prompts).toEqual([])
     expect(f.spawned).toEqual([])
     resetOutput()
-    const hints = ['secrets request --env staging --only PSQL_URL,STRIPE_KEY  # ask for a new token', 'env -u SECRETS_TOKEN secrets run --env staging -- npm test  # approve this run once instead']
-    const g = fake({ respond: () => ({ type: 'error', code: 'token_invalid', message: 'SECRETS_TOKEN ended when its session (claude 4242) exited', hints }) })
+    const hints = ['locket request --env staging --only PSQL_URL,STRIPE_KEY  # ask for a new token', 'env -u LOCKET_TOKEN locket run --env staging -- npm test  # approve this run once instead']
+    const g = fake({ respond: () => ({ type: 'error', code: 'token_invalid', message: 'LOCKET_TOKEN ended when its session (claude 4242) exited', hints }) })
     expect(await run(['run', '--', 'npm', 'test'], { ...g.deps, tail: ['npm', 'test'] })).toBe(7)
-    expect(stderr()).toBe(errorText('SECRETS_TOKEN ended when its session (claude 4242) exited', hints))
+    expect(stderr()).toBe(errorText('LOCKET_TOKEN ended when its session (claude 4242) exited', hints))
     resetOutput()
-    const h = fake({ respond: () => ({ type: 'error', code: 'token_mismatch', message: 'SECRETS_TOKEN covers api [staging]: A, B\nthis run needs api [staging]: A, C (not covered: C)' }) })
+    const h = fake({ respond: () => ({ type: 'error', code: 'token_mismatch', message: 'LOCKET_TOKEN covers api [staging]: A, B\nthis run needs api [staging]: A, C (not covered: C)' }) })
     expect(await run(['run', '--', 'x'], { ...h.deps, tail: ['x'] })).toBe(8)
   })
 
   it('usage: -- is required before the command; nothing after -- is a usage error', async () => {
     expect(await fake().run(['run', 'node', '-e', '1'])).toBe(2)
-    expect(stderr()).toBe(errorText('put -- before the command', ['secrets run -- node -e 1']))
+    expect(stderr()).toBe(errorText('put -- before the command', ['locket run -- node -e 1']))
     resetOutput()
     expect(await run(['run', '--'], { ...fake().deps, tail: [] })).toBe(2)
-    expect(stderr()).toBe(errorText('no command given', ['secrets run --env staging -- npm test  # example']))
+    expect(stderr()).toBe(errorText('no command given', ['locket run --env staging -- npm test  # example']))
   })
 
   it('a nested run passes through without contacting the agent', async () => {
@@ -699,7 +699,7 @@ function parseAsAgent(text: string): { keys: string[]; vars: Record<string, stri
   return { keys, vars }
 }
 
-const KEYS = ['SECRETS_TOKEN', 'SECRETS_TOKEN_ID', 'SECRETS_TOKEN_PROJECT', 'SECRETS_TOKEN_ENV', 'SECRETS_TOKEN_NAMES', 'SECRETS_TOKEN_NOT_GRANTED', 'SECRETS_TOKEN_UNTIL', 'SECRETS_TOKEN_EXPIRES']
+const KEYS = ['LOCKET_TOKEN', 'LOCKET_TOKEN_ID', 'LOCKET_TOKEN_PROJECT', 'LOCKET_TOKEN_ENV', 'LOCKET_TOKEN_NAMES', 'LOCKET_TOKEN_NOT_GRANTED', 'LOCKET_TOKEN_UNTIL', 'LOCKET_TOKEN_EXPIRES']
 
 describe('request', () => {
   it('a timed token: the KEY=value block on stdout, parsed as an agent would; the human lines on stderr (golden)', async () => {
@@ -710,18 +710,18 @@ describe('request', () => {
     const { keys, vars } = parseAsAgent(stdout())
     expect(keys).toEqual(KEYS)
     expect(vars).toEqual({
-      SECRETS_TOKEN: TOKEN,
-      SECRETS_TOKEN_ID: view.id,
-      SECRETS_TOKEN_PROJECT: 'api',
-      SECRETS_TOKEN_ENV: 'staging',
-      SECRETS_TOKEN_NAMES: 'DB_URL',
-      SECRETS_TOKEN_NOT_GRANTED: 'STRIPE_KEY',
-      SECRETS_TOKEN_UNTIL: 'time',
-      SECRETS_TOKEN_EXPIRES: new Date(NOW + 60 * 60_000).toISOString(),
+      LOCKET_TOKEN: TOKEN,
+      LOCKET_TOKEN_ID: view.id,
+      LOCKET_TOKEN_PROJECT: 'api',
+      LOCKET_TOKEN_ENV: 'staging',
+      LOCKET_TOKEN_NAMES: 'DB_URL',
+      LOCKET_TOKEN_NOT_GRANTED: 'STRIPE_KEY',
+      LOCKET_TOKEN_UNTIL: 'time',
+      LOCKET_TOKEN_EXPIRES: new Date(NOW + 60 * 60_000).toISOString(),
     })
-    expect(TOKEN_RE.test(vars['SECRETS_TOKEN'] as string)).toBe(true)
-    expect(Date.parse(vars['SECRETS_TOKEN_EXPIRES'] as string)).toBe(NOW + 60 * 60_000)
-    expect(stderr()).toBe(`granted 1 secret from api [staging] until ${clock(NOW + 60 * 60_000)}\nuse it: SECRETS_TOKEN=<token> secrets run -- <command>\n`)
+    expect(TOKEN_RE.test(vars['LOCKET_TOKEN'] as string)).toBe(true)
+    expect(Date.parse(vars['LOCKET_TOKEN_EXPIRES'] as string)).toBe(NOW + 60 * 60_000)
+    expect(stderr()).toBe(`granted 1 secret from api [staging] until ${clock(NOW + 60 * 60_000)}\nuse it: LOCKET_TOKEN=<token> locket run -- <command>\n`)
     expect(stderr()).not.toContain(TOKEN)
   })
 
@@ -731,25 +731,25 @@ describe('request', () => {
     expect(await f.run(['request', '--env', 'staging', '--only', 'DB_URL', '--only', 'STRIPE_KEY', '--for', 'session', '--as', 'claude: fix the failing payment tests'])).toBe(0)
     expect(f.requests[0]).toMatchObject({ type: 'token_request', names: ['DB_URL', 'STRIPE_KEY'], duration: { type: 'session' }, label: 'claude: fix the failing payment tests' })
     expect(stdout()).toBe([
-      `SECRETS_TOKEN=${TOKEN}`,
-      `SECRETS_TOKEN_ID=${view.id}`,
-      'SECRETS_TOKEN_PROJECT=api',
-      'SECRETS_TOKEN_ENV=staging',
-      'SECRETS_TOKEN_NAMES=DB_URL,STRIPE_KEY',
-      'SECRETS_TOKEN_NOT_GRANTED=',
-      'SECRETS_TOKEN_UNTIL=session',
-      'SECRETS_TOKEN_EXPIRES=',
+      `LOCKET_TOKEN=${TOKEN}`,
+      `LOCKET_TOKEN_ID=${view.id}`,
+      'LOCKET_TOKEN_PROJECT=api',
+      'LOCKET_TOKEN_ENV=staging',
+      'LOCKET_TOKEN_NAMES=DB_URL,STRIPE_KEY',
+      'LOCKET_TOKEN_NOT_GRANTED=',
+      'LOCKET_TOKEN_UNTIL=session',
+      'LOCKET_TOKEN_EXPIRES=',
       '',
     ].join('\n'))
     const { vars } = parseAsAgent(stdout())
-    expect(vars['SECRETS_TOKEN_UNTIL']).toBe('session')
-    expect(vars['SECRETS_TOKEN_EXPIRES']).toBe('')
-    expect(stderr()).toBe('granted 2 secrets from api [staging] until claude (4242) exits\nuse it: SECRETS_TOKEN=<token> secrets run -- <command>\n')
+    expect(vars['LOCKET_TOKEN_UNTIL']).toBe('session')
+    expect(vars['LOCKET_TOKEN_EXPIRES']).toBe('')
+    expect(stderr()).toBe('granted 2 secrets from api [staging] until claude (4242) exits\nuse it: LOCKET_TOKEN=<token> locket run -- <command>\n')
   })
 
-  it('the block is shell-safe: eval "$(secrets request …)" sets every variable', () => {
+  it('the block is shell-safe: eval "$(locket request …)" sets every variable', () => {
     const block = tokenLines(TOKEN, tokenView({ project: { id: 'p', name: 'acme/api.v2' }, names: ['A', 'B_2'], requested: ['A', 'B_2', 'C'] }))
-    const out = execFileSync('/bin/sh', ['-c', 'eval "$1"; printf "%s|%s|%s|%s|%s" "$SECRETS_TOKEN" "$SECRETS_TOKEN_PROJECT" "$SECRETS_TOKEN_NAMES" "$SECRETS_TOKEN_NOT_GRANTED" "$SECRETS_TOKEN_EXPIRES"', 'sh', block], { encoding: 'utf8' })
+    const out = execFileSync('/bin/sh', ['-c', 'eval "$1"; printf "%s|%s|%s|%s|%s" "$LOCKET_TOKEN" "$LOCKET_TOKEN_PROJECT" "$LOCKET_TOKEN_NAMES" "$LOCKET_TOKEN_NOT_GRANTED" "$LOCKET_TOKEN_EXPIRES"', 'sh', block], { encoding: 'utf8' })
     expect(out).toBe(`${TOKEN}|acme/api.v2|A,B_2|C|${new Date(NOW + 60 * 60_000).toISOString()}`)
   })
 

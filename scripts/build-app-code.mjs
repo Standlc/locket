@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds the Electron app's code (docs/electron-app.md §3, §8, §9.1 step 1) into OUT:
 //
-//   OUT/package.json               name, productName "Load Secrets", version, main
+//   OUT/package.json               name, productName "Locket", version, main
 //   OUT/main/main.mjs              the main process (ESM, `electron` external), from src/app/main/main.ts
 //   OUT/preload/bridge.cjs         the main page's preload (sandboxed: CommonJS, only `electron` external)
 //   OUT/preload/{sheet,token,run}.cjs   each standalone sheet's preload
@@ -117,7 +117,7 @@ export function checkRelease(out) {
 }
 
 function writePackageJson(out) {
-  const pkg = { name: 'load-secrets-app', productName: 'Load Secrets', version: PKG.version, private: true, main: 'main/main.mjs' }
+  const pkg = { name: 'locket-app', productName: 'Locket', version: PKG.version, private: true, main: 'main/main.mjs' }
   fs.writeFileSync(path.join(out, 'package.json'), JSON.stringify(pkg, null, 2) + '\n')
 }
 
@@ -182,7 +182,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2)
   let mode = 'release'
   let out = null
-  let updateFeed = process.env['LOAD_SECRETS_UPDATE_FEED'] ?? ''
+  let updateFeed = process.env['LOCKET_UPDATE_FEED'] ?? ''
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--mode') mode = args[++i]
     else if (args[i] === '--out') out = path.resolve(args[++i])

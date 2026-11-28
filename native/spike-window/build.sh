@@ -4,8 +4,8 @@
 #
 #   bare/ls-window-spike            unbundled executable, Info.plist embedded in __TEXT,__info_plist (helper style)
 #   bare/web/                       the UI next to it (Bundle.main.resourceURL of an unbundled executable = its dir)
-#   LoadSecretsWindowSpike.app      minimal bundle, universal (arm64 + x86_64), production-like (Dock icon, menu bar)
-#   LoadSecretsWindowSpike-bg.app   same, LSUIElement=true: only for the automated LaunchServices test (no Dock icon)
+#   LocketWindowSpike.app      minimal bundle, universal (arm64 + x86_64), production-like (Dock icon, menu bar)
+#   LocketWindowSpike-bg.app   same, LSUIElement=true: only for the automated LaunchServices test (no Dock icon)
 #
 #   ARCHS   archs for the bundle executable (default "arm64 x86_64"; the bare one is host arch only)
 set -euo pipefail
@@ -36,7 +36,7 @@ compile() { # arch out [extra linker args...]
   mkdir -p "$cache" "$(dirname "$out")"
   swiftc -O -wmo -swift-version 6 \
     -target "$arch-apple-macos$MIN_MACOS" \
-    -module-name LoadSecretsWindowSpike \
+    -module-name LocketWindowSpike \
     -module-cache-path "$cache" \
     -Xlinker -dead_strip "$@" \
     -o "$out" "${SOURCES[@]}"
@@ -44,11 +44,11 @@ compile() { # arch out [extra linker args...]
 }
 
 # 1. Unbundled, like the helper (host arch).
-plist com.load-secrets.window-spike-bare "Load Secrets" true "$OUT/bare-Info.plist"
+plist com.locket.window-spike-bare "Locket" true "$OUT/bare-Info.plist"
 echo "== swiftc $HOST_ARCH (unbundled)"
 compile "$HOST_ARCH" "$OUT/bare/$NAME" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$OUT/bare-Info.plist"
 rm -rf "$OUT/bare/web" && cp -R "$HERE/web/dist" "$OUT/bare/web"
-codesign --force --sign - --identifier com.load-secrets.window-spike-bare "$OUT/bare/$NAME"
+codesign --force --sign - --identifier com.locket.window-spike-bare "$OUT/bare/$NAME"
 codesign --verify --strict "$OUT/bare/$NAME"
 echo "   $(file "$OUT/bare/$NAME" | cut -d: -f2-)"
 
@@ -76,7 +76,7 @@ bundle() { # dir id uielement
   local app="$OUT/$1" id="$2"
   rm -rf "$app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-  plist "$id" "Load Secrets" "$3" "$app/Contents/Info.plist"
+  plist "$id" "Locket" "$3" "$app/Contents/Info.plist"
   printf 'APPL????' >"$app/Contents/PkgInfo"
   install -m 0755 "$OUT/$NAME-universal" "$app/Contents/MacOS/$NAME"
   cp "$OUT/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
@@ -86,5 +86,5 @@ bundle() { # dir id uielement
   echo "== $app ($(du -sk "$app" | cut -f1) KB)"
   codesign -dv "$app" 2>&1 | grep -E 'Identifier|Format|Signature|CDHash|Sealed' | sed 's/^/   /'
 }
-bundle LoadSecretsWindowSpike.app com.load-secrets.window-spike false
-bundle LoadSecretsWindowSpike-bg.app com.load-secrets.window-spike-bg true
+bundle LocketWindowSpike.app com.locket.window-spike false
+bundle LocketWindowSpike-bg.app com.locket.window-spike-bg true

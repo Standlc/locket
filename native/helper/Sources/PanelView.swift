@@ -61,7 +61,7 @@ final class PanelForm: NSObject, NSTextFieldDelegate {
     static var contentWidth: CGFloat { width - 2 * margin }
     /// Warning text needs more contrast than systemOrange on a light panel. Resolve the colour at draw time so
     /// the same form also stays readable in dark appearance and in offscreen snapshots of either appearance.
-    static let warningTextColor = NSColor(name: NSColor.Name("LoadSecretsWarningText")) { appearance in
+    static let warningTextColor = NSColor(name: NSColor.Name("LocketWarningText")) { appearance in
         if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
             return NSColor(srgbRed: 1, green: 0.75, blue: 0.45, alpha: 1)
         }
@@ -449,7 +449,7 @@ final class PanelForm: NSObject, NSTextFieldDelegate {
         return l
     }
 
-    /// The chain line: `secrets ← zsh ← claude (4242) ← zsh ← iTerm2`, secondary colour.
+    /// The chain line: `locket ← zsh ← claude (4242) ← zsh ← iTerm2`, secondary colour.
     static func chainLabel(_ text: String, width: CGFloat) -> NSTextField {
         wrapping(text, font: .systemFont(ofSize: 12), color: .secondaryLabelColor, width: width, lines: 3)
     }

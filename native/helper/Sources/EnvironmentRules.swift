@@ -12,8 +12,8 @@
 ///   `DYLD_*` variable.
 /// - The agent, release (`agentRelease`): moreover every environment string is `NAME=VALUE` with NAME one the agent is
 ///   started with (src/run/spawn.ts helperEnv, src/agent/client.ts agentEnv, src/app/main/agent-start.ts
-///   agentEnvironment): PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG, `LC_[A-Z_]+`, LOAD_SECRETS_HOME,
-///   LOAD_SECRETS_AGENT_ORIGIN, LOAD_SECRETS_HELPER; and every trailing `key=value` has a lowercase key
+///   agentEnvironment): PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG, `LC_[A-Z_]+`, LOCKET_HOME,
+///   LOCKET_AGENT_ORIGIN, LOCKET_HELPER; and every trailing `key=value` has a lowercase key
 ///   (`[a-z0-9_]+`, what the kernel writes; nothing node, OpenSSL or ICU reads).
 /// - The agent, dev build (`agentDevelopment`): the NODE_ and DYLD_ rule only (the dev rule runs any node anyway).
 /// - The window (`window`): also no `ELECTRON_*` variable (none is needed; a LaunchServices launch has launchd's
@@ -46,7 +46,7 @@ enum EnvironmentRules {
 
     static let agentNames: Set<String> = [
         "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG",
-        "LOAD_SECRETS_HOME", "LOAD_SECRETS_AGENT_ORIGIN", "LOAD_SECRETS_HELPER",
+        "LOCKET_HOME", "LOCKET_AGENT_ORIGIN", "LOCKET_HELPER",
     ]
     static let disableCompileCache = "NODE_DISABLE_COMPILE_CACHE=1"
     /// Allowed in the window's environment by name, any value (see the header).

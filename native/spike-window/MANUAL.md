@@ -15,9 +15,9 @@ From the repository root, in Terminal on the Mac itself (not over SSH):
 cd native/spike-window && ./build.sh
 H=$(mktemp -d /tmp/lsXXXX); chmod 700 "$H"
 node test/fake-daemon.mjs "$H/agent.sock" "$H/daemon.log" &       # the fake daemon (prints "ready <pid>")
-APP="$PWD/.build/LoadSecretsWindowSpike.app"
+APP="$PWD/.build/LocketWindowSpike.app"
 BARE="$PWD/.build/bare/ls-window-spike"
-show() { node test/show-client.mjs "$H" "$@"; }                    # what a second `secrets` sends: show <cwd> [project]
+show() { node test/show-client.mjs "$H" "$@"; }                    # what a second `locket` sends: show <cwd> [project]
 ```
 
 Teardown (always):
@@ -36,14 +36,14 @@ reveal, and answers the first `set` with `needs_unlock`, so "+ Add secret" exerc
 
 | # | Do | Expect | Result |
 |---|---|---|---|
-| M1 | `open -a "$APP" --args serve --home "$H" --visible --project api` | Window centred, in front, key (you can type in Search right away). Dock: key icon, tooltip "Load Secrets". Menu bar: bold "Load Secrets", then Edit, Window. Cmd-Tab: icon and name. | |
+| M1 | `open -a "$APP" --args serve --home "$H" --visible --project api` | Window centred, in front, key (you can type in Search right away). Dock: key icon, tooltip "Locket". Menu bar: bold "Locket", then Edit, Window. Cmd-Tab: icon and name. | |
 | M2 | Cmd-Q. Then `"$BARE" serve --home "$H" --visible --project api &` | Same UI. Compare: Dock icon (generic executable?), name in the Dock, menu bar and Cmd-Tab ("ls-window-spike"?). Did it come to the front and take focus from Terminal? **(decides: host)** | |
 | M3 | Cmd-Q the bare one. Relaunch M1. Click Terminal so it is frontmost. Then `show /Users/me/src/billing && open -a "$APP"` | Selection becomes billing, and the window comes to the front and is key (LaunchServices activation, the recommended path). **(decides: activation)** | |
 | M4 | Cmd-Q. `open -a "$APP" --args serve --home "$H" --visible --activate-self`. Click Terminal. `show /Users/me/src/billing` (no `open`) | The window tries `NSApp.activate()` itself. On macOS 14+ cooperative activation may refuse: note whether it comes forward, bounces in the Dock, or stays behind. **(decides: fallback)** | |
 | M5 | Minimise the window (Cmd-M). `open -a "$APP"` | Window comes back from the Dock and is key (reopen handler). | |
 | M6 | `show /tmp/newthing && open -a "$APP"` | Sidebar shows "Create project "newthing"" selected, header says nothing is created until you click. | |
 | M7 | Cmd-W | Window closes and the app quits: Dock icon gone, `pgrep -f "serve --home $H"` prints nothing, `ls "$H"` has no window.sock. | |
-| M8 | Relaunch (M1), Cmd-Q, relaunch again | No restored state, no "reopen windows" prompt. `ls ~/Library/Saved\ Application\ State \| grep load-secrets` prints nothing. | |
+| M8 | Relaunch (M1), Cmd-Q, relaunch again | No restored state, no "reopen windows" prompt. `ls ~/Library/Saved\ Application\ State \| grep locket` prints nothing. | |
 | M9 | Right-click: on a project name, on an entry, on empty space, in the Search field | No context menu anywhere (no Copy, Look Up, Services, Inspect Element, Reload). In Search, typing, Cmd-A, Cmd-C, Cmd-V work (Edit menu). | |
 | M10 | Force-click or three-finger tap on a project name | No Look Up popover, nothing selected (the page is `user-select: none`). | |
 | M11 | Drag a file from Finder onto the window; drag a project name towards TextEdit | No drop indicator, nothing changes; nothing is dragged out. | |
@@ -53,7 +53,7 @@ reveal, and answers the first `set` with `needs_unlock`, so "+ Add secret" exerc
 | M15 | While the passphrase field has focus, in another terminal: `ioreg -l -w 0 \| grep -o '"kCGSSessionSecureInputPID"=[0-9]*'` | Prints the window's pid (secure event input is on; other processes cannot see the keystrokes). Also note: does a Passwords / AutoFill key icon or suggestion appear on the field? **(decides: AutoFill)** | |
 | M16 | Type anything, Unlock | Status line: "Saved NEW_SECRET in prod (secret)". `tail -2 "$H/daemon.log"`: the second `set` carries `auth`; the page never saw it. | |
 | M17 | Cmd-Shift-5, "Capture Selected Window", click the window; also start a screen recording of the whole screen for 3 s | Note whether the window is excluded, blank, or captured normally (`sharingType = .none`). **(decides: whether to rely on it; README says do not)** | |
-| M18 | With the window visible, open Activity Monitor and search "WebKit" | Three processes belong to the window (WebContent, GPU, Networking; their "Responsible" process is Load Secrets) and go away when you Cmd-Q it. Note their memory. | |
+| M18 | With the window visible, open Activity Monitor and search "WebKit" | Three processes belong to the window (WebContent, GPU, Networking; their "Responsible" process is Locket) and go away when you Cmd-Q it. Note their memory. | |
 
 ### M19 (optional, real Touch ID): the approval panel over the window
 

@@ -65,7 +65,7 @@ describe('detectAgent: by executable', () => {
     expect(d.agent).toEqual({ name: 'claude', pid: 4242, via: 'executable' })
     const claude = CLAUDE_NATIVE.chain[2]!
     expect(d.root).toEqual({ pid: 4242, uniqueid: claude.uniqueid, start: claude.start, name: 'claude', path: claude.path })
-    expect(chainText(d.chain)).toBe('secrets ← zsh ← claude (4242) ← zsh ← login ← iTerm2')
+    expect(chainText(d.chain)).toBe('locket ← zsh ← claude (4242) ← zsh ← login ← iTerm2')
     expect(d.chain.filter(c => c.agent).map(c => c.pid)).toEqual([4242])
     expect(d.chain.filter(c => c.root).map(c => c.pid)).toEqual([4242])
     expect(agentLabel(d)).toBe('claude (4242)')
@@ -82,16 +82,16 @@ describe('detectAgent: by executable', () => {
     const d = detectAgent(CLAUDE_NPM, S)
     expect(d.agent).toEqual({ name: 'claude', pid: 4343, via: 'executable' })
     expect(d.root?.pid).toBe(4343)
-    expect(chainText(d.chain)).toBe('secrets ← zsh ← claude (4343) ← zsh ← login ← iTerm2')
+    expect(chainText(d.chain)).toBe('locket ← zsh ← claude (4343) ← zsh ← login ← iTerm2')
   })
 
-  it('the spike\'s observed chain: secrets ← zsh ← claude (84195) ← zsh ← Code Helper ← Code', () => {
+  it('the spike\'s observed chain: locket ← zsh ← claude (84195) ← zsh ← Code Helper ← Code', () => {
     const id = validatePeerAnswer(SPIKE_ANSWER, { markers: CLAUDE_MARKERS, uid: (SPIKE_ANSWER['peer'] as { euid: number }).euid })
     expect(id.verified).toBe(true)
     const d = detectAgent(id as Verified, S)
     expect(d.agent).toEqual({ name: 'claude', pid: 84195, via: 'executable' })
     expect(d.root).toMatchObject({ pid: 84195, uniqueid: 12610619, start: 1794141246357487, name: 'claude', path: '/Users/me/.local/share/claude/versions/2.1.319' })
-    expect(chainText(d.chain)).toBe('secrets ← zsh ← claude (84195) ← zsh ← Code Helper ← Code')
+    expect(chainText(d.chain)).toBe('locket ← zsh ← claude (84195) ← zsh ← Code Helper ← Code')
   })
 
   it('never the peer itself (our own CLI, even when it is an agent-named binary) and never launchd', () => {
@@ -137,7 +137,7 @@ describe('detectAgent: by marker', () => {
     expect(d.root).toBeNull()
     expect(agentLabel(d)).toBe('an AI agent (CURSOR_AGENT=1)')
     expect(d.chain.some(c => c.agent || c.root)).toBe(false)
-    expect(chainText(d.chain)).toBe('secrets ← zsh ← Cursor Helper (Plugin) ← Cursor')
+    expect(chainText(d.chain)).toBe('locket ← zsh ← Cursor Helper (Plugin) ← Cursor')
   })
 
   it('the first spec of the nearest marked process; markers are only read from readable environments and the settings list', () => {
@@ -163,7 +163,7 @@ describe('detectAgent: no agent', () => {
     const d = detectAgent(HUMAN_API, S)
     expect(d.agent).toBeNull()
     expect(d.root).toMatchObject({ pid: 5100, name: 'zsh', path: '/bin/zsh' })
-    expect(chainText(d.chain)).toBe('secrets ← zsh (5100) ← login ← iTerm2')
+    expect(chainText(d.chain)).toBe('locket ← zsh (5100) ← login ← iTerm2')
     expect(agentLabel(d)).toBeNull()
     expect(detectAgent(HUMAN_WORKTREE, S).root?.pid).toBe(5200)
   })
@@ -173,14 +173,14 @@ describe('detectAgent: no agent', () => {
     const d = detectAgent(HUMAN_TMUX, S)
     expect(d.agent).toBeNull()
     expect(d.root?.pid).toBe(5300)
-    expect(chainText(d.chain)).toBe('secrets ← zsh (5300) ← tmux')
+    expect(chainText(d.chain)).toBe('locket ← zsh (5300) ← tmux')
   })
 
-  it('a launchd parent → root null; the window host shows as Load Secrets', () => {
-    expect(detectAgent(LAUNCHD_CHILD, S)).toEqual({ agent: null, root: null, chain: [{ name: 'secrets', pid: 7101, agent: false, root: false }] })
+  it('a launchd parent → root null; the window host shows as Locket', () => {
+    expect(detectAgent(LAUNCHD_CHILD, S)).toEqual({ agent: null, root: null, chain: [{ name: 'locket', pid: 7101, agent: false, root: false }] })
     const w = detectAgent(WINDOW, S)
     expect(w.root).toBeNull()
-    expect(chainText(w.chain)).toBe('Load Secrets')
+    expect(chainText(w.chain)).toBe('Locket')
   })
 
   it('the display chain stops before launchd and keeps at most 8 items, nearest first', () => {
@@ -193,7 +193,7 @@ describe('detectAgent: no agent', () => {
 
   it('a process without a path shows its comm', () => {
     const d = detectAgent(verified([cli(10), { pid: 11, comm: 'mystery', path: null }]), S)
-    expect(chainText(d.chain)).toBe('secrets ← mystery (11)')
+    expect(chainText(d.chain)).toBe('locket ← mystery (11)')
   })
 })
 

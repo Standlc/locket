@@ -1,10 +1,10 @@
 /**
- * Install and Uninstall `secrets` Command (docs/electron-app.md §6.2), release builds only. No `electron` import: menu.ts
+ * Install and Uninstall `locket` Command (docs/electron-app.md §6.2), release builds only. No `electron` import: menu.ts
  * shows the outcome. The commands are built here (unit-tested) and run through /usr/bin/osascript `do shell script …
  * with administrator privileges`, which shows the system's administrator prompt.
  *
  * - The only variable is the launcher, derived from the real path of the running main executable
- *   (`BUNDLE/Contents/MacOS/Load Secrets` → `BUNDLE/Contents/Resources/bin/secrets`), never from input. A bundle path
+ *   (`BUNDLE/Contents/MacOS/Locket` → `BUNDLE/Contents/Resources/bin/locket`), never from input. A bundle path
  *   with a quote, a backslash or a control character (newlines included) is refused, so single-quoting it is exact in
  *   sh; the sh command is then escaped once for the AppleScript string literal.
  * - Install accepts only a bundle that stays where it is and that no other user can replace: an allowlist, since
@@ -16,9 +16,9 @@
  *   (access(2) answers EROFS). Anything else (/tmp, /Users/Shared, a volume under /Volumes or mounted anywhere else, a
  *   folder another user can write) is MOVE_FIRST: the user moves the app to /Applications first. A copy that is
  *   deleted later leaves a link nobody else can fill, since only root, admins and this user write those directories.
- * - Install links /usr/local/bin/secrets → the launcher (creating /usr/local/bin when missing); an existing link is
+ * - Install links /usr/local/bin/locket → the launcher (creating /usr/local/bin when missing); an existing link is
  *   replaced, an existing regular file or directory is left alone.
- * - Uninstall removes /usr/local/bin/secrets only when it is a symlink into this bundle (checked again by the root
+ * - Uninstall removes /usr/local/bin/locket only when it is a symlink into this bundle (checked again by the root
  *   shell, so it never removes anything else).
  */
 import { execFile } from 'node:child_process'
@@ -27,7 +27,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { bundleOfMainExecutable, layout } from '../../bundle.js'
 
-export const LINK = '/usr/local/bin/secrets'
+export const LINK = '/usr/local/bin/locket'
 const OSASCRIPT = '/usr/bin/osascript'
 
 export class InstallError extends Error {}
@@ -40,12 +40,12 @@ export function quotable(p: string): boolean {
 /** BUNDLE and its launcher for the running app, or an InstallError. `realExecutable` is process.execPath's real path. */
 export function installation(realExecutable: string): { bundle: string; launcher: string } {
   const bundle = bundleOfMainExecutable(realExecutable)
-  if (bundle === null) throw new InstallError('Load Secrets is not running from Load Secrets.app.')
-  if (!quotable(bundle)) throw new InstallError('The path of Load Secrets.app contains a quote, a backslash or a control character.')
+  if (bundle === null) throw new InstallError('Locket is not running from Locket.app.')
+  if (!quotable(bundle)) throw new InstallError('The path of Locket.app contains a quote, a backslash or a control character.')
   return { bundle, launcher: layout(bundle).launcher }
 }
 
-export const MOVE_FIRST = 'Move Load Secrets to the Applications folder and open it from there, then install the secrets command.'
+export const MOVE_FIRST = 'Move Locket to the Applications folder and open it from there, then install the locket command.'
 
 /** What checkInstallable reads from the file system (unit-tested with fakes). */
 export interface InstallFs {
@@ -129,7 +129,7 @@ export function osascriptArgs(shell: string): string[] {
   return ['-e', `do shell script ${appleScriptString(shell)} with administrator privileges`]
 }
 
-/** /usr/local/bin/secrets is a symlink into `bundle` (an absolute or relative target). */
+/** /usr/local/bin/locket is a symlink into `bundle` (an absolute or relative target). */
 export function linkedInto(bundle: string, link = LINK): boolean {
   try {
     if (!fs.lstatSync(link).isSymbolicLink()) return false
@@ -153,7 +153,7 @@ function runAsAdmin(shell: string): Promise<void> {
 
 export async function installCommand(realExecutable: string): Promise<string> {
   const { bundle, launcher } = installation(realExecutable)
-  if (!fs.existsSync(launcher)) throw new InstallError('This copy of Load Secrets has no secrets launcher.')
+  if (!fs.existsSync(launcher)) throw new InstallError('This copy of Locket has no locket launcher.')
   checkInstallable(bundle)
   await runAsAdmin(installShell(launcher))
   return `${LINK} now runs ${launcher}.`
@@ -161,7 +161,7 @@ export async function installCommand(realExecutable: string): Promise<string> {
 
 export async function uninstallCommand(realExecutable: string): Promise<string> {
   const { bundle } = installation(realExecutable)
-  if (!linkedInto(bundle)) throw new InstallError(`${LINK} is not a link to this copy of Load Secrets.`)
+  if (!linkedInto(bundle)) throw new InstallError(`${LINK} is not a link to this copy of Locket.`)
   await runAsAdmin(uninstallShell(bundle))
   return `${LINK} was removed.`
 }

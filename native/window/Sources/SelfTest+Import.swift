@@ -4,7 +4,7 @@ import Foundation
 extension SelfTest {
     /// Picker previews are explicit new drafts. Agent responses and recorded diagnostics still cannot expose values.
     func importChecks() async {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("load-secrets-import-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("locket-import-\(UUID().uuidString)")
         let path = root.appendingPathComponent(".env").path
         let directoryHint = paths.home + "/fake-project-directory"
         let source = "IMPORT_TEST=FAKE-IMPORTED-DRAFT-51c2\nEMPTY=\n"
@@ -82,7 +82,7 @@ extension SelfTest {
         check("import.navigation-during-picker-discards-draft", J.bool(stalePreview["cancelled"]) == true && stalePreview["importFile"] == nil)
         _ = await ww.load()
         _ = await call(["call": "ready"])
-        let staleCall = await js("return await window.webkit.messageHandlers.secrets.postMessage({call:'import_values',documentId:'old-page',projectId:p,env:'prod',entries:[{name:'X',value:'draft'}]})", ["p": Self.billing]) as? [String: Any]
+        let staleCall = await js("return await window.webkit.messageHandlers.locket.postMessage({call:'import_values',documentId:'old-page',projectId:p,env:'prod',entries:[{name:'X',value:'draft'}]})", ["p": Self.billing]) as? [String: Any]
         check("import.rejects-stale-document-before-write", J.bool(staleCall?["ok"]) == false && logged("import").count == beforeImports)
 
         let invalidEntries: [Any] = [[], [["name": "SAME", "value": "a"], ["name": "SAME", "value": "b"]],

@@ -1,12 +1,12 @@
 /**
- * The main page's preload (docs/electron-app.md §7.3 bridge.ts; 0.4's `__secretsBridge` bootstrap in Bridge.swift).
+ * The main page's preload (docs/electron-app.md §7.3 bridge.ts; 0.4's `__locketBridge` bootstrap in Bridge.swift).
  * Sandboxed: imports only `electron` and constants of ../contracts.ts, never a Node builtin.
  *
  * Rules enforced here:
  * - First, guards.ts (drops refused, WebRTC globals removed from the main world).
  * - At document start, one IPC.hello (sendSync) gets this page load's documentId from the main process (null when
  *   the main process refused this frame); every call carries it, so the page cannot choose or keep one.
- * - The page sees only `window.secretsHost` {documentId, call, subscribe} (contracts.ts SecretsHostApi), frozen:
+ * - The page sees only `window.locketHost` {documentId, call, subscribe} (contracts.ts LocketHostApi), frozen:
  *   never ipcRenderer, a generic send or another channel. A call that is not an object is rejected here.
  * - Events from IPC.event that are objects with a string `event` are queued (at most 256) until the UI subscribes,
  *   then delivered in order; one subscriber at a time; a subscriber's exception stays the page's own.
@@ -43,7 +43,7 @@ ipcRenderer.on(IPC.event, (_event, payload: unknown) => {
   else if (queue.length < MAX_QUEUE) queue.push(payload)
 })
 
-contextBridge.exposeInMainWorld('secretsHost', Object.freeze({
+contextBridge.exposeInMainWorld('locketHost', Object.freeze({
   documentId,
   call(call: unknown): Promise<unknown> {
     if (typeof call !== 'object' || call === null || Array.isArray(call)) return Promise.reject(new Error('a bridge call is an object'))

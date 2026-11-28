@@ -44,7 +44,7 @@ export async function presentConsentPanel<Model, Answer>(
   const partition = `lsw-${panel.name}`
   await prepareSession(session.fromPartition(partition), { build: 'release', devOrigin: null, webRoot: path.join(appPath, 'web'), log, label: panel.name })
   const win = new BrowserWindow({
-    title: 'Load Secrets', type: 'panel', width: WIDTH, height: 440, useContentSize: true,
+    title: 'Locket', type: 'panel', width: WIDTH, height: 440, useContentSize: true,
     titleBarStyle: panel.name === 'run' ? 'hidden' : 'default',
     show: false, alwaysOnTop: true, minimizable: false, maximizable: false, fullscreenable: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#18181b' : '#ffffff', // Matches the form's popover surface.

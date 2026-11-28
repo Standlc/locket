@@ -152,8 +152,8 @@ type Expect =
 
 const AGENT_TOKEN_SE = 'agent tokens are approved at this Mac with the Secure Enclave key (Touch ID, or the login password on a Mac without Touch ID): helper not installed'
 const MARKER_REFUSAL = 'this command runs under an AI agent (marker CURSOR_AGENT=1) that has no process of its own in the chain, so a token cannot be bound to its session\n'
-  + 'add the agent\'s executable to the agent list, or run without a token: each secrets run then asks for approval'
-const OTHER_SESSION = 'SECRETS_TOKEN belongs to another session (claude 4242); this process does not descend from it'
+  + 'add the agent\'s executable to the agent list, or run without a token: each locket run then asks for approval'
+const OTHER_SESSION = 'LOCKET_TOKEN belongs to another session (claude 4242); this process does not descend from it'
 
 /** Who can hold a token of their own (a session root found): the person's shell, Claude Code. */
 const TOKENABLE: ReadonlySet<CallerKind> = new Set(['human', 'worktree', 'tmux', 'claude', 'claudeNpm'])
@@ -167,8 +167,8 @@ function expected(op: Op, cred: Cred, kind: CallerKind): Expect {
     case 'always':
       return { kind: 'ok', type: op.ok }
     case 'runToken':
-      if (cred !== 'token') return { kind: 'error', code: 'token_invalid', message: 'SECRETS_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)' }
-      if (!f.verified) return { kind: 'error', code: 'token_invalid', message: `cannot check which process presented SECRETS_TOKEN: ${WHY_UNVERIFIED[kind as keyof typeof WHY_UNVERIFIED]}` }
+      if (cred !== 'token') return { kind: 'error', code: 'token_invalid', message: 'LOCKET_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)' }
+      if (!f.verified) return { kind: 'error', code: 'token_invalid', message: `cannot check which process presented LOCKET_TOKEN: ${WHY_UNVERIFIED[kind as keyof typeof WHY_UNVERIFIED]}` }
       if (!TOKENABLE.has(kind)) return { kind: 'error', code: 'token_invalid', message: OTHER_SESSION }
       return { kind: 'ok', type: 'run', outcome: 'token', audit: 'token' }
     case 'run':
@@ -195,7 +195,7 @@ function expected(op: Op, cred: Cred, kind: CallerKind): Expect {
     case 'tokenRequest':
       if (!f.verified) return { kind: 'error', code: 'no_auth_method', message: `agent tokens need the kernel-verified identity of the requesting process: ${WHY_UNVERIFIED[kind as keyof typeof WHY_UNVERIFIED]}` }
       if (kind === 'marker') return { kind: 'error', code: 'no_auth_method', message: MARKER_REFUSAL }
-      if (kind === 'window') return { kind: 'error', code: 'invalid_request', message: 'secrets request must run inside a session (its parent is launchd)' }
+      if (kind === 'window') return { kind: 'error', code: 'invalid_request', message: 'locket request must run inside a session (its parent is launchd)' }
       if (cred === 'token') return { kind: 'error', code: 'no_gui', message: "the token panel needs this Mac's screen (this request comes over SSH)" }
       return { kind: 'error', code: 'no_auth_method', message: AGENT_TOKEN_SE }
     case 'current':
@@ -464,13 +464,13 @@ describe('run with a token: every caller × every token state', () => {
           expect([e.code, e.message]).toEqual([code, message])
           expect(exitCodeFor(code)).toBe(code === 'token_mismatch' ? 8 : 7)
         }
-        if (state === 'expired') return err('token_invalid', `SECRETS_TOKEN expired at ${expiredAt}`)
-        if (state === 'revoked') return err('token_invalid', 'SECRETS_TOKEN was revoked')
-        if (state === 'dead root') return err('token_invalid', `SECRETS_TOKEN ended when its session (${ROOT[from]}) exited`)
-        if (!f.verified) return err('token_invalid', `cannot check which process presented SECRETS_TOKEN: ${WHY_UNVERIFIED[kind as keyof typeof WHY_UNVERIFIED]}`)
-        if (state === 'other session' || !ISSUERS.includes(kind)) return err('token_invalid', `SECRETS_TOKEN belongs to another session (${ROOT[from]}); this process does not descend from it`)
-        if (state === 'mismatched names') return err('token_mismatch', 'SECRETS_TOKEN covers api [staging]: DB_URL, API_KEY\nthis run needs api [staging]: STRIPE_KEY (not covered: STRIPE_KEY)')
-        if (state === 'mismatched env') return err('token_mismatch', 'SECRETS_TOKEN covers api [staging]: DB_URL, API_KEY\nthis run needs api [prod]: API_KEY, DB_URL (not covered: API_KEY, DB_URL)')
+        if (state === 'expired') return err('token_invalid', `LOCKET_TOKEN expired at ${expiredAt}`)
+        if (state === 'revoked') return err('token_invalid', 'LOCKET_TOKEN was revoked')
+        if (state === 'dead root') return err('token_invalid', `LOCKET_TOKEN ended when its session (${ROOT[from]}) exited`)
+        if (!f.verified) return err('token_invalid', `cannot check which process presented LOCKET_TOKEN: ${WHY_UNVERIFIED[kind as keyof typeof WHY_UNVERIFIED]}`)
+        if (state === 'other session' || !ISSUERS.includes(kind)) return err('token_invalid', `LOCKET_TOKEN belongs to another session (${ROOT[from]}); this process does not descend from it`)
+        if (state === 'mismatched names') return err('token_mismatch', 'LOCKET_TOKEN covers api [staging]: DB_URL, API_KEY\nthis run needs api [staging]: STRIPE_KEY (not covered: STRIPE_KEY)')
+        if (state === 'mismatched env') return err('token_mismatch', 'LOCKET_TOKEN covers api [staging]: DB_URL, API_KEY\nthis run needs api [prod]: API_KEY, DB_URL (not covered: API_KEY, DB_URL)')
         const ok = expectType(r, 'run')
         expect(ok).toMatchObject({ outcome: 'token', agent: f.agent })
         expect(ok.values.map(v => v.name)).toEqual(['API_KEY', 'DB_URL'])

@@ -8,7 +8,7 @@ enum HostInfo {
     static let protocolVersion = 2
     /// WindowShow / host-to-host messages on window.sock.
     static let showVersion = 1
-    static let helperBundleId = "com.load-secrets.helper"
+    static let helperBundleId = "com.locket.helper"
 }
 
 /// Command line. LaunchServices passes `--args --home H` on a first launch only; a Dock launch has no arguments and
@@ -78,12 +78,19 @@ struct HomePaths: Sendable {
     var windowState: String { home + "/window.json" }
     var agentLog: String { home + "/agent.log" }
 
-    /// `~/Library/Application Support/load-secrets` (src/paths.ts homeDir without LOAD_SECRETS_HOME), with `~` as
+    /// `~/Library/Application Support/locket` (src/paths.ts homeDir without LOCKET_HOME), with `~` as
     /// Node's os.homedir() reads it: $HOME when it is an absolute path, else the user's home directory.
-    static var defaultHome: String {
+    static var support: String {
         let env = ProcessInfo.processInfo.environment["HOME"] ?? ""
         let home = env.hasPrefix("/") ? env : NSHomeDirectory()
-        return home + "/Library/Application Support/load-secrets"
+        return home + "/Library/Application Support"
+    }
+
+    static var defaultHome: String {
+        let current = support + "/locket"
+        let legacy = support + "/load-secrets"
+        if FileManager.default.fileExists(atPath: current + "/vault.json") || !FileManager.default.fileExists(atPath: legacy) { return current }
+        return legacy
     }
 
     static func realPath(_ p: String) -> String? {
@@ -93,8 +100,11 @@ struct HomePaths: Sendable {
     }
 
     var isDefault: Bool {
-        let d = HomePaths.realPath(HomePaths.defaultHome) ?? HomePaths.defaultHome
-        return (HomePaths.realPath(home) ?? home) == d
+        let target = HomePaths.realPath(home) ?? home
+        return ["locket", "load-secrets"].contains { name in
+            let candidate = HomePaths.support + "/" + name
+            return (HomePaths.realPath(candidate) ?? candidate) == target
+        }
     }
 
     /// Creates the home (0700) when missing, then requires a directory owned by this user with no group or other

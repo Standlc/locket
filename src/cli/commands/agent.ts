@@ -1,5 +1,5 @@
 /**
- * `secrets agent status | stop`, `secrets settings`, `secrets doctor`. Owner: CLI.
+ * `locket agent status | stop`, `locket settings`, `locket doctor`. Owner: CLI.
  *
  * `agent status` never starts the agent: the agent's pid, the vault (path and format), unlocked, live grants and
  * tokens, protectors, the helper, peer identity (`kernel` / `none (WHY)`), the lock watch, where the agent was started
@@ -107,7 +107,7 @@ export function agentListLines(s: Settings): string[] {
   ]
 }
 
-/** `secrets settings` rows: the flag names and their values, so the output reads like the command that changes it. */
+/** `locket settings` rows: the flag names and their values, so the output reads like the command that changes it. */
 export function settingsRows(s: Settings): string[] {
   return [
     `lock-on-sleep      ${s.lock_on_sleep ? 'on' : 'off'}`,
@@ -125,7 +125,7 @@ export function settingsLine(s: Settings): string {
 function parseOnOff(text: string): boolean {
   if (text === 'on') return true
   if (text === 'off') return false
-  throw usage(`--lock-on-sleep takes on or off (got ${JSON.stringify(text)})`, ['secrets settings --lock-on-sleep off'])
+  throw usage(`--lock-on-sleep takes on or off (got ${JSON.stringify(text)})`, ['locket settings --lock-on-sleep off'])
 }
 
 function parseBounded(text: string, flag: string, max: number): number {
@@ -276,7 +276,7 @@ export function register(program: Command, deps: CliDeps): void {
       const ctx = await deps.cliContext()
       if (Object.keys(patch).length === 0) {
         const status = await ctx.status()
-        if (!status.vaultExists) throw new SecretsError('no_vault', 'no vault yet; create one first', ['secrets setup'])
+        if (!status.vaultExists) throw new SecretsError('no_vault', 'no vault yet; create one first', ['locket setup'])
         printLines(deps, settingsRows(status.settings))
         return
       }
@@ -298,13 +298,13 @@ export function register(program: Command, deps: CliDeps): void {
       checks.push({ ok: major >= MIN_NODE_MAJOR, text: `node ${nodeVersion}${major >= MIN_NODE_MAJOR ? '' : ` (need >= ${MIN_NODE_MAJOR})`}` })
 
       const homeStat = await statOrNull(home)
-      if (homeStat === null) checks.push({ ok: false, text: `home ${displayPath(home)} missing (run: secrets setup)` })
+      if (homeStat === null) checks.push({ ok: false, text: `home ${displayPath(home)} missing (run: locket setup)` })
       else if (!homeStat.isDirectory()) checks.push({ ok: false, text: `home ${displayPath(home)} is not a directory` })
       else checks.push({ ok: (homeStat.mode & 0o777) === 0o700, text: `home ${displayPath(home)} mode ${octal(homeStat)}${(homeStat.mode & 0o777) === 0o700 ? '' : ' (want 0700)'}` })
 
       const vaultStat = await statOrNull(p.vault)
       if (vaultStat === null) {
-        checks.push({ ok: false, text: `vault ${displayPath(p.vault)} missing (run: secrets setup)` })
+        checks.push({ ok: false, text: `vault ${displayPath(p.vault)} missing (run: locket setup)` })
       } else {
         checks.push({ ok: vaultStat.isFile() && (vaultStat.mode & 0o777) === 0o600, text: `vault ${displayPath(p.vault)} mode ${octal(vaultStat)}${(vaultStat.mode & 0o777) === 0o600 ? '' : ' (want 0600)'}` })
         const header = await fileHeader(p.vault)
@@ -327,14 +327,14 @@ export function register(program: Command, deps: CliDeps): void {
       checks.push({ ok: tty, text: tty ? '/dev/tty openable (passphrase prompts work)' : '/dev/tty cannot be opened (no passphrase prompts; run from an interactive shell)' })
 
       const pbcopy = await which('pbcopy')
-      checks.push({ ok: pbcopy !== null, text: pbcopy !== null ? `pbcopy ${pbcopy}` : 'pbcopy not on PATH (secrets get --copy unavailable)' })
+      checks.push({ ok: pbcopy !== null, text: pbcopy !== null ? `pbcopy ${pbcopy}` : 'pbcopy not on PATH (locket get --copy unavailable)' })
       const git = await which('git')
       checks.push({ ok: git !== null, text: git !== null ? `git ${git}` : 'git not on PATH (existing repositories are still detected; git is needed to initialize new ones)' })
 
       const located = deps.locateHelper()
       let available: HelperAvailability | null = null
       if (located.disabled) {
-        checks.push({ ok: true, note: true, text: 'helper disabled (LOAD_SECRETS_HELPER=none: no panels, no verified identity, so no grants or tokens; the passphrase is asked)' })
+        checks.push({ ok: true, note: true, text: 'helper disabled (LOCKET_HELPER=none: no panels, no verified identity, so no grants or tokens; the passphrase is asked)' })
       } else if (located.helper === null) {
         checks.push({ ok: true, note: true, text: 'helper not found (no panels, no verified identity, so no grants or tokens; the passphrase still works)' })
       } else {
@@ -344,7 +344,7 @@ export function register(program: Command, deps: CliDeps): void {
         if (v.type === 'error') {
           checks.push({ ok: false, text: `helper ${shown} does not answer (${v.message})` })
         } else if (v.protocol !== HELPER_PROTOCOL) {
-          checks.push({ ok: false, text: `helper ${shown} ${v.version}, protocol ${v.protocol} (this CLI speaks ${HELPER_PROTOCOL}; reinstall load-secrets)` })
+          checks.push({ ok: false, text: `helper ${shown} ${v.version}, protocol ${v.protocol} (this CLI speaks ${HELPER_PROTOCOL}; reinstall locket)` })
         } else {
           checks.push({ ok: true, text: `helper ${shown} ${v.version}, protocol ${v.protocol}` })
           const a = await helper.available()
@@ -379,7 +379,7 @@ export function register(program: Command, deps: CliDeps): void {
         if (vaultStat !== null) {
           checks.push(status.protectors.includes('se')
             ? { ok: true, text: 'touch id enrolled in this vault' }
-            : { ok: true, note: true, text: 'touch id not enrolled in this vault (secrets enroll-touch-id; agent tokens need it)' })
+            : { ok: true, note: true, text: 'touch id not enrolled in this vault (locket enroll-touch-id; agent tokens need it)' })
         }
         checks.push({ ok: true, text: `grants ${status.grants.length}, tokens ${status.tokens.length}` })
       }

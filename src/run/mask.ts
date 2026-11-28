@@ -1,5 +1,5 @@
 /**
- * Output masking for `secrets run` (ARCHITECTURE "Masking"). Owner: cli. Pure: no I/O, no timers, no Date.now(); the
+ * Output masking for `locket run` (ARCHITECTURE "Masking"). Owner: cli. Pure: no I/O, no timers, no Date.now(); the
  * runner (run/spawn.ts) owns the pipes and calls idle()/release() from its timers.
  *
  * Patterns (maskPatterns), label `[NAME]`. For a `value` entry of at least MIN_MASK_BYTES bytes, from its bytes V:

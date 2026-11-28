@@ -50,7 +50,7 @@ function make(opts: Partial<BridgeDeps> & { url?: string } = {}) {
     documentId = hello(ipc, page) as string | null
     return call({ call: 'ready' })
   }
-  const events = (): Json[] => contents.mainFrame.sent.filter(s => s[0] === 'secrets:event').map(s => s[1] as Json)
+  const events = (): Json[] => contents.mainFrame.sent.filter(s => s[0] === 'locket:event').map(s => s[1] as Json)
   return { bridge, agent, presenter, log, state, ipc, contents, page, call, load, events, order, copied, doc: () => documentId }
 }
 
@@ -207,9 +207,9 @@ describe('requests', () => {
     }
     expect(t.log.lines.filter(l => l.includes('response_dropped')).map(l => (JSON.parse(l) as Json)['responseType'])).toEqual(['value', 'project', 'run', 'grants', 'needs_unlock', '?'])
     expect(t.log.lines.join('\n')).not.toContain('FAKE-VALUE')
-    t.agent.handler = () => ok({ type: 'error', code: 'exists', message: 'A exists', hints: ['secrets ls'], cancelled: true })
+    t.agent.handler = () => ok({ type: 'error', code: 'exists', message: 'A exists', hints: ['locket ls'], cancelled: true })
     expect(await t.call({ call: 'request', body: { type: 'remove', project: { id: API }, env: 'prod', name: 'A' } }))
-      .toEqual({ ok: false, error: { code: 'exists', message: 'A exists', hints: ['secrets ls'] } })
+      .toEqual({ ok: false, error: { code: 'exists', message: 'A exists', hints: ['locket ls'] } })
     t.agent.handler = () => fail('agent_unavailable', 'the agent is not running')
     expect(await t.call({ call: 'request', body: { type: 'list' } })).toEqual({ ok: false, error: { code: 'agent_unavailable', message: 'the agent is not running', hints: [] } })
   })
@@ -225,7 +225,7 @@ describe('requests', () => {
     expect(errorOf(await t.call(write)).code).toBe('denied')
     t.agent.handler = req => ok(req['type'] === 'remove' ? { type: 'project', project: {} } : session(true))
     const before = t.agent.sent.length
-    expect(await t.call(write)).toEqual({ ok: false, error: { code: 'denied', message: 'Unlock Load Secrets to edit your vault.', hints: [] } })
+    expect(await t.call(write)).toEqual({ ok: false, error: { code: 'denied', message: 'Unlock Locket to edit your vault.', hints: [] } })
     expect(t.agent.sent.length).toBe(before)
     expect(await t.call({ call: 'window_session', action: 'status' })).toEqual({ ok: true, session: { unlocked: false, available: true, expiresAt: null } })
     expect(await t.call({ call: 'window_session', action: 'unlock' })).toEqual({ ok: true, session: { unlocked: true, available: true, expiresAt: null } })

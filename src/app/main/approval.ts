@@ -155,7 +155,7 @@ export function retry(request: Json, need: Json, passphrase: string, grant: Json
 }
 
 export const ADMIN_WORDS: Readonly<Record<string, string>> = {
-  window_session: 'Unlock Load Secrets',
+  window_session: 'Unlock Locket',
   project_add: 'Create project', project_rename: 'Rename project', project_remove: 'Remove project',
   env_add: 'Add an environment to',
   env_update: 'Change an environment of', env_rename: 'Rename an environment of',

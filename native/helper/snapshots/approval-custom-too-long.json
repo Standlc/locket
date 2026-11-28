@@ -9,11 +9,11 @@
       "PSQL_URL"
     ],
     "missing": [],
-    "command": "secrets add PSQL_URL --env staging",
+    "command": "locket add PSQL_URL --env staging",
     "cwd": "~/code/acme/api",
     "chain": [
       {
-        "name": "secrets",
+        "name": "locket",
         "pid": 5101,
         "agent": false,
         "root": false

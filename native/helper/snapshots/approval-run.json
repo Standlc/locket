@@ -17,7 +17,7 @@
     "cwd": "~/code/acme/api",
     "chain": [
       {
-        "name": "secrets",
+        "name": "locket",
         "pid": 5101,
         "agent": false,
         "root": false

@@ -1,4 +1,4 @@
-# load-secrets native spike (SPEC.md section 15)
+# locket native spike (SPEC.md section 15)
 
 A plain Swift command-line binary, no app bundle, built with `swiftc` from the
 Command Line Tools only (no Xcode), ad-hoc signed. It answers, for an
@@ -51,9 +51,9 @@ ENTITLEMENTS=entitlements.plist ./build.sh
 | `la-available` | `LAContext.canEvaluatePolicy` for `.deviceOwnerAuthentication` and `.deviceOwnerAuthenticationWithBiometrics`, plus `biometryType` | no |
 | `se-create <blob> [--presence]` | creates `SecureEnclave.P256.KeyAgreement.PrivateKey`; with `--presence` the access control is `SecAccessControlCreateWithFlags(kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .userPresence])`; writes `dataRepresentation` to `<blob>` mode 0600; prints the public key (X9.63, base64) | no |
 | `se-wrap <blob> <out>` | reloads the blob (fresh process), ECIES-encrypts the fixed string `vault-key-test-32-bytes-xxxxxxxx` to the SE public key: ephemeral P-256 ECDH + HKDF-SHA256 + AES-256-GCM (CryptoKit). File layout: 65 B ephemeral pub, 12 B nonce, ciphertext, 16 B tag | no (public key only) |
-| `se-unwrap <blob> <ct>` | reloads the blob with an `LAContext` whose `localizedReason` is "load-secrets wants to unlock the vault", does the key agreement with the SE private key, decrypts, prints the string | **YES**: system Touch ID / password sheet |
+| `se-unwrap <blob> <ct>` | reloads the blob with an `LAContext` whose `localizedReason` is "locket wants to unlock the vault", does the key agreement with the SE private key, decrypts, prints the string | **YES**: system Touch ID / password sheet |
 | `ecies-selftest` | exactly the same ECIES encrypt/decrypt code with a software P-256 key, plus a tamper check. Isolates framing/KDF bugs from SE/auth problems | no |
-| `kc-write <account>` | `SecItemAdd` of a generic password, service `load-secrets-spike`, `kSecUseDataProtectionKeychain=true`, `kSecAttrAccessControl` = `.userPresence` on `WhenUnlockedThisDeviceOnly`; prints OSStatus + text | no |
+| `kc-write <account>` | `SecItemAdd` of a generic password, service `locket-spike`, `kSecUseDataProtectionKeychain=true`, `kSecAttrAccessControl` = `.userPresence` on `WhenUnlockedThisDeviceOnly`; prints OSStatus + text | no |
 | `kc-write-plain <account>` | same item without access control (just `kSecAttrAccessible`), to separate "entitlement missing" from "access control not allowed" | no |
 | `kc-read <account>` | `SecItemCopyMatching` with `kSecReturnData` and an `LAContext` (`localizedReason` set) | **YES** if the ACL item exists |
 | `kc-delete <account>` | `SecItemDelete`, with `LAContext.interactionNotAllowed = true` so it can never pop a sheet (would report -25308 instead) | no |
@@ -81,7 +81,7 @@ Steps marked "run" were executed by the agent that wrote this spike on
 | 7 | keychain write, plain | `spike kc-write-plain spike-plain` | **fail** `SecItemAdd -> OSStatus -34018 (A required entitlement isn't present.)` | -34018 errSecMissingEntitlement |
 | 8 | keychain write, `.userPresence` ACL | `spike kc-write spike-acl` | **fail**, identical | -34018 errSecMissingEntitlement |
 | 9 | keychain delete | `spike kc-delete spike-plain` / `spike-acl` | `SecItemDelete -> -34018` (same gate, nothing to delete anyway) | -34018 |
-| 10 | notifications | `spike notify 3 --self-test` | `IORegisterForSystemPower ok (rootPort=...)`; 6 distributed + 7 NSWorkspace observers registered; child process posted `com.load-secrets.spike.selftest` and it was received by the listener ~10 ms later; exited 0 after 3.02 s | 0 |
+| 10 | notifications | `spike notify 3 --self-test` | `IORegisterForSystemPower ok (rootPort=...)`; 6 distributed + 7 NSWorkspace observers registered; child process posted `com.locket.spike.selftest` and it was received by the listener ~10 ms later; exited 0 after 3.02 s | 0 |
 | 11 | extra: ad-hoc + `entitlements.plist` (application-identifier + keychain-access-groups, placeholder team id) | `codesign -s - --entitlements entitlements.plist` on a copy, then `info` / `kc-write-plain` | **process killed before main()**: exit 137 (SIGKILL). Kernel/amfid log: `Adhoc signed app with restricted entitlements detected`, `AppleMobileFileIntegrityError Code=-424 "The file is adhoc signed but contains restricted entitlements"`, `ASP: Security policy would not allow process` | SIGKILL |
 | 12 | extra: ad-hoc + only `com.apple.security.application-groups` | same, copy signed with just that entitlement | process **runs** (AMFI does not treat app-groups as restricted) but `SecItemAdd -> -34018` anyway. secd log: `Entitlement com.apple.security.application-groups=(...) is ignored because of invalid application signature or incorrect provisioning profile` | -34018 |
 | 13 | SE unwrap (private key use, auth sheet) | `spike se-unwrap ...` | **NOT RUN (interactive)** | ? |
@@ -135,7 +135,7 @@ binary and are valid.
 ```
 
 Expected if it works: a system authentication sheet titled with
-"load-secrets wants to unlock the vault", offering Touch ID; then
+"locket wants to unlock the vault", offering Touch ID; then
 `decrypted: vault-key-test-32-bytes-xxxxxxxx` and `ok: matches expected plaintext`,
 exit 0. To check the password fallback, when the sheet appears either click
 "Use Password..." or close the lid with an external display attached; the
@@ -152,11 +152,11 @@ sleep 15; cat /tmp/spike-unwrap.log
 or from launchd (closest to the real helper):
 
 ```sh
-cat > ~/Library/LaunchAgents/com.load-secrets.spike-test.plist <<PLIST
+cat > ~/Library/LaunchAgents/com.locket.spike-test.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>Label</key><string>com.load-secrets.spike-test</string>
+  <key>Label</key><string>com.locket.spike-test</string>
   <key>ProgramArguments</key><array>
     <string>$PWD/bin/spike</string><string>se-unwrap</string>
     <string>$PWD/bin/se-presence.blob</string><string>$PWD/bin/se-presence.ct</string>
@@ -166,10 +166,10 @@ cat > ~/Library/LaunchAgents/com.load-secrets.spike-test.plist <<PLIST
   <key>StandardErrorPath</key><string>/tmp/spike-launchd.log</string>
 </dict></plist>
 PLIST
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.load-secrets.spike-test.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.locket.spike-test.plist
 sleep 20; cat /tmp/spike-launchd.log
-launchctl bootout gui/$(id -u)/com.load-secrets.spike-test
-rm ~/Library/LaunchAgents/com.load-secrets.spike-test.plist
+launchctl bootout gui/$(id -u)/com.locket.spike-test
+rm ~/Library/LaunchAgents/com.locket.spike-test.plist
 ```
 
 Possible outcomes and what they mean for SPEC.md section 7:

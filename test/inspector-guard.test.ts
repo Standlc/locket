@@ -35,7 +35,7 @@ function start(args: string[], env: Record<string, string>): { child: ChildProce
   let err = ''
   const child = spawn(process.execPath, args, {
     cwd: '/', stdio: ['ignore', 'ignore', 'pipe'],
-    env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: os.homedir(), TMPDIR: os.tmpdir(), LOAD_SECRETS_HELPER: 'none', ...env },
+    env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: os.homedir(), TMPDIR: os.tmpdir(), LOCKET_HELPER: 'none', ...env },
   })
   started.push(child)
   child.stderr!.on('data', (d: Buffer) => { err += d.toString('utf8') })
@@ -54,7 +54,7 @@ async function waitFor(cond: () => boolean, ms: number, what: string): Promise<v
 describe('review-v2 F1: no V8 inspector in the agent', () => {
   it('SIGUSR1 to a running agent opens no inspector; the agent keeps serving and stops cleanly', async () => {
     const h = home()
-    const a = start(['--import', LOADER, ENTRY], { LOAD_SECRETS_HOME: h })
+    const a = start(['--import', LOADER, ENTRY], { LOCKET_HOME: h })
     await waitFor(() => fs.existsSync(path.join(h, 'agent.sock')), 15_000, 'the agent socket')
     a.child.kill('SIGUSR1')
     a.child.kill('SIGUSR1')
@@ -67,7 +67,7 @@ describe('review-v2 F1: no V8 inspector in the agent', () => {
 
   it('an agent started with an inspector open refuses to run (exit 1, one line, no socket)', async () => {
     const h = home()
-    const a = start(['--inspect=127.0.0.1:0', '--import', LOADER, ENTRY], { LOAD_SECRETS_HOME: h })
+    const a = start(['--inspect=127.0.0.1:0', '--import', LOADER, ENTRY], { LOCKET_HOME: h })
     expect(await a.exited).toBe(1)
     expect(a.stderr()).toMatch(/the V8 inspector is open in the agent \(start\); the agent refuses to run with a debugger attached/)
     expect(fs.existsSync(path.join(h, 'agent.sock'))).toBe(false)

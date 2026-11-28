@@ -62,11 +62,11 @@ async function mode(h: Harness, m: string): Promise<void> {
 const run = (fields: Parameters<typeof rq<'run'>>[1] = {}, c = human()) => rq('run', fields, c)
 
 const HUMAN_CHAIN: ChainItem[] = [
-  { name: 'secrets', pid: 5101, agent: false, root: false }, { name: 'zsh', pid: 5100, agent: false, root: true },
+  { name: 'locket', pid: 5101, agent: false, root: false }, { name: 'zsh', pid: 5100, agent: false, root: true },
   { name: 'login', pid: 5099, agent: false, root: false }, { name: 'iTerm2', pid: 5000, agent: false, root: false },
 ]
 const CLAUDE_CHAIN: ChainItem[] = [
-  { name: 'secrets', pid: 6102, agent: false, root: false }, { name: 'zsh', pid: 6101, agent: false, root: false },
+  { name: 'locket', pid: 6102, agent: false, root: false }, { name: 'zsh', pid: 6101, agent: false, root: false },
   { name: 'claude', pid: 4242, agent: true, root: true }, { name: 'zsh', pid: 6000, agent: false, root: false },
   { name: 'login', pid: 5999, agent: false, root: false }, { name: 'iTerm2', pid: 5000, agent: false, root: false },
 ]
@@ -81,10 +81,10 @@ describe('Touch ID enrolment (setup, protector_enroll, protector_remove)', () =>
     const subs = (await helperCalls(h)).map(c => c.sub)
     expect(subs).toEqual(['version', 'available', 'se-create', 'se-agree'])
     const a = (await agrees(h))[0]!
-    expect(a.request!.reason).toBe('confirm Touch ID for load-secrets')
+    expect(a.request!.reason).toBe('confirm Touch ID for locket')
     expect(a.request!.panel).toEqual({
       kind: 'approval', op: 'setup', title: 'Confirm Touch ID', project: null, env: null, names: [], missing: [],
-      command: 'secrets setup', cwd: '/work/api', chain: HUMAN_CHAIN, verified: true, agent: null, durations: [], maxMinutes: 720,
+      command: 'locket setup', cwd: '/work/api', chain: HUMAN_CHAIN, verified: true, agent: null, durations: [], maxMinutes: 720,
     })
     const file = JSON.parse(await fs.readFile(pathsFor(h.home).vault, 'utf8')) as VaultFile
     expect(file.protectors.map(p => p.type)).toEqual(['passphrase', 'se'])
@@ -185,10 +185,10 @@ describe('the approval panel v2 (§9.2, §12.3)', () => {
     expect(p).toMatchObject({ verified: false, chain: [], agent: null, durations: [], whyUnverified: 'the native helper could not read the calling process' })
     expect(h.core.grantCount).toBe(0)
     const w = expectType(await h.core.handle(rq('update_entry', { project: { id: world.ids.api }, env: 'staging', name: 'DB_URL', notes: 'n' }, callerFor('window'))), 'project')
-    expect(w.grant).toMatchObject({ kind: 'write', requester: 'Load Secrets' })
+    expect(w.grant).toMatchObject({ kind: 'write', requester: 'Locket' })
     expect(await lastPanel<ApprovalPanel>(h)).toMatchObject({
-      op: 'update_entry', title: 'Edit DB_URL', command: 'Load Secrets window', cwd: '/', verified: true, agent: null,
-      chain: [{ name: 'Load Secrets', pid: 7001, agent: false, root: false }], durations: ALL_DURATIONS, detail: 'DB_URL: changes its notes',
+      op: 'update_entry', title: 'Edit DB_URL', command: 'Locket window', cwd: '/', verified: true, agent: null,
+      chain: [{ name: 'Locket', pid: 7001, agent: false, root: false }], durations: ALL_DURATIONS, detail: 'DB_URL: changes its notes',
     })
   })
 
@@ -205,7 +205,7 @@ describe('the approval panel v2 (§9.2, §12.3)', () => {
       [rq('remove', { name: 'I3' }, human()), 'Remove I3', 'change secrets in api [staging]', ALL_DURATIONS],
       [rq('env_add', { name: 'qa' }, human()), 'Change api', 'change api', []],
       [rq('copy_value', { name: 'OTHER_TOKEN', project: { name: 'other' }, from: 'prod', to: 'prod', toProject: { name: 'scratch' } }, human()), 'Change scratch', 'change scratch', []],
-      [rq('settings_update', { settings: { agent_idle_minutes: 45 } }, human()), 'Change load-secrets settings', 'change load-secrets settings', []],
+      [rq('settings_update', { settings: { agent_idle_minutes: 45 } }, human()), 'Change locket settings', 'change Locket settings', []],
     ]
     for (const [req, title, reason, durations] of cases) {
       const r = await h.core.handle(req)
@@ -376,7 +376,7 @@ describe('token issuing (§9.5 "Issuing")', () => {
     const e1 = expectError(await h.core.handle(ask({ names: [] })), 'invalid_request', 'name the secrets the command needs: --only A,B')
     expect(exitCodeFor(e1.code)).toBe(2)
     const e2 = expectError(await h.core.handle(ask({ names: ['DB_URL', 'NOPE'] })), 'not_found', 'no entry named NOPE in api [staging]')
-    expect(e2.hints).toEqual(['secrets ls --project api'])
+    expect(e2.hints).toEqual(['locket ls --project api'])
     expectError(await h.core.handle(ask({ names: ['STRIPE_KEY'], env: 'prod' })), 'not_found', 'no entry named STRIPE_KEY in api [prod]')
     expectError(await h.core.handle(ask({ env: 'qa' })), 'unknown_env')
     expectError(await h.core.handle(ask({ duration: { type: 'minutes', minutes: 0 } })), 'invalid_request')
@@ -390,19 +390,19 @@ describe('token issuing (§9.5 "Issuing")', () => {
     const h = await harness(world, { helper: true, mode: 'token' })
     const un = expectError(await h.core.handle(ask({}, 'pid_reused')), 'no_auth_method',
       'agent tokens need the kernel-verified identity of the requesting process: the calling process changed while it was being read')
-    expect(un.hints).toEqual(['secrets doctor'])
+    expect(un.hints).toEqual(['locket doctor'])
     expect(exitCodeFor(un.code)).toBe(5)
     const mk = expectError(await h.core.handle(ask({}, 'marker')), 'no_auth_method',
       'this command runs under an AI agent (marker CURSOR_AGENT=1) that has no process of its own in the chain, so a token cannot be bound to its session\n'
-      + 'add the agent\'s executable to the agent list, or run without a token: each secrets run then asks for approval')
-    expect(mk.hints).toEqual(['secrets doctor  # shows the chain and the agent list'])
-    expectError(await h.core.handle(ask({ project: { id: world.ids.api } }, 'window')), 'invalid_request', 'secrets request must run inside a session (its parent is launchd)')
+      + 'add the agent\'s executable to the agent list, or run without a token: each locket run then asks for approval')
+    expect(mk.hints).toEqual(['locket doctor  # shows the chain and the agent list'])
+    expectError(await h.core.handle(ask({ project: { id: world.ids.api } }, 'window')), 'invalid_request', 'locket request must run inside a session (its parent is launchd)')
     expectError(await h.core.handle(ask({}, 'claude', { gui: false })), 'no_gui', 'the token panel needs this Mac\'s screen (this request comes over SSH)')
     expect(await agrees(h)).toEqual([])
     const p = await harness(plain, { helper: true, mode: 'token' })
     const se = expectError(await p.core.handle(ask()), 'no_auth_method',
       'agent tokens are approved at this Mac with the Secure Enclave key (Touch ID, or the login password on a Mac without Touch ID): this vault has no Secure Enclave key enrolled')
-    expect(se.hints).toEqual(['secrets enroll-touch-id  # works with the login password on a Mac without Touch ID', 'secrets doctor'])
+    expect(se.hints).toEqual(['locket enroll-touch-id  # works with the login password on a Mac without Touch ID', 'locket doctor'])
     // No helper: never a passphrase, even when one is offered.
     const n = await harness(world)
     expectError(await n.core.handle(ask({ auth: { passphrase: PW } })), 'no_auth_method',
@@ -431,7 +431,7 @@ describe('token issuing (§9.5 "Issuing")', () => {
 // ---------------------------------------------------------------------------
 
 describe('token use (§9.5 "Using"): every error with its exact message and exit code; never a prompt', () => {
-  const HINTS = ['secrets request --env staging --only DB_URL,API_KEY  # ask for a new token', 'env -u SECRETS_TOKEN secrets run --env staging -- npm test  # approve this run once instead']
+  const HINTS = ['locket request --env staging --only DB_URL,API_KEY  # ask for a new token', 'env -u LOCKET_TOKEN locket run --env staging -- npm test  # approve this run once instead']
   const tok = (token: string, fields: Parameters<typeof rq<'run'>>[1] = {}, kind: Parameters<typeof callerFor>[0] = 'claude') => rq('run', { token, ...fields }, callerFor(kind))
 
   it('a valid token: the project, environment and names come from it, from any directory; outcome token, audited with its id', async () => {
@@ -448,58 +448,58 @@ describe('token use (§9.5 "Using"): every error with its exact message and exit
     expect(expectType(await h.core.handle(tok(token, { auth: { passphrase: WRONG_PW } })), 'run').outcome).toBe('token')
   })
 
-  it('1. not a token: "SECRETS_TOKEN is not a load-secrets token" (7)', async () => {
+  it('1. not a token: "LOCKET_TOKEN is not a Locket token" (7)', async () => {
     const h = await harness(world)
-    const e = expectError(await h.core.handle(tok('lst_short', { env: 'staging', only: ['DB_URL', 'API_KEY'] })), 'token_invalid', 'SECRETS_TOKEN is not a load-secrets token')
+    const e = expectError(await h.core.handle(tok('lst_short', { env: 'staging', only: ['DB_URL', 'API_KEY'] })), 'token_invalid', 'LOCKET_TOKEN is not a Locket token')
     expect(e.hints).toEqual(HINTS)
     expect(exitCodeFor(e.code)).toBe(7)
   })
 
   it('2. unknown: "…is not known to this agent (it was never issued here, or the agent restarted since)" (7)', async () => {
     const h = await harness(world)
-    const e = expectError(await h.core.handle(tok(`lst_${'A'.repeat(43)}`)), 'token_invalid', 'SECRETS_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)')
-    expect(e.hints).toEqual(['secrets request --env ENV --only NAMES  # ask for a new token', 'env -u SECRETS_TOKEN secrets run -- npm test  # approve this run once instead'])
+    const e = expectError(await h.core.handle(tok(`lst_${'A'.repeat(43)}`)), 'token_invalid', 'LOCKET_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)')
+    expect(e.hints).toEqual(['locket request --env ENV --only NAMES  # ask for a new token', 'env -u LOCKET_TOKEN locket run -- npm test  # approve this run once instead'])
     expect(exitCodeFor(e.code)).toBe(7)
   })
 
-  it('3. expired: "SECRETS_TOKEN expired at HH:MM", or "at MMM D HH:MM" when not today (7)', async () => {
+  it('3. expired: "LOCKET_TOKEN expired at HH:MM", or "at MMM D HH:MM" when not today (7)', async () => {
     const h = await harness(world, { helper: true })
     const token = await makeToken(h, 'claude', { minutes: 15 })
     h.clock.now = T0 + 15 * 60_000
     const at = new Date(T0 + 15 * 60_000)
     const hhmm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
-    const e = expectError(await h.core.handle(tok(token)), 'token_invalid', `SECRETS_TOKEN expired at ${hhmm}`)
+    const e = expectError(await h.core.handle(tok(token)), 'token_invalid', `LOCKET_TOKEN expired at ${hhmm}`)
     expect(e.hints).toEqual(HINTS)
     expect(exitCodeFor(e.code)).toBe(7)
     h.clock.now = T0 + 3 * 24 * 3_600_000
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-    expectError(await h.core.handle(tok(token)), 'token_invalid', `SECRETS_TOKEN expired at ${months[at.getMonth()]} ${at.getDate()} ${hhmm}`)
+    expectError(await h.core.handle(tok(token)), 'token_invalid', `LOCKET_TOKEN expired at ${months[at.getMonth()]} ${at.getDate()} ${hhmm}`)
     expect(h.core.tokenCount).toBe(0)
   })
 
-  it('4. revoked (grant_revoke by its id): "SECRETS_TOKEN was revoked" (7)', async () => {
+  it('4. revoked (grant_revoke by its id): "LOCKET_TOKEN was revoked" (7)', async () => {
     const h = await harness(world, { helper: true })
     const token = await makeToken(h, 'claude')
     const id = expectType(await h.core.handle(rq('grants_list', {}, human())), 'grants').tokens[0]!.id
     expect(expectType(await h.core.handle(rq('grant_revoke', { id }, human())), 'revoked').count).toBe(1)
-    const e = expectError(await h.core.handle(tok(token)), 'token_invalid', 'SECRETS_TOKEN was revoked')
+    const e = expectError(await h.core.handle(tok(token)), 'token_invalid', 'LOCKET_TOKEN was revoked')
     expect(exitCodeFor(e.code)).toBe(7)
     expect(expectType(await h.core.handle({ type: 'status', v: V }), 'status').unlocked).toBe(false)
   })
 
-  it('5. locked (secrets lock): "SECRETS_TOKEN ended when the vault locked" (7)', async () => {
+  it('5. locked (locket lock): "LOCKET_TOKEN ended when the vault locked" (7)', async () => {
     const h = await harness(world, { helper: true })
     const token = await makeToken(h, 'claude')
     expect(expectType(await h.core.handle(rq('lock', {}, human())), 'revoked').count).toBe(1)
-    expect(exitCodeFor(expectError(await h.core.handle(tok(token)), 'token_invalid', 'SECRETS_TOKEN ended when the vault locked').code)).toBe(7)
+    expect(exitCodeFor(expectError(await h.core.handle(tok(token)), 'token_invalid', 'LOCKET_TOKEN ended when the vault locked').code)).toBe(7)
   })
 
-  it('6. its session root exited: "SECRETS_TOKEN ended when its session (claude 4242) exited" (7), audited token_end', async () => {
+  it('6. its session root exited: "LOCKET_TOKEN ended when its session (claude 4242) exited" (7), audited token_end', async () => {
     const h = await harness(world, { helper: true })
     const token = await makeToken(h, 'claude', { minutes: 'session' })
     expect(h.exits.exit(4242)).toBe(1)
     for (let i = 0; i < 100 && h.core.tokenCount > 0; i++) await new Promise(r => setTimeout(r, 10))
-    const e = expectError(await h.core.handle(tok(token)), 'token_invalid', 'SECRETS_TOKEN ended when its session (claude 4242) exited')
+    const e = expectError(await h.core.handle(tok(token)), 'token_invalid', 'LOCKET_TOKEN ended when its session (claude 4242) exited')
     expect(exitCodeFor(e.code)).toBe(7)
     const end = h.audits.find(a => a.op === 'token_end')
     expect(end).toMatchObject({ op: 'token_end', outcome: 'none', detail: 'session_ended', project: 'api', env: 'staging', names: ['DB_URL', 'API_KEY'] })
@@ -507,7 +507,7 @@ describe('token use (§9.5 "Using"): every error with its exact message and exit
     expect(expectType(await h.core.handle({ type: 'status', v: V }), 'status').unlocked).toBe(false)
   })
 
-  it('7. its environment or project changed: "SECRETS_TOKEN ended when its environment or project changed" (7)', async () => {
+  it('7. its environment or project changed: "LOCKET_TOKEN ended when its environment or project changed" (7)', async () => {
     for (const change of [
       rq('env_rename', { from: 'staging', to: 'stage', auth: { passphrase: PW } }, human()),
       rq('env_remove', { name: 'staging', deleteEntries: true, auth: { passphrase: PW } }, human()),
@@ -517,24 +517,24 @@ describe('token use (§9.5 "Using"): every error with its exact message and exit
       const token = await makeToken(h, 'claude')
       await mode(h, 'error:internal')   // a panel for the change would fail: the passphrase approves it
       expect((await h.core.handle(change)).type).not.toBe('error')
-      expectError(await h.core.handle(tok(token)), 'token_invalid', 'SECRETS_TOKEN ended when its environment or project changed')
+      expectError(await h.core.handle(tok(token)), 'token_invalid', 'LOCKET_TOKEN ended when its environment or project changed')
     }
   })
 
-  it('8. an unverified presenter: "cannot check which process presented SECRETS_TOKEN: WHY" (7), with secrets doctor', async () => {
+  it('8. an unverified presenter: "cannot check which process presented LOCKET_TOKEN: WHY" (7), with locket doctor', async () => {
     const h = await harness(world, { helper: true })
     const token = await makeToken(h, 'claude')
-    const e = expectError(await h.core.handle(tok(token, {}, 'helper_failed')), 'token_invalid', 'cannot check which process presented SECRETS_TOKEN: the native helper could not read the calling process')
-    expect(e.hints).toEqual([...HINTS, 'secrets doctor'])
+    const e = expectError(await h.core.handle(tok(token, {}, 'helper_failed')), 'token_invalid', 'cannot check which process presented LOCKET_TOKEN: the native helper could not read the calling process')
+    expect(e.hints).toEqual([...HINTS, 'locket doctor'])
     expect(exitCodeFor(e.code)).toBe(7)
   })
 
-  it('9. another session: "SECRETS_TOKEN belongs to another session (claude 4242); this process does not descend from it" (7)', async () => {
+  it('9. another session: "LOCKET_TOKEN belongs to another session (claude 4242); this process does not descend from it" (7)', async () => {
     const h = await harness(world, { helper: true })
     const token = await makeToken(h, 'claude')
     for (const kind of ['human', 'claudeNpm', 'marker', 'window', 'worktree'] as const) {
       const fields = kind === 'window' ? { project: { id: world.ids.api } } : {}
-      const e = expectError(await h.core.handle(tok(token, fields, kind)), 'token_invalid', 'SECRETS_TOKEN belongs to another session (claude 4242); this process does not descend from it')
+      const e = expectError(await h.core.handle(tok(token, fields, kind)), 'token_invalid', 'LOCKET_TOKEN belongs to another session (claude 4242); this process does not descend from it')
       expect(exitCodeFor(e.code)).toBe(7)
     }
     // Without exit notifications (no helper watch, no watcher), the message says the session may have ended.
@@ -544,7 +544,7 @@ describe('token use (§9.5 "Using"): every error with its exact message and exit
     try {
       const t = expectType(await core.handle(rq('token_request', { env: 'staging', names: ['DB_URL'], duration: { type: 'minutes', minutes: 5 } }, callerFor('claude', { command: [] }))), 'token')
       sensitive(t.token)
-      expectError(await core.handle(tok(t.token, {}, 'human')), 'token_invalid', 'SECRETS_TOKEN belongs to another session (claude 4242); this process does not descend from it, or that session has ended')
+      expectError(await core.handle(tok(t.token, {}, 'human')), 'token_invalid', 'LOCKET_TOKEN belongs to another session (claude 4242); this process does not descend from it, or that session has ended')
     } finally {
       await core.close()
     }
@@ -554,16 +554,16 @@ describe('token use (§9.5 "Using"): every error with its exact message and exit
     const h = await harness(world, { helper: true })
     const token = await makeToken(h, 'claude')
     const names = expectError(await h.core.handle(tok(token, { only: ['STRIPE_KEY'] })), 'token_mismatch',
-      'SECRETS_TOKEN covers api [staging]: DB_URL, API_KEY\nthis run needs api [staging]: STRIPE_KEY (not covered: STRIPE_KEY)')
-    expect(names.hints).toEqual(['secrets request --env staging --only STRIPE_KEY  # ask for a new token', 'env -u SECRETS_TOKEN secrets run --env staging -- npm test  # approve this run once instead'])
+      'LOCKET_TOKEN covers api [staging]: DB_URL, API_KEY\nthis run needs api [staging]: STRIPE_KEY (not covered: STRIPE_KEY)')
+    expect(names.hints).toEqual(['locket request --env staging --only STRIPE_KEY  # ask for a new token', 'env -u LOCKET_TOKEN locket run --env staging -- npm test  # approve this run once instead'])
     expect(exitCodeFor(names.code)).toBe(8)
     expectError(await h.core.handle(tok(token, { env: 'prod' })), 'token_mismatch',
-      'SECRETS_TOKEN covers api [staging]: DB_URL, API_KEY\nthis run needs api [prod]: API_KEY, DB_URL (not covered: API_KEY, DB_URL)')
+      'LOCKET_TOKEN covers api [staging]: DB_URL, API_KEY\nthis run needs api [prod]: API_KEY, DB_URL (not covered: API_KEY, DB_URL)')
     // The environment still defaults to the token's: another project needs --env as well (normal run validation).
     expectError(await h.core.handle(tok(token, { project: { name: 'other' }, only: ['OTHER_TOKEN'] })), 'unknown_env', '"staging" doesn\'t exist in other yet\nenvironments: prod')
     const proj = expectError(await h.core.handle(tok(token, { project: { name: 'other' }, env: 'prod', only: ['OTHER_TOKEN'] })), 'token_mismatch',
-      'SECRETS_TOKEN covers api [staging]: DB_URL, API_KEY\nthis run needs other [prod]: OTHER_TOKEN (not covered: OTHER_TOKEN)')
-    expect(proj.hints).toEqual(['secrets request --env prod --only OTHER_TOKEN --project other  # ask for a new token', 'env -u SECRETS_TOKEN secrets run --env prod --project other -- npm test  # approve this run once instead'])
+      'LOCKET_TOKEN covers api [staging]: DB_URL, API_KEY\nthis run needs other [prod]: OTHER_TOKEN (not covered: OTHER_TOKEN)')
+    expect(proj.hints).toEqual(['locket request --env prod --only OTHER_TOKEN --project other  # ask for a new token', 'env -u LOCKET_TOKEN locket run --env prod --project other -- npm test  # approve this run once instead'])
   })
 
   it('tokens match by entry id: a value moved under a token\'s name is not covered; the --strict check comes first', async () => {
@@ -575,7 +575,7 @@ describe('token use (§9.5 "Using"): every error with its exact message and exit
     expect(none).toMatchObject({ outcome: 'none', values: [], missing: [{ name: 'DB_URL', has: ['prod', 'dev'] }] })
     expectError(await h.core.handle(tok(token, { strict: true })), 'missing')
     await h.core.handle(rq('rename', { from: 'API_KEY', to: 'DB_URL', env: 'staging', auth: { passphrase: PW } }, human()))
-    expectError(await h.core.handle(tok(token)), 'token_mismatch', 'SECRETS_TOKEN covers api [staging]: DB_URL\nthis run needs api [staging]: DB_URL (not covered: DB_URL)')
+    expectError(await h.core.handle(tok(token)), 'token_mismatch', 'LOCKET_TOKEN covers api [staging]: DB_URL\nthis run needs api [staging]: DB_URL (not covered: DB_URL)')
   })
 
   it('no silent fallback: a bad token never gets needs_unlock or a panel, not even with a covering grant or a passphrase', async () => {
@@ -620,7 +620,7 @@ describe('session roots and lock events through the helper\'s watch (§8.2, §9.
       expect(expectType(await h.core.handle(rq('run', { token }, callerFor('claude'))), 'run').outcome).toBe('token')
       await fs.appendFile(exitFile, '4242\n')
       await waitFor(() => h.core.tokenCount === 0, 'proc_exit')
-      expectError(await h.core.handle(rq('run', { token }, callerFor('claude'))), 'token_invalid', 'SECRETS_TOKEN ended when its session (claude 4242) exited')
+      expectError(await h.core.handle(rq('run', { token }, callerFor('claude'))), 'token_invalid', 'LOCKET_TOKEN ended when its session (claude 4242) exited')
       expect(h.audits.some(a => a.op === 'token_end' && a.detail === 'session_ended')).toBe(true)
       expect(expectType(await h.core.handle({ type: 'status', v: V }), 'status')).toMatchObject({ unlocked: false, tokens: [] })
     } finally {
@@ -644,7 +644,7 @@ describe('session roots and lock events through the helper\'s watch (§8.2, §9.
         expect(h.core.tokenCount + h.core.grantCount).toBe(2)
         await fs.appendFile(events, `${ev}\n`)
         await waitFor(() => h.core.tokenCount + h.core.grantCount === 0, ev)
-        expectError(await h.core.handle(rq('run', { token }, callerFor('claude'))), 'token_invalid', 'SECRETS_TOKEN ended when the vault locked')
+        expectError(await h.core.handle(rq('run', { token }, callerFor('claude'))), 'token_invalid', 'LOCKET_TOKEN ended when the vault locked')
         expect(h.audits.filter(a => a.op === 'lock').map(a => a.detail)).toEqual([ev])
         await cleanup()
         await fs.writeFile(events, '')

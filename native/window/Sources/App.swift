@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// were on screen).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
-    /// `open -a` on the running app (LaunchServices reopen): what `secrets` runs to bring it forward.
+    /// `open -a` on the running app (LaunchServices reopen): what `locket` runs to bring it forward.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         reopenCount += 1
         Log.event("reopen", ["hasVisibleWindows": flag, "count": reopenCount])

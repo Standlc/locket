@@ -1,4 +1,4 @@
-// A stand-in for the `secrets` CLI: N sequential connections, one request line each, waits for the answer.
+// A stand-in for the `locket` CLI: N sequential connections, one request line each, waits for the answer.
 //   node js/client.mjs SOCKET N
 import net from 'node:net'
 

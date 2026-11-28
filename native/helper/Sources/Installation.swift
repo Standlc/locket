@@ -6,8 +6,8 @@ import Security
 /// launcher check (Launcher.swift) and the window attestation (WindowTrust.swift):
 ///
 /// - The installation is derived from the helper's own real path only, never from a request or the environment:
-///   `BUNDLE/Contents/Helpers/load-secrets-helper` with BUNDLE named `Load Secrets.app` (release), or
-///   `<repo>/native/helper/bin/load-secrets-helper` (the dev build). Anything else is no installation.
+///   `BUNDLE/Contents/Helpers/locket-helper` with BUNDLE named `Locket.app` (release), or
+///   `<repo>/native/helper/bin/locket-helper` (the dev build). Anything else is no installation.
 /// - The release flavour (build.sh --release, `-D LS_RELEASE`: the helper scripts/build-app.mjs bundles) knows the
 ///   release layout only, so a copy of it placed in a `<x>/native/helper/bin/` is no installation; the dev flavour
 ///   (native/helper/bin) knows both.
@@ -26,8 +26,8 @@ enum Installation: Equatable {
     case release(bundle: String)
     case development(repo: String)
 
-    static let appName = "Load Secrets.app"
-    static let helperName = "load-secrets-helper"
+    static let appName = "Locket.app"
+    static let helperName = "locket-helper"
 
     #if LS_RELEASE
     static let flavor = "release"
@@ -54,7 +54,7 @@ enum Installation: Equatable {
 
     static func node(_ bundle: String) -> String { bundle + "/Contents/Helpers/node" }
     static func agentEntry(_ bundle: String) -> String { bundle + "/Contents/Resources/cli/dist/agent/main.js" }
-    static func appExecutable(_ bundle: String) -> String { bundle + "/Contents/MacOS/Load Secrets" }
+    static func appExecutable(_ bundle: String) -> String { bundle + "/Contents/MacOS/Locket" }
 
     // MARK: dev layout (§8.2)
 
@@ -62,13 +62,13 @@ enum Installation: Equatable {
     static func devAgentSource(_ repo: String) -> String { repo + "/src/agent/main.ts" }
     static func devLoader(_ repo: String) -> String { repo + "/node_modules/tsx/dist/loader.mjs" }
     static func devAppExecutable(_ repo: String) -> String {
-        repo + "/.tmp-dist/electron-dev/Load Secrets Dev.app/Contents/MacOS/Electron"
+        repo + "/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron"
     }
     static func devBuild(_ repo: String) -> String { repo + "/.tmp-dist/electron-dev/build" }
 
-    static let nodeIdentifier = "com.load-secrets.node"
-    static let appIdentifier = "com.load-secrets.app"
-    static let devAppIdentifier = "com.load-secrets.app.dev"
+    static let nodeIdentifier = "com.locket.node"
+    static let appIdentifier = "com.locket.app"
+    static let devAppIdentifier = "com.locket.app.dev"
 }
 
 enum CodeSigning {
@@ -191,7 +191,7 @@ enum CodeSigning {
         return SecStaticCodeCheckValidity(staticCode, staticFlags, requirement) == errSecSuccess
     }
 
-    /// `bundle` on disk is the app of TEAM (`com.load-secrets.app`) and valid under staticFlags.
+    /// `bundle` on disk is the app of TEAM (`com.locket.app`) and valid under staticFlags.
     static func bundleValid(_ bundle: String, team: String) -> Bool {
         var staticCode: SecStaticCode?
         guard let requirement = requirement(identifier: Installation.appIdentifier, team: team),

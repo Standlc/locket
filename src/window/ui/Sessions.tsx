@@ -53,7 +53,7 @@ export function Sessions({ grants, tokens, now, busy, onRevoke, onLock }: {
       )}
 
       <div className="section-header"><div className="row-actions"><h2 className="section-title">Agent tokens</h2><Badge variant="secondary">{tokens.length}</Badge></div></div>
-      {tokens.length === 0 ? <div className="session-empty"><p>No active agent tokens. An agent can request access with <code>secrets request</code>.</p></div> : (
+      {tokens.length === 0 ? <div className="session-empty"><p>No active agent tokens. An agent can request access with <code>locket request</code>.</p></div> : (
         <ul className="cards" data-testid="tokens">
           {tokens.map(t => (
             <li key={t.id} className="card session" data-token={t.id}>

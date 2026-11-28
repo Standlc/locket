@@ -1,7 +1,7 @@
 import AppKit
 
-// load-secrets-window: the `Load Secrets.app` host (ARCHITECTURE §15).
-//   [serve] [--home H]        the window. `secrets` launches it with `open -a … --args --home H`; a Dock or Spotlight
+// locket-window: the `Locket.app` host (ARCHITECTURE §15).
+//   [serve] [--home H]        the window. `locket` launches it with `open -a … --args --home H`; a Dock or Spotlight
 //                             launch has no arguments and uses the default home. Single instance per home.
 //   serve --home H --offscreen [--test-hooks] [--web W] [--snapshots D]
 //                             never on screen, never activates, canned answers for the native sheets (test.sh only)
@@ -31,15 +31,13 @@ default:
 
 if opts.isTestMode {
     guard let h = opts.home else { fail("test modes need --home") }
-    let real = HomePaths.realPath(h) ?? h
-    let def = HomePaths.realPath(HomePaths.defaultHome) ?? HomePaths.defaultHome
-    guard real != def else { fail("test modes are refused for the default home") }
+    guard !HomePaths(home: h).isDefault else { fail("test modes are refused for the default home") }
     if opts.mode == "serve" && !opts.offscreen { fail("--test-hooks and --web need --offscreen") }
 }
 if opts.inspectable && Bundle.main.bundleIdentifier?.hasSuffix(".dev") != true { fail("--inspectable is for the dev build only") }
 
 if let raw = opts.devURL {
-    guard Bundle.main.bundleIdentifier == "com.load-secrets.window.dev" else { fail("--dev-url is for the dev build only") }
+    guard Bundle.main.bundleIdentifier == "com.locket.window.dev" else { fail("--dev-url is for the dev build only") }
     guard opts.mode == "serve", opts.web == nil, DevelopmentOrigin(raw) != nil else {
         fail("--dev-url must be http://127.0.0.1:<port>/dev.html (serve only, without --web)")
     }
@@ -81,5 +79,5 @@ if opts.mode == "serve" {
     app.setActivationPolicy(.prohibited)
 }
 
-app.mainMenu = MainMenu.build(appName: "Load Secrets")
+app.mainMenu = MainMenu.build(appName: "Locket")
 withExtendedLifetime(keepAlive) { app.run() }
