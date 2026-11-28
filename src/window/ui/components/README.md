@@ -91,9 +91,10 @@ Whitespace-only values are preserved. Duplicate names in a file use the last val
 edited names block saving. Parsing uses the CLI's browser-safe `.env` parser with stricter file errors.
 No imported drafts are stored in logs, URLs or local storage. Old projects without a known local checkout fall back
 to the file picker's normal location; choosing a project folder or using the CLI from its repository records a hint.
-The app opens a native edit session once on launch. Later locks require an explicit Unlock action. The web page
-only receives session state; authentication material remains native. During system authentication an invisible
-focus guard blocks concurrent interaction without another visible approval modal.
+The app opens a native edit session on launch. The Electron app ends that session after one minute out of focus
+and prompts once when you return. If you cancel, choose Unlock to try again. Other locks require an explicit
+Unlock action. The web page only receives session state. Authentication material remains native. During system
+authentication an invisible focus guard blocks concurrent interaction without another visible approval modal.
 Add and Edit use `PasswordInput`, wrapping the same shadcn `Input` as other fields with `type="password"`
 and a Lucide eye toggle. Draft text stays in local React form state and crosses the bridge only on Save. Failed
 saves retain it; successful saves, dismissal and session loss clear it. File import is a narrow exception allowing

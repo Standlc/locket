@@ -91,12 +91,12 @@ describe('main', () => {
     expect(f.launched).toEqual([])
   })
 
-  it('--help starts with the same line; --version prints 0.4.0', async () => {
+  it('--help starts with the same line; --version prints 0.5.0', async () => {
     expect(await fake().run(['--help'])).toBe(0)
     expect(stdout().split('\n')[0]).toBe(HELP_FIRST_LINE)
     resetOutput()
     expect(await fake().run(['--version'])).toBe(0)
-    expect(stdout()).toBe('0.4.0\n')
+    expect(stdout()).toBe('0.5.0\n')
   })
 
   it('offers installation and restart in the app, including directions from an SSH session', async () => {
@@ -106,7 +106,7 @@ describe('main', () => {
     const terminal = { checkForUpdate, stderrIsTty: () => true }
     expect(await f.run(['--version'], terminal)).toBe(0)
     expect(checkForUpdate).toHaveBeenCalledWith(f.home)
-    expect(stdout()).toBe('0.4.0\n')
+    expect(stdout()).toBe('0.5.0\n')
     expect(stderr()).toBe('Locket 0.5.1 is available. Open the app (`locket window`) to install the update and restart Locket.\n')
     expect(f.launched).toEqual([])
     resetOutput()

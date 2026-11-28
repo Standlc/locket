@@ -7,7 +7,7 @@ ECDH behind the system Touch ID / password sheet, reads the kernel identity of t
 agent's socket, streams lock and sleep events and session-root exits, and writes the pasteboard for `get --copy`. It
 never sees the vault key: Node does all the symmetric crypto.
 
-Helper **0.4.0, protocol 2**. The normative contract is **ARCHITECTURE.md §12** (panels §12.3, peer §8.1 and §12.2);
+Helper **0.5.0, protocol 2**. The normative contract is **ARCHITECTURE.md §12** (panels §12.3, peer §8.1 and §12.2);
 the v1 basics (ECIES parameters, stdin/stdout rules) are docs/m2-design.md §2-§3. The TypeScript side is
 `src/native/helper.ts` (+ `src/native/peer.ts`); `test/fixtures/fake-helper.mjs` speaks the same wire format for
 tests. This file covers what those leave open, and how to build and test.
@@ -20,7 +20,7 @@ before writing. stderr carries diagnostics only (codes, never key material, valu
 
 | Subcommand | Request | Response |
 |---|---|---|
-| `version` | `{}` | `{type:'version', version:'0.4.0', protocol:2}` |
+| `version` | `{}` | `{type:'version', version:'0.5.0', protocol:2}` |
 | `available` | `{}` | `{type:'available', se, biometry:'touchID'\|'none'\|'other', gui}` (`gui`: on the console with the screen unlocked) |
 | `se-create` | `{}` | `{type:'se_key', key_blob, public_key}` (never prompts) |
 | `se-agree` | `{key_blob, peer_public_key, reason, panel, timeout_s?}` | `{type:'shared', shared_secret, decision}` \| `{type:'denied', why:'user'\|'cancelled'\|'timeout'}` \| error |
@@ -315,7 +315,7 @@ native/helper/test.sh            # or: test.sh path/to/locket-helper
 ```
 
 Non-interactive (ARCHITECTURE §18 "helper"): no window, no panel, no focus change, no prompt, no general pasteboard;
-every process it starts is killed. About 610 checks: `version` 0.4.0 / 2 and the embedded Info.plist; `available`;
+every process it starts is killed. About 610 checks: `version` 0.5.0 / 2 and the embedded Info.plist; `available`;
 `debug-session` and `debug-classify`; `se-create` (no prompt; `se_create_failed` while the screen is locked); ECIES byte compatibility with `node:crypto`;
 `watch` (ready, EOF, under node); `peer` on a node socket whose peer is the test script (identity, chain, links,
 launchd, markers matched and in order, the socket still flowing afterwards), a child client, a client gone before the

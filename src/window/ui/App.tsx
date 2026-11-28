@@ -286,7 +286,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
 
   useEffect(() => {
     if (!loaded || status?.vaultFormat !== 2 || !windowSession) return
-    // One prompt on launch. Cancellation and later locks leave an explicit Unlock action.
+    // The page prompts once on launch. The Electron host handles the return from an idle lock.
     if (windowSession.unlocked) initialUnlockAttempted.current = true
     else if (windowSession.available && !initialUnlockAttempted.current && !busyRef.current) {
       initialUnlockAttempted.current = true

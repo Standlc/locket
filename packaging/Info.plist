@@ -23,7 +23,7 @@
 		<string>1</string>
 	</dict>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.0</string>
+	<string>13.5</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 the locket authors. MIT License.</string>
 </dict>

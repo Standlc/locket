@@ -37,12 +37,12 @@ afterAll(async () => {
 }, T)
 
 describe('e2e (helper off)', () => {
-  it('without a terminal, bare locket prints the help, first line first; --version is 0.4.0', async () => {
+  it('without a terminal, bare locket prints the help, first line first; --version is 0.5.0', async () => {
     const help = await cli(w, [])
     expect(help.code).toBe(0)
     expect(help.stdout.split('\n')[0]).toBe('open the window: locket window')
     const v = await cli(w, ['--version'])
-    expect(v.stdout).toBe('0.4.0\n')
+    expect(v.stdout).toBe('0.5.0\n')
   }, T)
 
   it('setup: the passphrase twice on the tty, a 0600 vault, the agent started', async () => {

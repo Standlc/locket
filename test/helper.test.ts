@@ -1,6 +1,6 @@
 /**
  * src/native/helper.ts, helper protocol 2 (ARCHITECTURE §12), against the fake helper (test/fixtures/fake-helper,
- * every mode) and against the real one (native/helper/bin/locket-helper, 0.4.0 / protocol 2; skipped when not
+ * every mode) and against the real one (native/helper/bin/locket-helper, 0.5.0 / protocol 2; skipped when not
  * built). The real helper's `se-agree` is only ever refused by its launcher check (this test process is not the
  * agent) or given a bogus key blob it rejects before any UI; the panels and decisions are checked through its
  * `debug-decision` subcommand, which shares the panel's validation and decision code; `copy` only ever targets a
@@ -533,7 +533,7 @@ describe('Helper: a verified bundled helper is checked again before every spawn'
     expect(found).toBe(fs.realpathSync(bin))
     const h = new Helper(found!, { extraEnv: { FAKE_HELPER_LOG: logFile } })   // as the CLI's doctor builds it
     expect(h.pinned).toBe(true)
-    expect(await h.version()).toEqual({ type: 'version', version: '0.4.0', protocol: HELPER_PROTOCOL })
+    expect(await h.version()).toEqual({ type: 'version', version: '0.5.0', protocol: HELPER_PROTOCOL })
     expect(checks, 'an unchanged file is not verified again').toBe(1)
 
     passes = false
@@ -567,7 +567,7 @@ describe('Helper construction', () => {
 
 describe('Helper × fake helper: probes', () => {
   it('version', async () => {
-    expect(await fake().version()).toEqual({ type: 'version', version: '0.4.0', protocol: HELPER_PROTOCOL })
+    expect(await fake().version()).toEqual({ type: 'version', version: '0.5.0', protocol: HELPER_PROTOCOL })
   })
 
   it('available, with FAKE_HELPER_AVAILABLE overrides', async () => {
@@ -869,7 +869,7 @@ describe('Helper × fake helper: malformed answers are internal errors', () => {
     const o = (spec: Record<string, unknown>, opts: HelperOptions = {}) => fake({ FAKE_HELPER_OVERRIDES: JSON.stringify(spec) }, opts)
     expectFailure(await o({ version: 'crash' }).version(), 'internal')
     expectFailure(await o({ version: 'raw:{"type":"version","version":"","protocol":2}' }).version(), 'internal')
-    expectFailure(await o({ version: { type: 'version', version: '0.4.0', protocol: 1.5 } }).version(), 'internal')
+    expectFailure(await o({ version: { type: 'version', version: '0.5.0', protocol: 1.5 } }).version(), 'internal')
     expect(await o({ version: { type: 'version', version: '0.9.0', protocol: 3 } }).version()).toEqual({ type: 'version', version: '0.9.0', protocol: 3 })
     expectFailure(await o({ available: 'hang' }, { timeoutMs: 300 }).available(), 'internal')
     expectFailure(await o({ 'se-create': 'error:se_create_failed' }).seCreate(), 'se_create_failed')
@@ -1116,10 +1116,10 @@ describe.skipIf(!HAS_REAL_HELPER)('Helper × real helper', () => {
     await realDebug({ pasteboard, release: true }).catch(() => undefined)
   })
 
-  it('version: 0.4.0, protocol 2 (HELPER_PROTOCOL)', async () => {
+  it('version: 0.5.0, protocol 2 (HELPER_PROTOCOL)', async () => {
     const v = await real().version()
     if (v.type !== 'version') throw new Error(v.message)
-    expect(v).toEqual({ type: 'version', version: '0.4.0', protocol: HELPER_PROTOCOL })
+    expect(v).toEqual({ type: 'version', version: '0.5.0', protocol: HELPER_PROTOCOL })
     expect(HELPER_PROTOCOL).toBe(2)
   })
 

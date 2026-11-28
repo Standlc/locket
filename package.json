@@ -1,6 +1,6 @@
 {
   "name": "locket",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Locally encrypted secrets, injected into a process environment after Touch ID. macOS.",
   "type": "module",
   "license": "MIT",

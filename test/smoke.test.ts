@@ -36,9 +36,9 @@ function surface(cmd: Command, prefix = ''): string[] {
 }
 
 describe('smoke', () => {
-  it('versions: package 0.4.0, protocol 2, vault format 2', () => {
+  it('versions: package 0.5.0, protocol 2, vault format 2', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as { version: string; dependencies: Record<string, string>; devDependencies: Record<string, string> }
-    expect(pkg.version).toBe('0.4.0')
+    expect(pkg.version).toBe('0.5.0')
     expect(PROTOCOL_VERSION).toBe(2)
     expect(VAULT_FORMAT).toBe(2)
     expect(EXIT.token_invalid).toBe(7)

@@ -204,17 +204,17 @@ echo "# sha256 $(shasum -a 256 "$HELPER" | cut -d' ' -f1)"
 
 echo "# version / available"
 call version '{}'
-check "version 0.4.0, protocol 2" "keys(r) === 'type,version,protocol' && r.type === 'version' && r.version === '0.4.0' && r.protocol === 2"
+check "version 0.5.0, protocol 2" "keys(r) === 'type,version,protocol' && r.type === 'version' && r.version === '0.5.0' && r.protocol === 2"
 OUT="$("$HELPER" version </dev/null 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
 check "version with empty stdin" "r.type === 'version'"
 call available '{}'
 check "available shape" "keys(r) === 'type,se,biometry,gui' && r.type === 'available' && typeof r.se === 'boolean' && ['touchID','none','other'].includes(r.biometry) && typeof r.gui === 'boolean'"
 SE_AVAILABLE="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).se))' "$OUT")"
 LIVE_GUI="$(node -e 'process.stdout.write(String(JSON.parse(process.argv[1]).gui))' "$OUT")"
-if strings "$HELPER" | grep -A1 'CFBundleShortVersionString' | grep -q '<string>0.4.0</string>'; then
-  ok "the embedded Info.plist says 0.4.0"
+if strings "$HELPER" | grep -A1 'CFBundleShortVersionString' | grep -q '<string>0.5.0</string>'; then
+  ok "the embedded Info.plist says 0.5.0"
 else
-  not_ok "the embedded Info.plist says 0.4.0"
+  not_ok "the embedded Info.plist says 0.5.0"
 fi
 
 echo "# GUI session: a locked screen counts as no GUI (debug-session, the decision of available and se-agree)"
@@ -1883,7 +1883,7 @@ X86="$HERE/.build/x86_64/locket-helper"
 if [ "$HELPER" = "$HERE/bin/locket-helper" ] && [ -x "$X86" ] && [ "$(uname -m)" = arm64 ] && arch -x86_64 /usr/bin/true 2>/dev/null; then
   echo "# x86_64 build under Rosetta"
   OUT="$(printf '{}' | arch -x86_64 "$X86" version 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
-  check "x86_64 version" "r.type === 'version' && r.version === '0.4.0' && r.protocol === 2"
+  check "x86_64 version" "r.type === 'version' && r.version === '0.5.0' && r.protocol === 2"
   OUT="$(printf '{"private_key":"%s","peer_public_key":"%s"}' "$(node -e 'const o=Buffer.alloc(32);o[31]=1;process.stdout.write(o.toString("base64"))')" "$B65" | arch -x86_64 "$X86" test-agree 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"
   check "x86_64 test-agree (scalar 1 → X of peer)" "b(r.shared_secret).equals(b('$B65').subarray(1, 33))"
   OUT="$(python3 "$TMP/fd3.py" "$X86" pair "$TMP/x" 2>"$TMP/stderr")"; CODE=$?; ERR="$(cat "$TMP/stderr")"

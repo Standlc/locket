@@ -3,7 +3,7 @@ import Foundation
 
 enum HostInfo {
     /// Must equal Info.plist, both npm packages and the root package.json (build.sh refuses a mismatch).
-    static let version = "0.4.0"
+    static let version = "0.5.0"
     /// The agent's wire protocol (src/protocol.ts PROTOCOL_VERSION).
     static let protocolVersion = 2
     /// WindowShow / host-to-host messages on window.sock.

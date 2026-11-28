@@ -414,7 +414,7 @@ describe('verify-app.mjs: the app in the archives is a real directory, alone at 
 describe('packaging files', () => {
   it('Info.plist additions: macOS 13, a copyright, no ATS exceptions; LSEnvironment disables the compile cache', () => {
     const p = plist(path.resolve('packaging', 'Info.plist'))
-    expect(p).toEqual({ ElectronSquirrelPreventDowngrades: true, LSEnvironment: LS_ENVIRONMENT, LSMinimumSystemVersion: '13.0', NSHumanReadableCopyright: expect.stringContaining('MIT') })
+    expect(p).toEqual({ ElectronSquirrelPreventDowngrades: true, LSEnvironment: LS_ENVIRONMENT, LSMinimumSystemVersion: '13.5', NSHumanReadableCopyright: expect.stringContaining('MIT') })
     // Electron's own LSEnvironment, which extendInfo replaces, is kept; the helper's window rule allows exactly this.
     expect(LS_ENVIRONMENT).toEqual({ MallocNanoZone: '0', NODE_DISABLE_COMPILE_CACHE: '1' })
     expect(plist(path.resolve('node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'Info.plist'))['LSEnvironment']).toEqual({ MallocNanoZone: '0' })

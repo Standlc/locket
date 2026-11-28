@@ -12,7 +12,7 @@ so they never sit in `.env` files, shell exports or `ps`. It is built for workin
 - Output of `locket run` is **masked** (`[DB_URL]`) wherever an agent could read it.
 - A native Mac window shows the whole vault. Values and the passphrase only ever appear in native controls.
 
-Locket runs on macOS. The app includes the Node runtime for its `locket` command.
+Locket requires macOS Ventura 13.5 or later. The app includes the Node runtime for its `locket` command.
 
 ## Install
 
@@ -72,7 +72,8 @@ Authenticate once when the app opens. Click `+ Environment`, type `staging`, and
 **Save secret** saves it directly. Adding, editing,
 moving and deleting need no further authentication in the unlocked app. Reveal and Copy ask for Touch ID every time,
 directly in the system prompt. Reveal shows the value as inline text, with an ellipsis when it does not fit; click Hide to mask it again,
-or wait 5 seconds. Closing the app, locking the vault or Mac, or sleeping ends this edit session.
+or wait 5 seconds. After one minute out of focus, the app locks and asks for Touch ID when you return.
+If you cancel, click **Unlock** to try again. Closing the app, locking the vault or Mac, or sleeping also ends the edit session.
 `locket` with no arguments opens the window only on a terminal
 (scripts get the help); `locket window` opens it from anywhere.
 

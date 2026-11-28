@@ -116,7 +116,7 @@ export const INFO_PLIST = Object.freeze({
   CFBundleName: 'Locket',
   CFBundleIconFile: 'AppIcon.icns',
   ElectronSquirrelPreventDowngrades: true,
-  LSMinimumSystemVersion: '13.0',
+  LSMinimumSystemVersion: '13.5',
   LSApplicationCategoryType: 'public.app-category.developer-tools',
 })
 
