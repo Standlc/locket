@@ -1,81 +1,77 @@
-/**
- * Release builds check GitHub Releases at launch and every six hours. An explicitly configured Squirrel.Mac feed
- * takes precedence and installs updates signed with the same Developer ID.
- * On quit after a successful download handoff or a staged Squirrel update, stop the agent so the replacement
- * bundle starts its own version. Squirrel's Restart action also waits for this shutdown before quitAndInstall.
- */
-import { autoUpdater, dialog, shell } from 'electron'
-import type { BrowserWindow } from 'electron'
+/** Squirrel.Mac downloads and verifies the signed app before offering a restart. */
+import { autoUpdater } from 'electron'
 import type { AgentLink, BuildKind, Logger, UpdateOffer } from '../contracts.js'
-import { getAvailableUpdate, UPDATE_CHECK_INTERVAL_MS } from '../../updates.js'
+import { githubUpdateFeed, githubUpdateVersion, UPDATE_CHECK_INTERVAL_MS } from '../../updates.js'
 
 const SHUTDOWN_TIMEOUT_MS = 3_000
 
 export interface Updates {
-  /** Stop checking for releases and, after a download handoff or a staged update, stop the agent. */
+  /** A staged update can also install on ordinary quit. Lock the vault and stop the old agent first. */
   beforeQuit(): Promise<void>
 }
 
-const OFF: Updates = { beforeQuit: async () => undefined }
-
 export function startUpdates(o: {
-  build: BuildKind; feed: string; version: string; home: string; agent: AgentLink; log: Logger
-  window(): BrowserWindow | null
-  offer(update: UpdateOffer | null): void
+  build: BuildKind; feed: string; version: string; agent: AgentLink; log: Logger
+  offer(update: UpdateOffer): void
+  quitAfterCleanup(finish: () => void): Promise<void>
+  restartFailed(): void
 }): Updates {
-  if (o.build !== 'release') return OFF
-  let stopOnQuit = false
+  if (o.build !== 'release') return { beforeQuit: async () => undefined }
+  let checking = false
+  let staged = false
+  let closing = false
+  let restarting = false
   let stopped: Promise<void> | null = null
+
   const stopAgent = (): Promise<void> => stopped ??= (async () => {
     const timeout = new Promise<null>(resolve => setTimeout(() => resolve(null), SHUTDOWN_TIMEOUT_MS).unref())
     const r = await Promise.race([o.agent.send({ type: 'shutdown' }, SHUTDOWN_TIMEOUT_MS, { start: false }).catch(() => null), timeout])
     o.log.event('update_agent_shutdown', { ok: r !== null && r.ok })
   })()
-  if (o.feed === '') {
-    let closed = false
-    const check = async (): Promise<void> => {
-      const update = await getAvailableUpdate(o.version, o.home)
-      if (closed) return
-      o.offer(update === null ? null : {
-        version: update.version,
-        download: async () => {
-          await shell.openExternal(update.downloadUrl)
-          stopOnQuit = true
-          if (closed) await stopAgent()
-        },
-      })
+  const onError = (error: unknown): void => {
+    checking = false
+    o.log.event('update_error', { message: error instanceof Error ? error.message.slice(0, 200) : 'error' })
+    if (restarting) {
+      restarting = false
+      o.restartFailed()
     }
-    void check()
-    const timer = setInterval(() => { void check() }, UPDATE_CHECK_INTERVAL_MS).unref()
-    return { beforeQuit: async () => {
-      closed = true
-      clearInterval(timer)
-      if (stopOnQuit) await stopAgent()
-    } }
   }
-  autoUpdater.on('error', e => o.log.event('update_error', { message: e.message.slice(0, 200) }))
-  autoUpdater.on('update-downloaded', async () => {
-    stopOnQuit = true
+  autoUpdater.on('error', onError)
+  autoUpdater.on('update-not-available', () => { checking = false })
+  autoUpdater.on('update-downloaded', (_event, _notes, name, _date, url) => {
+    checking = false
+    staged = true
+    if (closing) {
+      void stopAgent()
+      return
+    }
     o.log.event('update_downloaded')
-    const win = o.window()
-    const box = { type: 'info' as const, message: 'A new version of Locket is ready.', detail: 'Restart to use it. The vault locks.', buttons: ['Restart', 'Later'], defaultId: 0, cancelId: 1 }
-    const r = win !== null && !win.isDestroyed() ? await dialog.showMessageBox(win, box) : await dialog.showMessageBox(box)
-    if (r.response !== 0) return
-    await stopAgent()
-    autoUpdater.quitAndInstall()
+    const version = githubUpdateVersion(url) ?? /^v?(\d+\.\d+\.\d+)$/.exec(name)?.[1] ?? ''
+    o.offer({ version, install: () => o.quitAfterCleanup(() => {
+      restarting = true
+      try { autoUpdater.quitAndInstall() } catch (error) { onError(error) }
+    }) })
   })
-  autoUpdater.setFeedURL({ url: o.feed })
+
   const check = (): void => {
+    if (closing || checking || staged) return
+    checking = true
     try {
       autoUpdater.checkForUpdates()
-    } catch (e) {
-      o.log.event('update_error', { message: e instanceof Error ? e.message.slice(0, 200) : 'error' })
+    } catch (error) {
+      onError(error)
     }
   }
-  check()
+  try {
+    autoUpdater.setFeedURL({ url: o.feed || githubUpdateFeed(o.version) })
+    check()
+  } catch (error) {
+    onError(error)
+  }
   const timer = setInterval(check, UPDATE_CHECK_INTERVAL_MS).unref()
   return { beforeQuit: async () => {
+    closing = true
     clearInterval(timer)
-    if (stopOnQuit) await stopAgent()
+    if (staged) await stopAgent()
   } }
 }

@@ -45,7 +45,7 @@ Every dialog and confirmation shows fresh operation errors in an inline destruct
 the full message, command hints and a dismiss button. Only the top modal shows feedback; Delete and Lock
 confirmations remain open on failure so the error stays in context and the action can be retried.
 `AppNotice` uses the shadcn Sonner wrapper in `ui/sonner.tsx` for page errors and release updates at the bottom right.
-An available update offers a Download button when the page has no active dialog or error.
+A staged update offers an **Update and restart** button when the page has no active dialog, operation, or error.
 Errors remain until dismissed or another action clears them. Toast publishing is deferred through a cancellable
 timer so React StrictMode cannot publish duplicate toasts.
 Use compact badges for metadata such as the default environment and shadcn tooltips for supporting explanations.

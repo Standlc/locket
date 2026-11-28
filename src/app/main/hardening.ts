@@ -4,7 +4,7 @@
  *
  * - Chromium's resolver maps every name and IP literal to "not found" except 127.0.0.1, the dev origin's host.
  *   main.ts sets HOST_RESOLVER_RULES before ready and disables DNS-over-HTTPS on ready (HOST_RESOLVER).
- *   The main process uses Node's HTTPS stack for GitHub release checks. The user's browser downloads the disk image.
+ *   Native update checks and signed ZIP downloads run through Squirrel.Mac, outside Chromium's network stack.
  *   Without the Chromium DNS restrictions, page scripts can send data in DNS queries using <link rel=dns-prefetch>
  *   or a WebRTC TURN server's name. Those queries bypass the proxy, CSP and webRequest.
  * - webPreferences: sandbox, contextIsolation, no Node anywhere (main frame, subframes, workers), no <webview>, no

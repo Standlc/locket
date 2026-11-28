@@ -99,20 +99,19 @@ describe('main', () => {
     expect(stdout()).toBe('0.4.0\n')
   })
 
-  it('offers the app update on stderr after an interactive command, with a usable download over SSH', async () => {
-    const release = { version: '0.5.1', downloadUrl: 'https://github.com/Standlc/locket/releases/download/v0.5.1/Locket-0.5.1-arm64.dmg' }
+  it('offers installation and restart in the app, including directions from an SSH session', async () => {
+    const release = { version: '0.5.1' }
     const checkForUpdate = vi.fn(async () => release)
     const f = fake({ stdinTty: true, stdoutTty: true })
     const terminal = { checkForUpdate, stderrIsTty: () => true }
     expect(await f.run(['--version'], terminal)).toBe(0)
     expect(checkForUpdate).toHaveBeenCalledWith(f.home)
     expect(stdout()).toBe('0.4.0\n')
-    expect(stderr()).toContain('Locket 0.5.1 is available. Open the app (`locket window`) to update')
-    expect(stderr()).toContain(release.downloadUrl)
+    expect(stderr()).toBe('Locket 0.5.1 is available. Open the app (`locket window`) to install the update and restart Locket.\n')
     expect(f.launched).toEqual([])
     resetOutput()
     expect(await f.run(['--version'], { ...terminal, gui: () => false })).toBe(0)
-    expect(stderr()).toContain(release.downloadUrl)
+    expect(stderr()).toBe('Locket 0.5.1 is available. Open Locket on your Mac to install the update and restart Locket.\n')
     resetOutput()
     expect(await f.run(['--version'], { ...terminal, checkForUpdate: async () => { throw Error('offline') } })).toBe(0)
     expect(stderr()).toBe('')

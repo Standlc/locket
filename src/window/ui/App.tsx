@@ -250,8 +250,8 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
   const dismissUpdate = useCallback((version: string) => {
     setUpdateVersion(current => current === version ? null : current)
   }, [])
-  const downloadUpdate = useCallback(async (version: string) => {
-    const reply = await bridge.call({ call: 'download_update', version })
+  const installUpdate = useCallback(async (version: string) => {
+    const reply = await bridge.call({ call: 'install_update', version })
     if (reply.ok) dismissUpdate(version)
     else setNotice(errorNotice(reply))
   }, [bridge, dismissUpdate])
@@ -492,7 +492,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       <main className="main" data-view={view.kind}>
         {agentDown !== null && showChrome && <AgentDown notice={agentDown} inline />}
         {main}
-        <AppNotice updateVersion={waiting ? null : updateVersion} onDownload={downloadUpdate} onDismissUpdate={dismissUpdate} />
+        <AppNotice updateVersion={waiting || busy ? null : updateVersion} onInstall={installUpdate} onDismissUpdate={dismissUpdate} />
       </main>
       {showChrome && newProjectOpen && (
         <NewProject

@@ -1201,7 +1201,7 @@ window_env() {
 LAUNCHD_J='"PATH=/usr/bin:/bin:/usr/sbin:/sbin","HOME=/Users/u","USER=u","LOGNAME=u","SHELL=/bin/zsh","TMPDIR=/var/folders/x/T/","SSH_AUTH_SOCK=/private/tmp/com.apple.launchd.x/Listeners","XPC_SERVICE_NAME=application.com.locket.app.1.2","XPC_FLAGS=0x0","__CFBundleIdentifier=com.locket.app","__CF_USER_TEXT_ENCODING=0x1F5:0x0:0x0","COMMAND_MODE=unix2003","JAVA_HOME=/x","MallocNanoZone=0"'
 window_env true "launchd's environment with the Info.plist's LSEnvironment" "[$LAUNCHD_J,\"NODE_DISABLE_COMPILE_CACHE=1\",$APPLE_J]"
 window_env true "launchd's environment without it (the dev app)" "[$LAUNCHD_J]"
-# NODE_EXTRA_CA_CERTS lets a managed Mac supply additional trusted CAs for the GitHub release check.
+# NODE_EXTRA_CA_CERTS lets a managed Mac supply additional trusted CAs for Node TLS.
 # The window permits this name with any value anywhere in the environment area.
 window_env true "NODE_EXTRA_CA_CERTS from launchd's environment, with LSEnvironment" "[$LAUNCHD_J,\"NODE_EXTRA_CA_CERTS=/Library/Corp/proxy-ca.pem\",\"NODE_DISABLE_COMPILE_CACHE=1\",$APPLE_J]"
 window_env true "NODE_EXTRA_CA_CERTS empty" "[$LAUNCHD_J,\"NODE_EXTRA_CA_CERTS=\"]"

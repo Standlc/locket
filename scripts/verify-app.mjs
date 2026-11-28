@@ -4,8 +4,8 @@
 //   node scripts/verify-app.mjs [APP] [--no-addon] [--dmg DMG] [--zip ZIP] [--run-as-node] [--live]
 //
 // APP defaults to .tmp-dist/app-release/<host arch>/Locket.app; DMG and ZIP to the build's archives next to it
-// (`Locket-<version>-<arch>.{dmg,zip}`, skipped loudly when absent). Headless checks (never a window, a prompt or
-// focus; nothing is opened, the dmg is attached -nobrowse -noautoopen at a temporary mount point):
+// (`Locket-<version>-<arch>.dmg` and `Locket-<version>-darwin-<arch>.zip`, skipped loudly when absent).
+// Headless checks (never a window, a prompt or focus; the dmg is attached -nobrowse -noautoopen at a temporary mount point):
 //   - codesign --verify --strict --deep; every Mach-O in the bundle is one of expectedCode's places with exactly its
 //     identifier, entitlements and the hardened runtime (Electron's code ad hoc excepted: build-app.mjs signs it without
 //     the runtime then, as a hardened ad hoc app cannot load its own framework), and all carry the same signer (one
@@ -115,6 +115,7 @@ export const INFO_PLIST = Object.freeze({
   CFBundleExecutable: 'Locket',
   CFBundleName: 'Locket',
   CFBundleIconFile: 'AppIcon.icns',
+  ElectronSquirrelPreventDowngrades: true,
   LSMinimumSystemVersion: '13.0',
   LSApplicationCategoryType: 'public.app-category.developer-tools',
 })
@@ -234,10 +235,18 @@ export class Checks {
   skip(what) { this.log(`skip ${what}`) }
 }
 
+/** The ZIP name identifies its platform and CPU to update.electronjs.org. */
+export function releaseArchivePaths(dir, version, arch) {
+  return {
+    dmg: path.join(dir, `Locket-${version}-${arch}.dmg`),
+    zip: path.join(dir, `Locket-${version}-darwin-${arch}.zip`),
+  }
+}
+
 /** The archives build-app.mjs writes next to `app`, those that exist (null otherwise). */
 export function archivesNextTo(app, version, arch) {
-  const base = path.join(path.dirname(app), `Locket-${version}-${arch}`)
-  return { dmg: fs.existsSync(`${base}.dmg`) ? `${base}.dmg` : null, zip: fs.existsSync(`${base}.zip`) ? `${base}.zip` : null }
+  const { dmg, zip } = releaseArchivePaths(path.dirname(app), version, arch)
+  return { dmg: fs.existsSync(dmg) ? dmg : null, zip: fs.existsSync(zip) ? zip : null }
 }
 
 /** What the top level of a mounted dmg or an extracted zip holds as built (archives() in build-app.mjs). */

@@ -2,15 +2,15 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { getAvailableUpdate, UPDATE_CHECK_INTERVAL_MS } from '../src/updates.js'
+import { getAvailableUpdate, githubUpdateFeed, githubUpdateVersion, UPDATE_CHECK_INTERVAL_MS } from '../src/updates.js'
 
 const mac = { platform: 'darwin', arch: 'arm64' } as const
-const uploaded = { name: 'Locket-0.10.0-arm64.dmg', state: 'uploaded' }
-const release = { tag_name: 'v0.10.0', draft: false, prerelease: false, assets: [uploaded] }
-const expected = {
-  version: '0.10.0',
-  downloadUrl: 'https://github.com/Standlc/locket/releases/download/v0.10.0/Locket-0.10.0-arm64.dmg',
+const release = {
+  name: 'November release',
+  notes: 'Changes in this release',
+  url: 'https://github.com/Standlc/locket/releases/download/v0.10.0/Locket-0.10.0-darwin-arm64.zip',
 }
+const expected = { version: '0.10.0' }
 let home: string
 
 beforeEach(async () => { home = await fs.mkdtemp(path.join(os.tmpdir(), 'locket-updates-')) })
@@ -20,48 +20,66 @@ afterEach(async () => {
 })
 
 describe('release checks', () => {
-  it('uses a matching uploaded DMG and compares installed versions even on cache hits', async () => {
-    const request = vi.fn(async () => Response.json({
-      ...release, assets: [{ ...uploaded, browser_download_url: 'https://other.invalid/file' }],
-    }))
-    for (const [installed, update] of [['0.9.0', expected], ['0.10.0', null], ['1.0.0', null]] as const) {
-      expect(await getAvailableUpdate(installed, home, { ...mac, request })).toEqual(update)
-    }
+  it('reads the public Squirrel feed and caches the version from the ZIP despite a free-form release title', async () => {
+    const request = vi.fn(async () => Response.json(release))
+    expect(await getAvailableUpdate('0.9.0', home, { ...mac, request })).toEqual(expected)
+    expect(await getAvailableUpdate('0.9.0', home, { ...mac, request })).toEqual(expected)
     expect(request).toHaveBeenCalledTimes(1)
-    expect(request).toHaveBeenCalledWith('https://api.github.com/repos/Standlc/locket/releases/latest',
+    expect(request).toHaveBeenCalledWith('https://update.electronjs.org/Standlc/locket/darwin-arm64/0.9.0',
       expect.objectContaining({ signal: expect.any(AbortSignal), redirect: 'error' }))
   })
 
-  it('preserves a tag without v and caches availability independently for Intel and Apple silicon', async () => {
-    const request = vi.fn(async () => Response.json({
-      ...release, tag_name: '0.10.0', assets: [{ ...uploaded, name: 'Locket-0.10.0-x64.dmg' }],
-    }))
+  it('binds a no-update response to the installed version and never offers an equal or older release', async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockImplementation(async () => Response.json(release))
+    const check = (installed: string) => getAvailableUpdate(installed, home, { ...mac, request })
+    expect(await check('1.0.0')).toBeNull()
+    expect(await check('1.0.0')).toBeNull()
+    expect(await check('0.9.0')).toEqual(expected)
+    expect(await check('0.10.0')).toBeNull()
+    expect(await check('1.0.0')).toBeNull()
+    expect(request).toHaveBeenCalledTimes(4)
+  })
+
+  it('accepts a plain tag and checks Intel and Apple silicon independently', async () => {
+    const intel = release.url.replace('/v0.10.0/', '/0.10.0/').replace('-arm64.zip', '-x64.zip')
+    const request = vi.fn(async () => Response.json({ ...release, url: intel }))
     expect(await getAvailableUpdate('0.9.0', home, { ...mac, request })).toBeNull()
-    expect(await getAvailableUpdate('0.9.0', home, { ...mac, arch: 'x64', request })).toEqual({
-      version: '0.10.0', downloadUrl: 'https://github.com/Standlc/locket/releases/download/0.10.0/Locket-0.10.0-x64.dmg',
-    })
+    expect(await getAvailableUpdate('0.9.0', home, { ...mac, arch: 'x64', request })).toEqual(expected)
+    expect(request).toHaveBeenLastCalledWith(githubUpdateFeed('0.9.0', 'x64'), expect.any(Object))
+  })
+
+  it('ignores cached disk image offers from older installations', async () => {
+    await fs.writeFile(path.join(home, 'update-arm64.json'), JSON.stringify({
+      expiresAt: Date.now() + UPDATE_CHECK_INTERVAL_MS, tag: 'v0.10.0',
+    }))
+    const request = vi.fn(async () => new Response(null, { status: 204 }))
+    expect(await getAvailableUpdate('0.9.0', home, { ...mac, request })).toBeNull()
+    expect(request).toHaveBeenCalledOnce()
   })
 
   it.each([
-    { ...release, draft: true }, { ...release, prerelease: true }, { ...release, tag_name: 'v0.10.0-rc.1' },
-    { ...release, tag_name: 'v0.10.0/elsewhere' }, { ...release, assets: [{ ...uploaded, state: 'starter' }] },
-    { ...release, assets: [] }, { message: 'No releases' },
-  ])('ignores unavailable or malformed releases (%#)', async response => {
-    const request = vi.fn(async () => Response.json(response))
-    expect(await getAvailableUpdate('0.9.0', home, { ...mac, request })).toBeNull()
+    release.url.replace('.zip', '.dmg'),
+    release.url.replace('github.com', 'example.test'),
+    release.url.replace('/locket/', '/another-project/'),
+    release.url.replace('v0.10.0/', 'v0.10.0-rc.1/'),
+    release.url.replace('Locket-0.10.0-', 'Locket-0.9.0-'),
+    githubUpdateFeed('0.9.0', mac.arch),
+  ])('does not extract an update version from %s', url => {
+    expect(githubUpdateVersion(url, mac.arch)).toBeNull()
   })
 
   it('refreshes after six hours and recovers from a corrupt cache', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
     const request = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({ ...release, assets: [] }))
-      .mockResolvedValueOnce(Response.json(release))
-      .mockResolvedValueOnce(Response.json(release))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockImplementation(async () => Response.json(release))
     const check = () => getAvailableUpdate('0.9.0', home, { ...mac, request })
     expect(await check()).toBeNull()
     clock.mockReturnValue(1_000 + UPDATE_CHECK_INTERVAL_MS)
     expect(await check()).toEqual(expected)
-    await fs.writeFile(path.join(home, 'update-arm64.json'), '{')
+    await fs.writeFile(path.join(home, 'update-squirrel-arm64.json'), '{')
     expect(await check()).toEqual(expected)
     expect(request).toHaveBeenCalledTimes(3)
   })

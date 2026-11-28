@@ -1,77 +1,115 @@
+import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { autoUpdater, shell } from 'electron'
-import type { UpdateOffer } from '../../src/app/contracts.js'
-import { startUpdates } from '../../src/app/main/updates.js'
-import { getAvailableUpdate, UPDATE_CHECK_INTERVAL_MS } from '../../src/updates.js'
+import { autoUpdater, type App } from 'electron'
+import { attachQuitHandlers } from '../../src/app/main/quit.js'
+import { startUpdates, type Updates } from '../../src/app/main/updates.js'
+import type { BuildKind, UpdateOffer } from '../../src/app/contracts.js'
+import { UPDATE_CHECK_INTERVAL_MS } from '../../src/updates.js'
 import { FakeAgent, FakeLog } from './fixtures/bridge-fakes.js'
 
-vi.mock('electron', () => ({
-  autoUpdater: { on: vi.fn(), setFeedURL: vi.fn(), checkForUpdates: vi.fn() },
-  dialog: {},
-  shell: { openExternal: vi.fn() },
-}))
-vi.mock('../../src/updates.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../../src/updates.js')>(),
-  getAvailableUpdate: vi.fn(),
-}))
-
-const options = () => ({
-  build: 'release' as const, version: '0.4.0', home: '/tmp/locket-updates-test', feed: '',
-  agent: new FakeAgent(), log: new FakeLog(), offer: vi.fn<(offer: UpdateOffer | null) => void>(), window: () => null,
+vi.mock('electron', async () => {
+  const { EventEmitter } = await import('node:events')
+  return { autoUpdater: Object.assign(new EventEmitter(), {
+    setFeedURL: vi.fn(), checkForUpdates: vi.fn(), quitAndInstall: vi.fn(),
+  }) }
 })
-const release = { version: '1.0.0', downloadUrl: 'https://example.test/Locket.dmg' }
 
-describe('desktop release checks', () => {
+function desktop(feed = '', build: BuildKind = 'release') {
+  const app = Object.assign(new EventEmitter(), { quit: vi.fn() })
+  const agent = new FakeAgent()
+  const log = new FakeLog()
+  const offer = vi.fn<(update: UpdateOffer) => void>()
+  const restartFailed = vi.fn()
+  let updates: Updates
+  const cleanup = vi.fn(async () => { await updates.beforeQuit() })
+  const quitAfterCleanup = attachQuitHandlers(app as unknown as App, cleanup)
+  updates = startUpdates({ feed, build, version: '0.5.0', agent, log, offer, restartFailed, quitAfterCleanup })
+  return { app, agent, log, offer, restartFailed, quitAfterCleanup, cleanup, updates }
+}
+
+function stage(name = 'Release title', url = `https://github.com/Standlc/locket/releases/download/v0.6.0/Locket-0.6.0-darwin-${process.arch}.zip`) {
+  autoUpdater.emit('update-downloaded', {}, '', name, new Date(), url)
+}
+
+describe('in-app updates', () => {
   beforeEach(() => { vi.useFakeTimers() })
-  afterEach(() => { vi.useRealTimers(); vi.clearAllMocks() })
+  afterEach(() => { autoUpdater.removeAllListeners(); vi.useRealTimers(); vi.resetAllMocks() })
 
-  it('offers releases on launch, withdraws obsolete offers and stops polling at quit', async () => {
-    const o = options()
-    vi.mocked(getAvailableUpdate).mockResolvedValueOnce(release).mockResolvedValue(null)
-    const updates = startUpdates(o)
-    expect(getAvailableUpdate).toHaveBeenCalledWith(o.version, o.home)
-    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS - 1)
-    expect(o.offer).toHaveBeenCalledExactlyOnceWith({ version: release.version, download: expect.any(Function) })
-    await vi.advanceTimersByTimeAsync(1)
-    expect(o.offer).toHaveBeenLastCalledWith(null)
-    expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled()
-    await updates.beforeQuit()
-    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS)
-    expect(getAvailableUpdate).toHaveBeenCalledTimes(2)
-    expect(o.agent.types()).toEqual([])
-  })
-
-  it.each([true, false])('stops the agent once on quit only after a successful browser handoff (success=%s)', async success => {
-    const o = options()
-    vi.mocked(getAvailableUpdate).mockResolvedValue(release)
-    const send = vi.spyOn(o.agent, 'send')
-    if (success) vi.mocked(shell.openExternal).mockResolvedValueOnce()
-    else vi.mocked(shell.openExternal).mockRejectedValueOnce(new Error('browser unavailable'))
-    const updates = startUpdates(o)
-    await vi.advanceTimersByTimeAsync(0)
-    const download = o.offer.mock.calls[0]?.[0]?.download
-    expect(download).toBeTypeOf('function')
-    if (success) await download!()
-    else await expect(download!()).rejects.toThrow('browser unavailable')
-    expect(shell.openExternal).toHaveBeenCalledWith(release.downloadUrl)
-    expect(send).not.toHaveBeenCalled()
-    await updates.beforeQuit()
-    await updates.beforeQuit()
-    if (success) expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'shutdown' }, 3000, { start: false })
-    else expect(send).not.toHaveBeenCalled()
-  })
-
-  it('preserves explicitly configured Squirrel feeds', () => {
-    const o = { ...options(), feed: 'https://example.test/feed' }
-    startUpdates(o)
-    expect(autoUpdater.setFeedURL).toHaveBeenCalledWith({ url: o.feed })
+  it('polls the architecture-specific feed and offers a restart only after Squirrel stages the app', async () => {
+    const d = desktop()
+    expect(autoUpdater.setFeedURL).toHaveBeenCalledWith({ url: `https://update.electronjs.org/Standlc/locket/darwin-${process.arch}/0.5.0` })
     expect(autoUpdater.checkForUpdates).toHaveBeenCalledOnce()
-    expect(getAvailableUpdate).not.toHaveBeenCalled()
+    autoUpdater.emit('update-available')
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS)
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledOnce()
+    expect(d.offer).not.toHaveBeenCalled()
+    stage()
+    expect(d.offer).toHaveBeenCalledExactlyOnceWith({ version: '0.6.0', install: expect.any(Function) })
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS)
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledOnce()
+    expect(d.agent.types()).toEqual([])
+    expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
   })
 
-  it.each(['dev', 'test'] as const)('skips checks for %s builds', build => {
-    startUpdates({ ...options(), build })
-    expect(getAvailableUpdate).not.toHaveBeenCalled()
+  it('quiesces the vault before handing restart to Squirrel, including concurrent ordinary quit events', async () => {
+    const d = desktop()
+    stage()
+    const lateQuit = { preventDefault: vi.fn() }
+    vi.mocked(autoUpdater.quitAndInstall).mockImplementation(() => {
+      expect(d.agent.types()).toEqual(['shutdown'])
+      d.app.emit('window-all-closed')
+      d.app.emit('before-quit', lateQuit)
+    })
+    const installing = d.offer.mock.calls[0]![0].install()
+    const earlyQuit = { preventDefault: vi.fn() }
+    d.app.emit('before-quit', earlyQuit)
+    await installing
+    expect(earlyQuit.preventDefault).toHaveBeenCalledOnce()
+    expect(lateQuit.preventDefault).not.toHaveBeenCalled()
+    expect(d.cleanup).toHaveBeenCalledOnce()
+    expect(autoUpdater.quitAndInstall).toHaveBeenCalledOnce()
+    expect(d.app.quit).not.toHaveBeenCalled()
+  })
+
+  it('quits normally if a staged offer was dismissed and stops checking', async () => {
+    const d = desktop()
+    stage()
+    d.app.emit('window-all-closed')
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS)
+    expect(d.agent.types()).toEqual(['shutdown'])
+    expect(d.app.quit).toHaveBeenCalledOnce()
+    expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledOnce()
+  })
+
+  it('recovers from a failed check and from no update without disrupting the app', async () => {
+    const d = desktop()
+    autoUpdater.emit('error', new Error('offline'))
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS)
+    autoUpdater.emit('update-not-available')
+    await vi.advanceTimersByTimeAsync(UPDATE_CHECK_INTERVAL_MS)
+    expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(3)
+    expect(d.offer).not.toHaveBeenCalled()
+    expect(d.restartFailed).not.toHaveBeenCalled()
+    await d.updates.beforeQuit()
+    expect(d.agent.types()).toEqual([])
+  })
+
+  it('offers unnamed custom-feed updates and reports a relaunch failure after window cleanup', async () => {
+    const d = desktop('https://example.test/feed')
+    expect(autoUpdater.setFeedURL).toHaveBeenCalledWith({ url: 'https://example.test/feed' })
+    stage('', 'https://example.test/signed.zip')
+    const offer = d.offer.mock.calls[0]![0]
+    expect(offer.version).toBe('')
+    await offer.install()
+    autoUpdater.emit('error', new Error('relaunch failed'))
+    expect(d.restartFailed).toHaveBeenCalledOnce()
+  })
+
+  it.each(['dev', 'test'] as const)('leaves %s builds offline', async build => {
+    const d = desktop('', build)
+    await d.updates.beforeQuit()
+    expect(autoUpdater.setFeedURL).not.toHaveBeenCalled()
     expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled()
   })
 })

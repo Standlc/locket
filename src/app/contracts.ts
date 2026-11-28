@@ -197,7 +197,7 @@ export interface WindowStateStore {
 
 export interface UpdateOffer {
   version: string
-  download(): Promise<void>
+  install(): Promise<void>
 }
 
 export interface BridgeApi {

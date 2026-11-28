@@ -442,8 +442,8 @@ export interface ImportEntry { name: string; value: string }
 /** UI → native, through the script message handler with reply named `locket` (WKScriptMessageHandlerWithReply). */
 export type BridgeCall =
   | { call: 'ready' }                                                   // reply: selection
-  /** Open the release download offered by the host. */
-  | { call: 'download_update'; version: string }
+  /** Install the staged release offered by the host and restart the app. */
+  | { call: 'install_update'; version: string }
   /** Native app authentication/status. No passphrase or reusable credential crosses this bridge. */
   | { call: 'window_session'; action: 'status' | 'unlock' }
   | { call: 'request'; body: WindowRequestBody }                        // reply: response (never needs_unlock)

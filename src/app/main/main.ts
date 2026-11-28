@@ -25,7 +25,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { app, clipboard, ipcMain, powerMonitor, protocol, session, systemPreferences } from 'electron'
+import { app, clipboard, dialog, ipcMain, powerMonitor, protocol, session, systemPreferences } from 'electron'
 import type { Logger } from '../contracts.js'
 import { APP_SCHEME } from '../contracts.js'
 import { pathsFor } from '../../paths.js'
@@ -42,6 +42,7 @@ import type { DevControls, HostServer } from './host.js'
 import { createLogger } from './log.js'
 import { installMenu } from './menu.js'
 import { presentConsentPanel, runPanel, startConsentPanel, tokenPanel } from './consent-panel.js'
+import { attachQuitHandlers } from './quit.js'
 import { Sheets } from './sheets.js'
 import { openWindowState } from './state.js'
 import { installTestHooks, recordingWriter } from './test-hooks.js'
@@ -50,7 +51,6 @@ import { startUpdates } from './updates.js'
 import type { Updates } from './updates.js'
 import { MAIN_PARTITION, MainWindow } from './window.js'
 
-const SHUTDOWN_BOUND_MS = 2_000
 const EXIT_USAGE = 64
 const EXIT_FAIL = 2
 
@@ -127,30 +127,8 @@ function start(): void {
 
   const build = __LS_BUILD__
   const isDefault = isDefaultHome(home)
-  let shutdown: Promise<void> | null = null
   let stopping: (() => Promise<void>) | null = null
-  const shutdownOnce = (): Promise<void> => {
-    shutdown ??= (async () => {
-      const bound = new Promise<void>(resolve => setTimeout(resolve, SHUTDOWN_BOUND_MS).unref())
-      await Promise.race([stopping?.().catch(() => undefined) ?? Promise.resolve(), bound])
-    })()
-    return shutdown
-  }
-  let quitting = false
-  app.on('before-quit', event => {
-    if (quitting) return
-    event.preventDefault()
-    void shutdownOnce().finally(() => {
-      quitting = true
-      app.quit()
-    })
-  })
-  app.on('window-all-closed', () => {
-    void shutdownOnce().finally(() => {
-      quitting = true
-      app.quit()
-    })
-  })
+  const quitAfterCleanup = attachQuitHandlers(app, () => stopping?.() ?? Promise.resolve())
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, () => app.quit())
   let mainWindow: MainWindow | null = null
   app.on('second-instance', () => mainWindow?.bringForward('second-instance', true))
@@ -208,9 +186,12 @@ function start(): void {
     }
     installMenu({ build, log, window: () => (main.win.isDestroyed() ? null : main.win) })
     updates = startUpdates({
-      build, feed: __LS_UPDATE_FEED__, version: __LS_VERSION__, home, agent, log,
-      window: () => (main.win.isDestroyed() ? null : main.win),
+      build, feed: __LS_UPDATE_FEED__, version: __LS_VERSION__, agent, log, quitAfterCleanup,
       offer: update => bridge.offerUpdate(update),
+      restartFailed: () => {
+        dialog.showErrorBox('Locket could not restart to update', 'Reopen Locket to try again.')
+        app.quit()
+      },
     })
 
     const endSession = (): void => bridge.endWindowSession()

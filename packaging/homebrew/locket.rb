@@ -17,6 +17,7 @@ cask "locket" do
   desc "Locally encrypted secrets, injected into a process environment after Touch ID"
   homepage "https://github.com/Standlc/locket"
 
+  auto_updates true
   depends_on macos: ">= :ventura"
 
   app "Locket.app"

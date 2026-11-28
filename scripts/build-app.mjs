@@ -56,8 +56,8 @@
 //     each binary's identifier and entitlements are stated here once, in order, and any code in an unexpected place
 //     stops the build (verify-app.mjs's table).
 //  6. @electron/notarize (notarytool, which also staples), then xcrun stapler validate.
-//  7. Locket-<version>-<arch>.zip (ditto -c -k --keepParent, for updates) and .dmg (hdiutil create -srcfolder,
-//     HFS+, UDZO: no Finder information on the files, so the app inside passes a strict validation; signed,
+//  7. Locket-<version>-darwin-<arch>.zip (ditto -c -k --keepParent, for updates) and Locket-<version>-<arch>.dmg
+//     (hdiutil create -srcfolder, HFS+, UDZO: no Finder information on the files, so the app inside passes a strict validation; signed,
 //     notarized and stapled with a real identity).
 //  8. SRC's scripts/verify-app.mjs on the app and both archives, then build-info.json.
 import { spawnSync } from 'node:child_process'
@@ -69,7 +69,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   ADDON_ID, APP_ID, APP_NAME, EXPECTED_FUSES, HELPER_ID, NODE_ID, NODE_VERSION, ROOT,
-  cdhashOf, electronSigningTargets, expectedCode, isMachO, readPlist, walk,
+  cdhashOf, electronSigningTargets, expectedCode, isMachO, readPlist, releaseArchivePaths, walk,
 } from './verify-app.mjs'
 
 /** SHA-256 of the official tarballs (https://nodejs.org/dist/v24.22.3/SHASUMS256.txt). */
@@ -460,8 +460,7 @@ async function notarizeAndStaple(src, target, profile) {
 /** Step 7: the zip and the dmg next to the app. */
 async function archives({ src, app, outDir, arch, identity, adHoc, profile }) {
   const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'))
-  const base = `Locket-${pkg.version}-${arch}`
-  const zip = path.join(outDir, `${base}.zip`)
+  const { zip, dmg } = releaseArchivePaths(outDir, pkg.version, arch)
   fs.rmSync(zip, { force: true })
   run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip])
   // The dmg's top level: exactly the app and the Applications link (verify-app.mjs ARCHIVE_ROOT).
@@ -470,7 +469,6 @@ async function archives({ src, app, outDir, arch, identity, adHoc, profile }) {
   fs.mkdirSync(dmgSrc)
   run('/usr/bin/ditto', [app, path.join(dmgSrc, APP_NAME)])
   fs.symlinkSync('/Applications', path.join(dmgSrc, 'Applications'))
-  const dmg = path.join(outDir, `${base}.dmg`)
   fs.rmSync(dmg, { force: true })
   // Not makehybrid: its HFS side gives every file a com.apple.FinderInfo, which strict validation refuses.
   run('/usr/bin/hdiutil', ['create', '-quiet', '-srcfolder', dmgSrc, '-volname', 'Locket', '-fs', 'HFS+', '-format', 'UDZO', dmg])

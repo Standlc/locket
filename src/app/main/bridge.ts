@@ -75,12 +75,12 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
 const KNOWN_CALLS: ReadonlySet<string> = new Set([
   'hello', 'ready', 'window_session', 'request', 'reveal', 'copy', 'copy_name', 'reveal_edit_value', 'edit_entry', 'set_value',
-  'choose_folder', 'choose_import_file', 'import_values', 'setup', 'remember_selection', 'download_update',
+  'choose_folder', 'choose_import_file', 'import_values', 'setup', 'remember_selection', 'install_update',
 ])
 
-/** Calls that also need the page to have said `ready` (as in 0.4): the value-bearing ones and copy_name. */
+/** These operations need the current document to have said `ready`. */
 const NEED_READY: ReadonlySet<string> = new Set([
-  'copy_name', 'reveal', 'reveal_edit_value', 'edit_entry', 'set_value', 'choose_import_file', 'import_values', 'download_update',
+  'copy_name', 'reveal', 'reveal_edit_value', 'edit_entry', 'set_value', 'choose_import_file', 'import_values', 'install_update',
 ])
 
 type Reply = Json
@@ -122,6 +122,7 @@ export class Bridge implements BridgeApi {
   private documentId: string | null = null
   private pageReady = false
   private update: UpdateOffer | null = null
+  private installingUpdate = false
   private closed = false
   private selection: WindowSelection = { kind: 'last' }
   private sessionAvailable = false
@@ -284,11 +285,8 @@ export class Bridge implements BridgeApi {
         // A page loaded while an approval waits (a reload, a renderer crash) blocks again until it ends.
         if (this.approval.busy) this.push({ event: 'approval', state: 'waiting' })
         return okReply({ selection: this.resolvedSelection() })
-      case 'download_update':
-        if (this.update === null || own(b, 'version') !== this.update.version) {
-          return this.refuse('invalid', 'This update is no longer available.', call)
-        }
-        return this.update.download().then(() => okReply(), () => errorReply('internal', 'The update download could not be opened.'))
+      case 'install_update':
+        return this.installUpdate(own(b, 'version'))
       case 'window_session':
         return this.windowSession(sessionAction(b))
       case 'request':
@@ -416,6 +414,23 @@ export class Bridge implements BridgeApi {
   }
 
   // ---------------------------------------------------------------------------------------------- calls
+
+  private async installUpdate(version: unknown): Promise<Reply> {
+    const update = this.update
+    if (update === null || version !== update.version) return this.refuse('invalid', 'This update is no longer available.', 'install_update')
+    if (this.installingUpdate) return cancelledReply()
+    if (this.busy()) return errorReply('invalid_request', 'Finish the current request before restarting Locket.')
+    this.installingUpdate = true
+    try {
+      await update.install()
+      if (this.update?.version === version) this.offerUpdate(null)
+      return okReply()
+    } catch {
+      return errorReply('internal', 'Locket could not install the update. Try again.')
+    } finally {
+      this.installingUpdate = false
+    }
+  }
 
   private async request(body: Json): Promise<Reply> {
     const type = body['type'] as string
