@@ -189,8 +189,7 @@ function start(): void {
     let updates: Updates | null = null
     stopping = async () => {
       sheets.closeAll()
-      await bridge.shutdown()
-      await updates?.beforeQuit()
+      await Promise.all([bridge.shutdown(), updates?.beforeQuit()])
       await host?.close()
     }
     main.win.once('closed', () => sheets.closeAll())
@@ -208,7 +207,11 @@ function start(): void {
       exitNow(EXIT_FAIL, 'error', { message: e instanceof Error ? e.message : 'window.sock' })
     }
     installMenu({ build, log, window: () => (main.win.isDestroyed() ? null : main.win) })
-    updates = startUpdates({ build, feed: __LS_UPDATE_FEED__, agent, log, window: () => (main.win.isDestroyed() ? null : main.win) })
+    updates = startUpdates({
+      build, feed: __LS_UPDATE_FEED__, version: __LS_VERSION__, home, agent, log,
+      window: () => (main.win.isDestroyed() ? null : main.win),
+      offer: update => bridge.offerUpdate(update),
+    })
 
     const endSession = (): void => bridge.endWindowSession()
     powerMonitor.on('lock-screen', endSession)

@@ -100,10 +100,11 @@ this user). `test-agree` and `se-create` need no check.
 complete argv is `[exe]` plus optionally `--home ABS` and a `-psn_` serial (release), or exactly `[exe,
 <repo>/.tmp-dist/electron-dev/build, --home ABS]` plus optionally `--dev-url http://127.0.0.1:PORT/dev.html` (dev);
 every other argument (each Chromium and Node switch) fails. Its initial environment is readable whole and has no
-`NODE_*`, `ELECTRON_*` or `DYLD_*` variable anywhere (but the Info.plist's `NODE_DISABLE_COMPILE_CACHE=1`, and
-`NODE_EXTRA_CA_CERTS`, which managed Macs set in launchd's environment and which only adds CA certificates to a TLS
-the main process never uses): Electron's main process is node, and NODE_COMPILE_CACHE would run other bytecode in the
-genuine app. The running process (by audit token) satisfies the TEAM
+`NODE_*`, `ELECTRON_*` or `DYLD_*` variable anywhere except the Info.plist's `NODE_DISABLE_COMPILE_CACHE=1` and
+`NODE_EXTRA_CA_CERTS`. Managed Macs can set the latter in launchd's environment to extend Node's trusted CAs.
+The main process uses Node TLS to check the fixed GitHub release endpoint. It constructs the download URL from
+the repository and validated version tag, then opens it in the user's browser. The environment rule rejects
+`NODE_COMPILE_CACHE` because it could replace the app's bytecode. The running process (by audit token) satisfies the TEAM
 requirement for its identifier with CS_VALID, CS_RUNTIME, not CS_DEBUGGED and entitlements exactly allow-jit, its
 bundle passes a strict static validation with every sealed resource (13-23 ms on the packaged app), and its process
 tuple and path are the same before and after. Without TEAM nothing is attested, with one dev-only exception

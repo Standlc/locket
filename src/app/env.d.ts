@@ -5,5 +5,5 @@
 declare const __LS_BUILD__: 'release' | 'dev' | 'test'
 /** package.json version. */
 declare const __LS_VERSION__: string
-/** The update feed URL (docs/electron-app.md §9.2, §12.1); '' turns updates off. */
+/** Optional Squirrel.Mac feed URL. An empty value selects GitHub Releases. */
 declare const __LS_UPDATE_FEED__: string

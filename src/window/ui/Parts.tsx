@@ -93,14 +93,51 @@ function ErrorToast({ notice, onClose }: { notice: Notice; onClose: () => void }
       if (id !== undefined) toast.dismiss(id)
     }
   }, [notice, toasterId])
-  return <Toaster id={toasterId}
-    visibleToasts={1} duration={Infinity} closeButton containerAriaLabel="Errors"
+  return <AppToaster id={toasterId} label="Errors" />
+}
+
+function AppToaster({ id, label }: { id: string; label: string }): React.JSX.Element {
+  return <Toaster id={id}
+    visibleToasts={1} duration={Infinity} closeButton containerAriaLabel={label}
     offset={16} mobileOffset={16} toastOptions={{ closeButtonAriaLabel: 'Dismiss' }} />
 }
 
-export function AppNotice(): React.JSX.Element | null {
+interface UpdateToastProps {
+  version: string
+  onDownload(version: string): Promise<void>
+  onDismissUpdate(version: string): void
+}
+
+function UpdateToast({ version, onDownload, onDismissUpdate }: UpdateToastProps): React.JSX.Element {
+  const toasterId = useId()
+  useEffect(() => {
+    let id: string | number | undefined
+    const timer = setTimeout(() => {
+      id = toast(`Locket ${version} is available`, {
+        toasterId, duration: Infinity,
+        description: 'To install, quit Locket and drag the app from the disk image into Applications.',
+        action: { label: 'Download', onClick: event => {
+          event.preventDefault()
+          void onDownload(version)
+        } },
+        onDismiss: () => onDismissUpdate(version),
+      })
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+      if (id !== undefined) toast.dismiss(id)
+    }
+  }, [version, toasterId, onDownload, onDismissUpdate])
+  return <AppToaster id={toasterId} label="App updates" />
+}
+
+export function AppNotice({ updateVersion, onDownload, onDismissUpdate }: Omit<UpdateToastProps, 'version'> & { updateVersion: string | null }): React.JSX.Element | null {
   const { notice, onDismiss, activeDialog } = useContext(FeedbackContext)
-  return activeDialog === null ? <NoticeBar notice={notice} onClose={onDismiss} /> : null
+  if (activeDialog !== null) return null
+  if (updateVersion !== null && notice?.tone !== 'error') {
+    return <UpdateToast version={updateVersion} onDownload={onDownload} onDismissUpdate={onDismissUpdate} />
+  }
+  return <NoticeBar notice={notice} onClose={onDismiss} />
 }
 
 function DialogFeedback(): React.JSX.Element | null {

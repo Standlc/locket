@@ -1,38 +1,61 @@
 /**
- * Updates (docs/electron-app.md §9.2): Electron's autoUpdater (Squirrel.Mac, which installs only an update signed with
- * the same Developer ID) on __LS_UPDATE_FEED__. Release builds only; an empty feed (every build for now, §12.1) turns
- * it off entirely.
- *
- * - Checked at start and every 6 hours. A downloaded update is offered; Restart sends the agent `shutdown` (bounded,
- *   so the vault locks and a new CLI never talks to an old agent) and then quitAndInstall. If the user waits, the
- *   update applies at the next launch, so the same shutdown runs before the app quits (beforeQuit).
+ * Release builds check GitHub Releases at launch and every six hours. An explicitly configured Squirrel.Mac feed
+ * takes precedence and installs updates signed with the same Developer ID.
+ * On quit after a successful download handoff or a staged Squirrel update, stop the agent so the replacement
+ * bundle starts its own version. Squirrel's Restart action also waits for this shutdown before quitAndInstall.
  */
-import { autoUpdater, dialog } from 'electron'
+import { autoUpdater, dialog, shell } from 'electron'
 import type { BrowserWindow } from 'electron'
-import type { AgentLink, BuildKind, Logger } from '../contracts.js'
+import type { AgentLink, BuildKind, Logger, UpdateOffer } from '../contracts.js'
+import { getAvailableUpdate, UPDATE_CHECK_INTERVAL_MS } from '../../updates.js'
 
-const CHECK_EVERY_MS = 6 * 60 * 60 * 1000
 const SHUTDOWN_TIMEOUT_MS = 3_000
 
 export interface Updates {
-  /** Before the app quits: stop the agent when an update is waiting. Never throws. */
+  /** Stop checking for releases and, after a download handoff or a staged update, stop the agent. */
   beforeQuit(): Promise<void>
 }
 
 const OFF: Updates = { beforeQuit: async () => undefined }
 
-export function startUpdates(o: { build: BuildKind; feed: string; agent: AgentLink; log: Logger; window(): BrowserWindow | null }): Updates {
-  if (o.build !== 'release' || o.feed === '') return OFF
-  let downloaded = false
+export function startUpdates(o: {
+  build: BuildKind; feed: string; version: string; home: string; agent: AgentLink; log: Logger
+  window(): BrowserWindow | null
+  offer(update: UpdateOffer | null): void
+}): Updates {
+  if (o.build !== 'release') return OFF
+  let stopOnQuit = false
   let stopped: Promise<void> | null = null
   const stopAgent = (): Promise<void> => stopped ??= (async () => {
     const timeout = new Promise<null>(resolve => setTimeout(() => resolve(null), SHUTDOWN_TIMEOUT_MS).unref())
     const r = await Promise.race([o.agent.send({ type: 'shutdown' }, SHUTDOWN_TIMEOUT_MS, { start: false }).catch(() => null), timeout])
     o.log.event('update_agent_shutdown', { ok: r !== null && r.ok })
   })()
+  if (o.feed === '') {
+    let closed = false
+    const check = async (): Promise<void> => {
+      const update = await getAvailableUpdate(o.version, o.home)
+      if (closed) return
+      o.offer(update === null ? null : {
+        version: update.version,
+        download: async () => {
+          await shell.openExternal(update.downloadUrl)
+          stopOnQuit = true
+          if (closed) await stopAgent()
+        },
+      })
+    }
+    void check()
+    const timer = setInterval(() => { void check() }, UPDATE_CHECK_INTERVAL_MS).unref()
+    return { beforeQuit: async () => {
+      closed = true
+      clearInterval(timer)
+      if (stopOnQuit) await stopAgent()
+    } }
+  }
   autoUpdater.on('error', e => o.log.event('update_error', { message: e.message.slice(0, 200) }))
   autoUpdater.on('update-downloaded', async () => {
-    downloaded = true
+    stopOnQuit = true
     o.log.event('update_downloaded')
     const win = o.window()
     const box = { type: 'info' as const, message: 'A new version of Locket is ready.', detail: 'Restart to use it. The vault locks.', buttons: ['Restart', 'Later'], defaultId: 0, cancelId: 1 }
@@ -50,6 +73,9 @@ export function startUpdates(o: { build: BuildKind; feed: string; agent: AgentLi
     }
   }
   check()
-  setInterval(check, CHECK_EVERY_MS).unref()
-  return { beforeQuit: async () => { if (downloaded) await stopAgent() } }
+  const timer = setInterval(check, UPDATE_CHECK_INTERVAL_MS).unref()
+  return { beforeQuit: async () => {
+    clearInterval(timer)
+    if (stopOnQuit) await stopAgent()
+  } }
 }

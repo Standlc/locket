@@ -408,11 +408,12 @@ describe('packaging files', () => {
       .toContain('static let disableCompileCache = "NODE_DISABLE_COMPILE_CACHE=1"')
   })
 
-  it('the cask: the app, the locket binary inside it, auto_updates, macOS 13+, no zap of the vault', () => {
+  it('the cask installs the release DMG and bundled CLI, supports brew upgrade and preserves the vault', () => {
     const cask = fs.readFileSync(path.resolve('packaging', 'homebrew', 'locket.rb'), 'utf8')
     expect(cask).toMatch(/^\s*app "Locket\.app"$/m)
     expect(cask).toMatch(/^\s*binary "#\{appdir\}\/Locket\.app\/Contents\/Resources\/bin\/locket"$/m)
-    expect(cask).toMatch(/^\s*auto_updates true$/m)
+    expect(cask).toContain('url "https://github.com/Standlc/locket/releases/download/v#{version}/Locket-#{version}-#{arch}.dmg"')
+    expect(cask).not.toMatch(/^\s*auto_updates true$/m)
     expect(cask).toMatch(/^\s*depends_on macos: ">= :ventura"$/m)
     expect(cask).not.toMatch(/^\s*zap /m)
   })

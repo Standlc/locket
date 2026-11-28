@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IpcMain, WebContents } from 'electron'
 import { pathsFor } from '../../src/paths.js'
 import { Bridge, type BridgeDeps } from '../../src/app/main/bridge.js'
@@ -176,6 +176,34 @@ describe('who may call', () => {
     }
     expect(t.agent.sent).toHaveLength(0)
     expect(t.log.lines.join('\n')).not.toContain('../x')
+  })
+})
+
+describe('release download', () => {
+  it('replays the offer on ready and opens only the version offered by the host', async () => {
+    const t = make()
+    const open = vi.fn(async () => {})
+    t.bridge.offerUpdate({ version: '0.5.0', download: open })
+    expect(t.events()).toEqual([])
+    await t.load()
+    const available = { event: 'update', version: '0.5.0' }
+    t.bridge.offerUpdate({ version: '0.5.0', download: open })
+    expect(t.events()).toEqual([available])
+    await t.load()
+    expect(t.events()).toEqual([available, available])
+    expect(await t.call({ call: 'download_update', version: '0.4.0' })).toMatchObject({ ok: false })
+    expect(open).not.toHaveBeenCalled()
+    expect(await t.call({ call: 'download_update', version: '0.5.0', url: 'file:///somewhere' })).toEqual({ ok: true })
+    expect(open.mock.calls).toEqual([[]])
+    const newer = vi.fn(async () => { throw new Error('opening failed') })
+    t.bridge.offerUpdate({ version: '1.0.0', download: newer })
+    expect(t.events().at(-1)).toEqual({ event: 'update', version: '1.0.0' })
+    expect(await t.call({ call: 'download_update', version: '1.0.0' })).toMatchObject({ ok: false, error: { message: 'The update download could not be opened.' } })
+    t.bridge.offerUpdate(null)
+    expect(t.events().at(-1)).toEqual({ event: 'update', version: null })
+    expect(await t.call({ call: 'download_update', version: '1.0.0' })).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
+    expect(newer).toHaveBeenCalledOnce()
+    expect(t.agent.sent).toHaveLength(0)
   })
 })
 

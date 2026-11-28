@@ -332,7 +332,7 @@ async function fetchNode(arch, out) {
 }
 
 /** Step 1 (CLI half) and the production node_modules: a self-contained Resources/cli, compiled from `src`. */
-function stageCli(src, cli) {
+function stageCli(src, cli, githubReleaseUpdates) {
   const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'))
   fs.rmSync(cli, { recursive: true, force: true })
   fs.mkdirSync(cli, { recursive: true })
@@ -343,8 +343,8 @@ function stageCli(src, cli) {
   fs.rmSync(path.join(cli, 'package-lock.json'))
   fs.rmSync(path.join(cli, 'node_modules', '.package-lock.json'), { force: true })
   fs.rmSync(path.join(cli, 'node_modules', '.bin'), { recursive: true, force: true })
-  // What the CLI reads at run time: the version (readVersion) and ESM for dist/.
-  fs.writeFileSync(path.join(cli, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version, private: true, type: 'module', license: pkg.license }, null, 2) + '\n')
+  // The packaged CLI shares the app's version and release channel, wherever the user installs the bundle.
+  fs.writeFileSync(path.join(cli, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version, githubReleaseUpdates, private: true, type: 'module', license: pkg.license }, null, 2) + '\n')
   for (const e of walk(cli)) {
     if (e.kind === 'link' || e.kind === 'other') throw new Fail(`Resources/cli/${e.rel}: a link or special file`)
     if (e.kind === 'file' && (e.rel.endsWith('.node') || isMachO(e.abs))) throw new Fail(`Resources/cli/${e.rel}: a native module; the CLI must be JavaScript only`)
@@ -523,12 +523,13 @@ export async function buildApp(o) {
     log(`TEAM ${team ?? 'none (ad hoc)'}`)
 
     const results = []
+    const githubReleaseUpdates = o.updateFeed === ''
     for (const arch of o.archs) {
       const stage = path.join(TMP, 'app-build', arch)
       fs.rmSync(stage, { recursive: true, force: true })
       fs.mkdirSync(stage, { recursive: true })
       // 1. The CLI and the app code.
-      stageCli(src, path.join(stage, 'cli'))
+      stageCli(src, path.join(stage, 'cli'), githubReleaseUpdates)
       const appCode = await buildAppCode({ mode: 'release', out: path.join(stage, 'app-code'), updateFeed: o.updateFeed })
       // 4, 5.
       const built = await packageApp({ src, electronVersion, arch, stage, appCode, team, helperDir, identity: o.identity, noAddon: o.noAddon })
@@ -548,7 +549,7 @@ export async function buildApp(o) {
       }
       // 7, 8.
       const files = await archives({ src, app, outDir, arch, identity: o.identity, adHoc: o.adHoc, profile })
-      const failed = await verifyApp(app, { noAddon: o.noAddon, archives: files })
+      const failed = await verifyApp(app, { noAddon: o.noAddon, archives: files, githubReleaseUpdates })
       if (failed > 0) throw new Fail(`verify-app: ${failed} check(s) failed for ${arch}`)
       const info = buildInfo({ state, o, team, arch, version, electronVersion, lockfile, cdhash: cdhashOf(app), files, notarized })
       fs.writeFileSync(path.join(outDir, 'build-info.json'), JSON.stringify(info, null, 2) + '\n')

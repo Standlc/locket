@@ -27,6 +27,7 @@ import type { Request, Response } from '../protocol.js'
 import type { VaultFile } from '../types.js'
 import { SecretsError, exitCodeFor, EXIT } from '../types.js'
 import { ui } from '../ui.js'
+import { getAvailableUpdate, type AvailableUpdate } from '../updates.js'
 import { AgentClient, guiSession } from '../agent/client.js'
 import type { ClientOptions } from '../agent/client.js'
 import type { CliContext } from './context.js'
@@ -67,6 +68,8 @@ export interface CliDeps {
   stdinIsTty: () => boolean
   /** process.stdout is a terminal (bare `locket` opens the window only then; `get --reveal` appends a newline). */
   stdoutIsTty: () => boolean
+  stderrIsTty: () => boolean
+  checkForUpdate: (home: string) => Promise<AvailableUpdate | null>
   copyToClipboard: (value: Buffer, clearAfterSeconds: number) => Promise<ClipboardMethod | void>
   runWithSecrets: typeof runWithSecrets
   passThrough: typeof passThrough
@@ -100,14 +103,16 @@ class CliExit {
   constructor(public readonly code: number) {}
 }
 
-function readVersion(): string {
+function readPackage(): { version: string; githubReleaseUpdates: boolean } {
   try {
-    const pkg = createRequire(import.meta.url)('../../package.json') as { version?: unknown }
-    return typeof pkg.version === 'string' ? pkg.version : '0.0.0'
+    const pkg = createRequire(import.meta.url)('../../package.json') as { version?: unknown; githubReleaseUpdates?: unknown }
+    if (typeof pkg.version === 'string') return { version: pkg.version, githubReleaseUpdates: pkg.githubReleaseUpdates === true }
   } catch {
-    return '0.0.0'
+    // A missing package has neither a known version nor a release channel.
   }
+  return { version: '0.0.0', githubReleaseUpdates: false }
 }
+const pkg = readPackage()
 
 /** Children currently supervised by `run` (spawn or pass-through): an EPIPE must not end the parent under them. */
 let supervising = 0
@@ -141,6 +146,8 @@ function defaultDeps(tail: string[] | null): CliDeps {
     hasTty,
     stdinIsTty: () => process.stdin.isTTY === true,
     stdoutIsTty: () => process.stdout.isTTY === true,
+    stderrIsTty: () => process.stderr.isTTY === true,
+    checkForUpdate: async home => pkg.githubReleaseUpdates ? getAvailableUpdate(pkg.version, home) : null,
     copyToClipboard: (value, seconds) => copyToClipboard(value, seconds),
     runWithSecrets: supervised(runWithSecrets),
     passThrough: supervised(passThrough),
@@ -178,7 +185,7 @@ export function createProgram(deps: CliDeps): Command {
   program
     .name('locket')
     .description('Development secrets in a locally encrypted vault, per project and environment, injected into one process. Values never travel on argv.')
-    .version(readVersion(), '-V, --version', 'print the version')
+    .version(pkg.version, '-V, --version', 'print the version')
     .exitOverride()
     .configureOutput({
       writeOut: s => { process.stdout.write(s) },
@@ -208,17 +215,31 @@ export async function run(argv: string[], overrides: Partial<CliDeps> = {}): Pro
   const { head, tail } = splitRunArgv(argv)
   const deps: CliDeps = { ...defaultDeps(tail), ...overrides }
   const program = createProgram(deps)
+  const quiet = head[0] === 'run' && (head.includes('-q') || head.includes('--quiet'))
+  const interactive = deps.stdinIsTty() && deps.stdoutIsTty() && deps.stderrIsTty()
+  // Start the bounded check alongside the command. Print only once its output and prompts have finished.
+  const update = interactive && !quiet && deps.nestedEnv() === null
+    ? deps.checkForUpdate(deps.home()).catch(() => null)
+    : null
+  let code: number = EXIT.ok
   try {
     if (head.length === 0) {
-      if (deps.stdoutIsTty()) return await bareSecrets(deps)
-      program.outputHelp()
-      return EXIT.ok
+      if (deps.stdoutIsTty()) code = await bareSecrets(deps)
+      else program.outputHelp()
+    } else {
+      await program.parseAsync(head, { from: 'user' })
     }
-    await program.parseAsync(head, { from: 'user' })
-    return EXIT.ok
   } catch (e) {
-    return exitCodeForError(e)
+    code = exitCodeForError(e)
   }
+  if (code === EXIT.ok && update !== null) {
+    const release = await update
+    if (release !== null) {
+      const app = deps.gui() ? 'Open the app (`locket window`)' : 'Open Locket on your Mac'
+      ui.info(`Locket ${release.version} is available. ${app} to update, or download ${release.downloadUrl}`)
+    }
+  }
+  return code
 }
 
 function exitCodeForError(e: unknown): number {

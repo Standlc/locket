@@ -90,6 +90,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
   const [waiting, setWaiting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [updateVersion, setUpdateVersion] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [windowSession, setWindowSession] = useState<WindowSessionState | null>(null)
   const initialUnlockAttempted = useRef(false)
@@ -192,6 +193,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
   useEffect(() => {
     const off = bridge.subscribe((e: BridgeEvent) => {
       if (e.event === 'select') setPendingSel(e.selection)
+      else if (e.event === 'update') setUpdateVersion(e.version)
       else if (e.event === 'approval') setWaiting(e.state === 'waiting')
       else if (e.event === 'window_session') {
         epoch.current++
@@ -244,6 +246,15 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
   }, [view.kind, refresh])
 
   // ---------------------------------------------------------------------------------------------- operations
+
+  const dismissUpdate = useCallback((version: string) => {
+    setUpdateVersion(current => current === version ? null : current)
+  }, [])
+  const downloadUpdate = useCallback(async (version: string) => {
+    const reply = await bridge.call({ call: 'download_update', version })
+    if (reply.ok) dismissUpdate(version)
+    else setNotice(errorNotice(reply))
+  }, [bridge, dismissUpdate])
 
   /** One operation at a time; every reply is followed by a refresh. */
   const act = useCallback(async (call: BridgeCall): Promise<BridgeReply | null> => {
@@ -481,7 +492,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       <main className="main" data-view={view.kind}>
         {agentDown !== null && showChrome && <AgentDown notice={agentDown} inline />}
         {main}
-        <AppNotice />
+        <AppNotice updateVersion={waiting ? null : updateVersion} onDownload={downloadUpdate} onDismissUpdate={dismissUpdate} />
       </main>
       {showChrome && newProjectOpen && (
         <NewProject

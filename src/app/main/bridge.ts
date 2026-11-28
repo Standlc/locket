@@ -32,7 +32,7 @@ import { vaultHomeLocations } from '../../paths.js'
 import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContents, WebFrameMain } from 'electron'
 import type {
   AgentFailure, AgentLink, AgentResult, ApprovalUi, BridgeApi, BuildKind, Logger, Presenter, StatePaths, WindowSelection,
-  WindowStateStore,
+  WindowStateStore, UpdateOffer,
 } from '../contracts.js'
 import { APP_HOST, APP_ORIGIN, APP_SCHEME, IPC, parseDevUrl } from '../contracts.js'
 import type { BridgeEvent, ImportFile } from '../../protocol.js'
@@ -75,12 +75,12 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
 const KNOWN_CALLS: ReadonlySet<string> = new Set([
   'hello', 'ready', 'window_session', 'request', 'reveal', 'copy', 'copy_name', 'reveal_edit_value', 'edit_entry', 'set_value',
-  'choose_folder', 'choose_import_file', 'import_values', 'setup', 'remember_selection',
+  'choose_folder', 'choose_import_file', 'import_values', 'setup', 'remember_selection', 'download_update',
 ])
 
 /** Calls that also need the page to have said `ready` (as in 0.4): the value-bearing ones and copy_name. */
 const NEED_READY: ReadonlySet<string> = new Set([
-  'copy_name', 'reveal', 'reveal_edit_value', 'edit_entry', 'set_value', 'choose_import_file', 'import_values',
+  'copy_name', 'reveal', 'reveal_edit_value', 'edit_entry', 'set_value', 'choose_import_file', 'import_values', 'download_update',
 ])
 
 type Reply = Json
@@ -121,6 +121,7 @@ export class Bridge implements BridgeApi {
   private ipc: IpcMain | null = null
   private documentId: string | null = null
   private pageReady = false
+  private update: UpdateOffer | null = null
   private closed = false
   private selection: WindowSelection = { kind: 'last' }
   private sessionAvailable = false
@@ -154,6 +155,12 @@ export class Bridge implements BridgeApi {
     this.ipc = ipc
     ipc.on(IPC.hello, this.onHello)
     ipc.handle(IPC.call, this.onCall)
+  }
+
+  offerUpdate(update: UpdateOffer | null): void {
+    const changed = this.update?.version !== update?.version
+    this.update = update
+    if (changed) this.push({ event: 'update', version: update?.version ?? null })
   }
 
   /** A WindowShow arrived: the page gets a `select` event now, or the selection with its `ready`. */
@@ -273,9 +280,15 @@ export class Bridge implements BridgeApi {
     switch (call) {
       case 'ready':
         this.pageReady = true
+        if (this.update !== null) this.push({ event: 'update', version: this.update.version })
         // A page loaded while an approval waits (a reload, a renderer crash) blocks again until it ends.
         if (this.approval.busy) this.push({ event: 'approval', state: 'waiting' })
         return okReply({ selection: this.resolvedSelection() })
+      case 'download_update':
+        if (this.update === null || own(b, 'version') !== this.update.version) {
+          return this.refuse('invalid', 'This update is no longer available.', call)
+        }
+        return this.update.download().then(() => okReply(), () => errorReply('internal', 'The update download could not be opened.'))
       case 'window_session':
         return this.windowSession(sessionAction(b))
       case 'request':

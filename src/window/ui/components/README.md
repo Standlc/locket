@@ -44,7 +44,8 @@ use short action titles and show the complete secret name in a wrapping descript
 Every dialog and confirmation shows fresh operation errors in an inline destructive shadcn `Alert`, including
 the full message, command hints and a dismiss button. Only the top modal shows feedback; Delete and Lock
 confirmations remain open on failure so the error stays in context and the action can be retried.
-`NoticeBar` uses the shadcn Sonner wrapper in `ui/sonner.tsx` only for page errors, at the bottom right.
+`AppNotice` uses the shadcn Sonner wrapper in `ui/sonner.tsx` for page errors and release updates at the bottom right.
+An available update offers a Download button when the page has no active dialog or error.
 Errors remain until dismissed or another action clears them. Toast publishing is deferred through a cancellable
 timer so React StrictMode cannot publish duplicate toasts.
 Use compact badges for metadata such as the default environment and shadcn tooltips for supporting explanations.

@@ -326,7 +326,7 @@ export function verifyArchives(c, app, { dmg, zip }, team) {
 }
 
 /** The headless checks. Returns the number of failures. */
-export async function verifyApp(app, { runAsNode = false, noAddon = false, archives = {} } = {}) {
+export async function verifyApp(app, { runAsNode = false, noAddon = false, archives = {}, githubReleaseUpdates } = {}) {
   const c = new Checks()
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
   console.log(`# ${app}`)
@@ -428,6 +428,9 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
   c.check(native.length === 0, 'Resources/cli holds no native module, no Mach-O and no link', native.map(e => e.rel).slice(0, 5).join(' '))
   const cliPkg = JSON.parse(fs.readFileSync(path.join(cli, 'package.json'), 'utf8'))
   c.check(cliPkg.type === 'module' && cliPkg.version === pkg.version, 'Resources/cli/package.json: type module, the version')
+  c.check(typeof cliPkg.githubReleaseUpdates === 'boolean' &&
+    (githubReleaseUpdates === undefined || cliPkg.githubReleaseUpdates === githubReleaseUpdates),
+    'Resources/cli/package.json: CLI release channel matches the build')
   const compiled = compiledTeam(fs.readFileSync(path.join(cli, 'dist', 'native', 'signing.js'), 'utf8'))
   c.check(compiled !== undefined && compiled === team, `the CLI's TEAM is the app's Team ID (${team ?? 'none: ad hoc, so no bundled helper is trusted'})`, `signing.js has ${compiled}`)
 

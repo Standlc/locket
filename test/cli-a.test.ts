@@ -3,7 +3,7 @@
  * run and request, through run(argv) with fakes for everything outside (test/helpers/cli.ts) and the real send() over a
  * fake agent client. Golden outputs on a fake TTY (hasTty true, confirm answers scripted) and without one.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { run, splitRunArgv } from '../src/cli/main.js'
 import { clock, count, table, timeLeft, truncate, when } from '../src/cli/format.js'
@@ -97,6 +97,35 @@ describe('main', () => {
     resetOutput()
     expect(await fake().run(['--version'])).toBe(0)
     expect(stdout()).toBe('0.4.0\n')
+  })
+
+  it('offers the app update on stderr after an interactive command, with a usable download over SSH', async () => {
+    const release = { version: '0.5.1', downloadUrl: 'https://github.com/Standlc/locket/releases/download/v0.5.1/Locket-0.5.1-arm64.dmg' }
+    const checkForUpdate = vi.fn(async () => release)
+    const f = fake({ stdinTty: true, stdoutTty: true })
+    const terminal = { checkForUpdate, stderrIsTty: () => true }
+    expect(await f.run(['--version'], terminal)).toBe(0)
+    expect(checkForUpdate).toHaveBeenCalledWith(f.home)
+    expect(stdout()).toBe('0.4.0\n')
+    expect(stderr()).toContain('Locket 0.5.1 is available. Open the app (`locket window`) to update')
+    expect(stderr()).toContain(release.downloadUrl)
+    expect(f.launched).toEqual([])
+    resetOutput()
+    expect(await f.run(['--version'], { ...terminal, gui: () => false })).toBe(0)
+    expect(stderr()).toContain(release.downloadUrl)
+    resetOutput()
+    expect(await f.run(['--version'], { ...terminal, checkForUpdate: async () => { throw Error('offline') } })).toBe(0)
+    expect(stderr()).toBe('')
+  })
+
+  it('skips update checks when a stream is redirected', async () => {
+    const checkForUpdate = vi.fn(async () => null)
+    const f = fake({ stdinTty: true, stdoutTty: true })
+    const terminal = { checkForUpdate, stderrIsTty: () => true }
+    for (const stream of ['stdinIsTty', 'stdoutIsTty', 'stderrIsTty']) {
+      expect(await f.run(['--version'], { ...terminal, [stream]: () => false })).toBe(0)
+    }
+    expect(checkForUpdate).not.toHaveBeenCalled()
   })
 
   it('the tui command is gone (unknown command, exit 2)', async () => {
@@ -595,6 +624,18 @@ describe('run', () => {
     type: 'run', project: { id: 'p-api', name: 'api' }, env: 'staging', environment: { name: 'staging', inject_as: 'APP_ENV' },
     values: [{ name: 'DB_URL', kind: 'value', value: Buffer.from('postgres://s').toString('base64') }],
     missing: [{ name: 'X', has: ['prod'] }], outcome: 'prompt', agent: null, ...over,
+  })
+
+  it('skips update checks for a quiet run and treats flags after -- as child arguments', async () => {
+    const checkForUpdate = vi.fn(async () => null)
+    const f = fake({ stdinTty: true, stdoutTty: true, respond: () => runRes() })
+    const terminal = { checkForUpdate, stderrIsTty: () => true }
+    for (const flag of ['-q', '--quiet']) {
+      expect(await f.run(['run', flag, '--', 'npm', 'test'], terminal)).toBe(0)
+    }
+    expect(checkForUpdate).not.toHaveBeenCalled()
+    expect(await f.run(['run', '--', 'npm', 'test', '-q'], terminal)).toBe(0)
+    expect(checkForUpdate).toHaveBeenCalledOnce()
   })
 
   it('sends run with the command, then runWithSecrets with masking on, the agent flag and the outcome', async () => {

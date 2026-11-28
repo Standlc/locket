@@ -3,11 +3,8 @@
 #
 # Placeholders, filled per release from .tmp-dist/app-release/<arch>/ (scripts/build-app.mjs):
 #   version      package.json's version
-#   sha256       `shasum -a 256 "Locket-<version>-<arch>.zip"` for arm64 and x64 (the notarized, stapled zip)
-#   url          where the release zips are published (open decision, §12.1: GitHub Releases or our own hosting)
-#
-# auto_updates: the app updates itself (Squirrel.Mac, §9.2), so `brew upgrade` leaves it alone and the `locket` link
-# into the bundle survives every update.
+#   sha256       `shasum -a 256 "Locket-<version>-<arch>.dmg"` for each signed and notarized disk image
+#   url          adjust the tag if publishing without the leading v
 cask "locket" do
   arch arm: "arm64", intel: "x64"
 
@@ -15,12 +12,11 @@ cask "locket" do
   sha256 arm:   "0000000000000000000000000000000000000000000000000000000000000000",
          intel: "0000000000000000000000000000000000000000000000000000000000000000"
 
-  url "https://example.invalid/locket/#{version}/Locket-#{version}-#{arch}.zip"
+  url "https://github.com/Standlc/locket/releases/download/v#{version}/Locket-#{version}-#{arch}.dmg"
   name "Locket"
   desc "Locally encrypted secrets, injected into a process environment after Touch ID"
-  homepage "https://example.invalid/locket"
+  homepage "https://github.com/Standlc/locket"
 
-  auto_updates true
   depends_on macos: ">= :ventura"
 
   app "Locket.app"
