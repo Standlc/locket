@@ -7,6 +7,8 @@
 //       keyboard focus. false when the selector does not exist, NSApp is not running or this is not the main thread.
 //   activate(): boolean
 //       -[NSApplication activate] (macOS 14+), else activateIgnoringOtherApps:YES (0.4's behaviour on macOS 13).
+//   otherInstancesRunning(): boolean | null
+//       Whether another process from this installed bundle must quit before Squirrel.Mac can replace it.
 //   onScreensSleep(callback: () => void): boolean
 //       Calls `callback` (no arguments, through the event loop: a thread-safe function that never keeps it alive) on
 //       each NSWorkspaceScreensDidSleepNotification. Once per process: false for a second call or off the main thread.
@@ -77,6 +79,26 @@ static napi_value Activate(napi_env env, napi_callback_info info) {
   return boolean(env, true);
 }
 
+static napi_value OtherInstancesRunning(napi_env env, napi_callback_info info) {
+  (void)info;
+  napi_value unknown = NULL;
+  napi_get_null(env, &unknown);
+  if (runningApp() == nil) return unknown;
+  NSRunningApplication *current = NSRunningApplication.currentApplication;
+  NSURL *bundleURL = current.bundleURL.URLByStandardizingPath;
+  if (current.bundleIdentifier == nil || bundleURL == nil) return unknown;
+
+  // Match ShipIt's SQRLTerminationListener. This also counts standalone Locket approval panels.
+  NSArray<NSRunningApplication *> *apps = [NSRunningApplication runningApplicationsWithBundleIdentifier:current.bundleIdentifier];
+  BOOL foundSelf = NO;
+  for (NSRunningApplication *app in apps) {
+    if (app.terminated || ![app.bundleURL.URLByStandardizingPath isEqual:bundleURL]) continue;
+    if (app.processIdentifier != current.processIdentifier) return boolean(env, true);
+    foundSelf = YES;
+  }
+  return foundSelf ? boolean(env, false) : unknown;
+}
+
 static void CallSleep(napi_env env, napi_value callback, void *context, void *data) {
   (void)context;
   (void)data;
@@ -131,6 +153,7 @@ NAPI_MODULE_INIT(/* napi_env env, napi_value exports */) {
   napi_property_descriptor props[] = {
     {"yieldActivation", NULL, YieldActivation, NULL, NULL, NULL, napi_enumerable, NULL},
     {"activate", NULL, Activate, NULL, NULL, NULL, napi_enumerable, NULL},
+    {"otherInstancesRunning", NULL, OtherInstancesRunning, NULL, NULL, NULL, napi_enumerable, NULL},
     {"onScreensSleep", NULL, OnScreensSleep, NULL, NULL, NULL, napi_enumerable, NULL},
   };
   if (napi_define_properties(env, exports, sizeof props / sizeof props[0], props) != napi_ok) return NULL;

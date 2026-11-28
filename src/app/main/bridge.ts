@@ -32,9 +32,9 @@ import { defaultVaultHome } from '../../paths.js'
 import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContents, WebFrameMain } from 'electron'
 import type {
   AgentFailure, AgentLink, AgentResult, ApprovalUi, BridgeApi, BuildKind, Logger, Presenter, StatePaths, WindowSelection,
-  WindowStateStore,
+  WindowStateStore, UpdateOffer,
 } from '../contracts.js'
-import { APP_HOST, APP_ORIGIN, APP_SCHEME, IPC, parseDevUrl } from '../contracts.js'
+import { APP_HOST, APP_ORIGIN, APP_SCHEME, IPC, UpdateRestartError, parseDevUrl } from '../contracts.js'
 import type { BridgeEvent, ImportFile } from '../../protocol.js'
 import { APPROVAL_TIMEOUT_MS, Approval, type Outcome } from './approval.js'
 import { POLL_TIMEOUT_MS } from './agent.js'
@@ -77,12 +77,12 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
 const KNOWN_CALLS: ReadonlySet<string> = new Set([
   'hello', 'ready', 'window_session', 'request', 'reveal', 'copy', 'copy_name', 'reveal_edit_value', 'edit_entry', 'set_value',
-  'choose_folder', 'choose_import_file', 'import_values', 'setup', 'remember_selection',
+  'choose_folder', 'choose_import_file', 'import_values', 'setup', 'remember_selection', 'install_update',
 ])
 
-/** Calls that also need the page to have said `ready` (as in 0.4): the value-bearing ones and copy_name. */
+/** These operations need the current document to have said `ready`. */
 const NEED_READY: ReadonlySet<string> = new Set([
-  'copy_name', 'reveal', 'reveal_edit_value', 'edit_entry', 'set_value', 'choose_import_file', 'import_values',
+  'copy_name', 'reveal', 'reveal_edit_value', 'edit_entry', 'set_value', 'choose_import_file', 'import_values', 'install_update',
 ])
 
 type Reply = Json
@@ -124,6 +124,8 @@ export class Bridge implements BridgeApi {
   private ipc: IpcMain | null = null
   private documentId: string | null = null
   private pageReady = false
+  private update: UpdateOffer | null = null
+  private installingUpdate = false
   private closed = false
   private selection: WindowSelection = { kind: 'last' }
   private sessionAvailable = false
@@ -157,6 +159,11 @@ export class Bridge implements BridgeApi {
     this.ipc = ipc
     ipc.on(IPC.hello, this.onHello)
     ipc.handle(IPC.call, this.onCall)
+  }
+
+  offerUpdate(update: UpdateOffer | null): void {
+    this.update = update
+    this.push({ event: 'update', version: update?.version ?? null })
   }
 
   /** A WindowShow arrived: the page gets a `select` event now, or the selection with its `ready`. */
@@ -280,9 +287,12 @@ export class Bridge implements BridgeApi {
     switch (call) {
       case 'ready':
         this.pageReady = true
+        if (this.update !== null) this.push({ event: 'update', version: this.update.version })
         // A page loaded while an approval waits (a reload, a renderer crash) blocks again until it ends.
         if (this.approval.busy) this.push({ event: 'approval', state: 'waiting' })
         return okReply({ selection: this.resolvedSelection() })
+      case 'install_update':
+        return this.installUpdate(own(b, 'version'))
       case 'window_session':
         return this.windowSession(sessionAction(b))
       case 'request':
@@ -425,6 +435,23 @@ export class Bridge implements BridgeApi {
   }
 
   // ---------------------------------------------------------------------------------------------- calls
+
+  private async installUpdate(version: unknown): Promise<Reply> {
+    const update = this.update
+    if (update === null || version !== update.version) return this.refuse('invalid', 'This update is no longer available.', 'install_update')
+    if (this.installingUpdate) return cancelledReply()
+    if (this.busy()) return errorReply('invalid_request', 'Finish the current request before restarting Locket.')
+    this.installingUpdate = true
+    try {
+      await update.install()
+      if (this.update?.version === version) this.offerUpdate(null)
+      return okReply()
+    } catch (error) {
+      return errorReply('internal', error instanceof UpdateRestartError ? error.message : 'Locket could not install the update. Try again.')
+    } finally {
+      this.installingUpdate = false
+    }
+  }
 
   private async request(body: Json): Promise<Reply> {
     const type = body['type'] as string

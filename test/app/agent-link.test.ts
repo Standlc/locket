@@ -9,6 +9,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { pathsFor } from '../../src/paths.js'
+import { startAgent } from '../../src/agent/server.js'
 import { createAgentLink, spawnDetached, type AgentLinkOptions } from '../../src/app/main/agent.js'
 import { agentEnvironment, decide, decideDev, decideRelease, devEntries, devRepoOf, loaderPath } from '../../src/app/main/agent-start.js'
 import { FakeLog, FakeState, type Json } from './fixtures/bridge-fakes.js'
@@ -152,6 +153,69 @@ function devRepo(): { repo: string; exe: string; entry: string; ts: string; load
   }
   return { repo, exe, entry: e.js[0] as string, ts: e.ts, loader: e.loader }
 }
+
+describe('agent shutdown for a staged update', () => {
+  it('waits for a real isolated agent to finish closing', async () => {
+    const agent = await startAgent({ home: dir, helper: null })
+    try {
+      expect(await link(dir).link.stopForUpdate(3_000)).toBe(true)
+      await agent.closed
+      expect(fs.existsSync(pathsFor(dir).pidFile)).toBe(false)
+      expect(fs.existsSync(pathsFor(dir).socket)).toBe(false)
+    } finally {
+      await agent.close()
+    }
+  })
+
+  it('requires a valid acknowledgement, a closed socket and a retired pid before allowing relaunch', async () => {
+    const paths = pathsFor(dir)
+    const { link: l } = link(dir)
+    let mode: 'reject' | 'ack' | 'stop' = 'reject'
+    const server = await listen(paths.socket, (req, conn) => {
+      if (req['type'] !== 'shutdown') { reply(conn, { type: 'status' }); return }
+      reply(conn, mode === 'reject' ? { type: 'error', code: 'denied' } : { type: 'ok' })
+      if (mode === 'stop') server.close()
+    })
+    expect(await l.stopForUpdate(500)).toBe(false)
+    expect(await l.send({ type: 'status' })).toMatchObject({ ok: true })
+    mode = 'ack'
+    expect(await l.stopForUpdate(100)).toBe(false)
+    mode = 'stop'
+    fs.writeFileSync(paths.pidFile, String(process.pid))
+    expect(await l.stopForUpdate(100)).toBe(false)
+    fs.unlinkSync(paths.pidFile)
+    expect(await l.stopForUpdate(500)).toBe(true)
+    expect(await l.send({ type: 'status' })).toMatchObject({ ok: false })
+  })
+
+  it('stops an agent already starting and suppresses subsequent poll-driven starts', async () => {
+    const r = devRepo()
+    const paths = pathsFor(dir)
+    const { link: l, state, spawn } = link(dir, { execPath: r.exe, timing: { retryMs: 10 } })
+    state.state = { lastProjectId: null, agentCommand: [process.execPath, r.entry] }
+    const spawned = Promise.withResolvers<void>()
+    spawn.mockImplementation(() => { spawned.resolve(); return 4242 })
+    const poll = l.send({ type: 'status' })
+    await spawned.promise
+    const stopping = l.stopForUpdate(2_000)
+    const requests: unknown[] = []
+    const server = await listen(paths.socket, (req, conn) => {
+      requests.push(req['type'])
+      reply(conn, { type: 'ok' })
+      server.close()
+    })
+    expect(await stopping).toBe(true)
+    expect(await poll).toMatchObject({ ok: false })
+    expect(requests).toEqual(['shutdown'])
+    expect(await l.send({ type: 'status' })).toMatchObject({ ok: false })
+    expect(spawn).toHaveBeenCalledOnce()
+  })
+
+  it('does not interpret an unprobeable socket as proof that the agent is absent', async () => {
+    const { link: l } = link(dir + '/' + 'x'.repeat(110))
+    expect(await l.stopForUpdate(100)).toBe(false)
+  })
+})
 
 describe('starting the agent', () => {
   it('runs the saved dev command through the spawner, with the allow-listed environment, then sends again', async () => {

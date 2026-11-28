@@ -195,6 +195,14 @@ export interface WindowStateStore {
 // ---------------------------------------------------------------------------
 // The bridge (0.4 Bridge.swift, Validate.swift). Implemented by bridge.ts; driven by main.ts and host.ts.
 
+export interface UpdateOffer {
+  version: string
+  install(): Promise<void>
+}
+
+/** Only fixed, user-facing restart refusals should be exposed to the renderer. */
+export class UpdateRestartError extends Error {}
+
 export interface BridgeApi {
   /** A WindowShow arrived (host.ts): the page gets a `select` event, or the selection waits for its `ready`. */
   select(selection: WindowSelection): void

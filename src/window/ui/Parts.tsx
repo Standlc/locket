@@ -93,14 +93,64 @@ function ErrorToast({ notice, onClose }: { notice: Notice; onClose: () => void }
       if (id !== undefined) toast.dismiss(id)
     }
   }, [notice, toasterId])
-  return <Toaster id={toasterId}
-    visibleToasts={1} duration={Infinity} closeButton containerAriaLabel="Errors"
+  return <AppToaster id={toasterId} label="Errors" />
+}
+
+function AppToaster({ id, label }: { id: string; label: string }): React.JSX.Element {
+  return <Toaster id={id}
+    visibleToasts={1} duration={Infinity} closeButton containerAriaLabel={label}
     offset={16} mobileOffset={16} toastOptions={{ closeButtonAriaLabel: 'Dismiss' }} />
 }
 
-export function AppNotice(): React.JSX.Element | null {
+interface UpdateToastProps {
+  version: string
+  onInstall(version: string): Promise<void>
+  onDismissUpdate(version: string): void
+}
+
+function InstallButton({ version, onInstall }: Pick<UpdateToastProps, 'version' | 'onInstall'>): React.JSX.Element {
+  const installing = useRef(false)
+  const [pending, setPending] = useState(false)
+  return <Button type="button" className="ui-ml-auto" disabled={pending} onClick={async () => {
+    if (installing.current) return
+    installing.current = true
+    setPending(true)
+    try {
+      await onInstall(version)
+    } finally {
+      installing.current = false
+      setPending(false)
+    }
+  }}>{pending ? 'Restarting…' : 'Update and restart'}</Button>
+}
+
+function UpdateToast({ version, onInstall, onDismissUpdate }: UpdateToastProps): React.JSX.Element {
+  const toasterId = useId()
+  useEffect(() => {
+    let id: string | number | undefined
+    const timer = setTimeout(() => {
+      id = toast(version ? `Locket ${version} is ready to install` : 'A Locket update is ready to install', {
+        toasterId, duration: Infinity,
+        description: 'Restarting locks your vault.',
+        action: <InstallButton version={version} onInstall={onInstall} />,
+        onDismiss: () => onDismissUpdate(version),
+      })
+    }, 0)
+    return () => {
+      clearTimeout(timer)
+      if (id !== undefined) toast.dismiss(id)
+    }
+  }, [version, toasterId, onInstall, onDismissUpdate])
+  return <AppToaster id={toasterId} label="App updates" />
+}
+
+export function AppNotice({ updateVersion, onInstall, onDismissUpdate }: Omit<UpdateToastProps, 'version'> & { updateVersion: string | null }): React.JSX.Element | null {
   const { notice, onDismiss, activeDialog } = useContext(FeedbackContext)
-  return activeDialog === null ? <NoticeBar notice={notice} onClose={onDismiss} /> : null
+  if (activeDialog !== null) return null
+  if (updateVersion !== null && notice?.tone !== 'error') {
+    return <UpdateToast version={updateVersion} onInstall={onInstall} onDismissUpdate={onDismissUpdate} />
+  }
+  return <NoticeBar notice={notice} onClose={onDismiss} />
 }
 
 function DialogFeedback(): React.JSX.Element | null {

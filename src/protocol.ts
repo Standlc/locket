@@ -442,6 +442,8 @@ export interface ImportEntry { name: string; value: string }
 /** UI → native, through the script message handler with reply named `locket` (WKScriptMessageHandlerWithReply). */
 export type BridgeCall =
   | { call: 'ready' }                                                   // reply: selection
+  /** Install the staged release offered by the host and restart the app. */
+  | { call: 'install_update'; version: string }
   /** Native app authentication/status. No passphrase or reusable credential crosses this bridge. */
   | { call: 'window_session'; action: 'status' | 'unlock' }
   | { call: 'request'; body: WindowRequestBody }                        // reply: response (never needs_unlock)
@@ -491,6 +493,7 @@ export type BridgeReply =
 /** native → UI, delivered with callAsyncJavaScript as `window.__locketBridge.receive(event)` (queued until the UI subscribes). */
 export type BridgeEvent =
   | { event: 'window_session'; session: WindowSessionState }
+  | { event: 'update'; version: string | null }
   /** A second `locket` invocation brought the window forward. */
   | { event: 'select'; selection: WindowSelection }
   /** A request of this window waits for the user in a panel or a native sheet. */

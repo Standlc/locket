@@ -56,8 +56,8 @@
 //     each binary's identifier and entitlements are stated here once, in order, and any code in an unexpected place
 //     stops the build (verify-app.mjs's table).
 //  6. @electron/notarize (notarytool, which also staples), then xcrun stapler validate.
-//  7. Locket-<version>-<arch>.zip (ditto -c -k --keepParent, for updates) and .dmg (hdiutil create -srcfolder,
-//     HFS+, UDZO: no Finder information on the files, so the app inside passes a strict validation; signed,
+//  7. Locket-<version>-darwin-<arch>.zip (ditto -c -k --keepParent, for updates) and Locket-<version>-<arch>.dmg
+//     (hdiutil create -srcfolder, HFS+, UDZO: no Finder information on the files, so the app inside passes a strict validation; signed,
 //     notarized and stapled with a real identity).
 //  8. SRC's scripts/verify-app.mjs on the app and both archives, then build-info.json.
 import { spawnSync } from 'node:child_process'
@@ -69,7 +69,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   ADDON_ID, APP_ID, APP_NAME, EXPECTED_FUSES, HELPER_ID, NODE_ID, NODE_VERSION, ROOT,
-  cdhashOf, electronSigningTargets, expectedCode, isMachO, readPlist, walk,
+  cdhashOf, electronSigningTargets, expectedCode, isMachO, readPlist, releaseArchivePaths, walk,
 } from './verify-app.mjs'
 
 /** SHA-256 of the official tarballs (https://nodejs.org/dist/v24.22.3/SHASUMS256.txt). */
@@ -332,7 +332,7 @@ async function fetchNode(arch, out) {
 }
 
 /** Step 1 (CLI half) and the production node_modules: a self-contained Resources/cli, compiled from `src`. */
-function stageCli(src, cli) {
+function stageCli(src, cli, githubReleaseUpdates) {
   const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'))
   fs.rmSync(cli, { recursive: true, force: true })
   fs.mkdirSync(cli, { recursive: true })
@@ -343,8 +343,8 @@ function stageCli(src, cli) {
   fs.rmSync(path.join(cli, 'package-lock.json'))
   fs.rmSync(path.join(cli, 'node_modules', '.package-lock.json'), { force: true })
   fs.rmSync(path.join(cli, 'node_modules', '.bin'), { recursive: true, force: true })
-  // What the CLI reads at run time: the version (readVersion) and ESM for dist/.
-  fs.writeFileSync(path.join(cli, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version, private: true, type: 'module', license: pkg.license }, null, 2) + '\n')
+  // The packaged CLI shares the app's version and release channel, wherever the user installs the bundle.
+  fs.writeFileSync(path.join(cli, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version, githubReleaseUpdates, private: true, type: 'module', license: pkg.license }, null, 2) + '\n')
   for (const e of walk(cli)) {
     if (e.kind === 'link' || e.kind === 'other') throw new Fail(`Resources/cli/${e.rel}: a link or special file`)
     if (e.kind === 'file' && (e.rel.endsWith('.node') || isMachO(e.abs))) throw new Fail(`Resources/cli/${e.rel}: a native module; the CLI must be JavaScript only`)
@@ -460,8 +460,7 @@ async function notarizeAndStaple(src, target, profile) {
 /** Step 7: the zip and the dmg next to the app. */
 async function archives({ src, app, outDir, arch, identity, adHoc, profile }) {
   const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'))
-  const base = `Locket-${pkg.version}-${arch}`
-  const zip = path.join(outDir, `${base}.zip`)
+  const { zip, dmg } = releaseArchivePaths(outDir, pkg.version, arch)
   fs.rmSync(zip, { force: true })
   run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip])
   // The dmg's top level: exactly the app and the Applications link (verify-app.mjs ARCHIVE_ROOT).
@@ -470,7 +469,6 @@ async function archives({ src, app, outDir, arch, identity, adHoc, profile }) {
   fs.mkdirSync(dmgSrc)
   run('/usr/bin/ditto', [app, path.join(dmgSrc, APP_NAME)])
   fs.symlinkSync('/Applications', path.join(dmgSrc, 'Applications'))
-  const dmg = path.join(outDir, `${base}.dmg`)
   fs.rmSync(dmg, { force: true })
   // Not makehybrid: its HFS side gives every file a com.apple.FinderInfo, which strict validation refuses.
   run('/usr/bin/hdiutil', ['create', '-quiet', '-srcfolder', dmgSrc, '-volname', 'Locket', '-fs', 'HFS+', '-format', 'UDZO', dmg])
@@ -523,12 +521,13 @@ export async function buildApp(o) {
     log(`TEAM ${team ?? 'none (ad hoc)'}`)
 
     const results = []
+    const githubReleaseUpdates = o.updateFeed === ''
     for (const arch of o.archs) {
       const stage = path.join(TMP, 'app-build', arch)
       fs.rmSync(stage, { recursive: true, force: true })
       fs.mkdirSync(stage, { recursive: true })
       // 1. The CLI and the app code.
-      stageCli(src, path.join(stage, 'cli'))
+      stageCli(src, path.join(stage, 'cli'), githubReleaseUpdates)
       const appCode = await buildAppCode({ mode: 'release', out: path.join(stage, 'app-code'), updateFeed: o.updateFeed })
       // 4, 5.
       const built = await packageApp({ src, electronVersion, arch, stage, appCode, team, helperDir, identity: o.identity, noAddon: o.noAddon })
@@ -548,7 +547,7 @@ export async function buildApp(o) {
       }
       // 7, 8.
       const files = await archives({ src, app, outDir, arch, identity: o.identity, adHoc: o.adHoc, profile })
-      const failed = await verifyApp(app, { noAddon: o.noAddon, archives: files })
+      const failed = await verifyApp(app, { noAddon: o.noAddon, archives: files, githubReleaseUpdates })
       if (failed > 0) throw new Fail(`verify-app: ${failed} check(s) failed for ${arch}`)
       const info = buildInfo({ state, o, team, arch, version, electronVersion, lockfile, cdhash: cdhashOf(app), files, notarized })
       fs.writeFileSync(path.join(outDir, 'build-info.json'), JSON.stringify(info, null, 2) + '\n')

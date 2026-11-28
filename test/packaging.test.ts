@@ -19,7 +19,7 @@ import {
   sourceState, stageSource, teamFromSwift, withTeam,
 } from '../scripts/build-app.mjs'
 // @ts-expect-error untyped script module
-import { ASAR_FILES, Checks, EXPECTED_FUSES, JIT, LS_ENVIRONMENT, NODE_ENTITLEMENTS, NODE_VERSION, archiveRootFailures, compiledTeam, expectedCode, verifyArchives } from '../scripts/verify-app.mjs'
+import { ASAR_FILES, Checks, EXPECTED_FUSES, JIT, LS_ENVIRONMENT, NODE_ENTITLEMENTS, NODE_VERSION, archiveRootFailures, archivesNextTo, compiledTeam, expectedCode, verifyArchives } from '../scripts/verify-app.mjs'
 
 const plist = (file: string): Record<string, unknown> =>
   JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '--', file], { encoding: 'utf8' })) as Record<string, unknown>
@@ -289,14 +289,14 @@ describe('build-app.mjs: the source is a commit, or a tree recorded as dirty', (
   it('build-info.json: the commit, the dirty flag and its changes, the lockfile, the signer and the archives\' SHA-256', () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-info-')))
     try {
-      const zip = path.join(dir, 'Locket-1.0.0-arm64.zip')
+      const zip = path.join(dir, 'Locket-1.0.0-darwin-arm64.zip')
       fs.writeFileSync(zip, 'zip')
       const base = { o: parseArgs(['--allow-ad-hoc'], {}), team: null, arch: 'arm64', version: '1.0.0', electronVersion: '45.4.1', lockfile: 'f'.repeat(64), cdhash: 'c'.repeat(40), files: { zip }, notarized: false }
       const clean = buildInfo({ ...base, state: { commit: 'a'.repeat(40), dirty: false, changes: [] } })
       expect(clean).toEqual({
         name: 'Locket', version: '1.0.0', arch: 'arm64', commit: 'a'.repeat(40), dirty: false, packageLock: { sha256: 'f'.repeat(64) },
         node: NODE_VERSION, electron: '45.4.1', identity: 'ad hoc', team: null, notarized: false, app: { cdhash: 'c'.repeat(40) },
-        archives: { zip: { file: 'Locket-1.0.0-arm64.zip', sha256: crypto.createHash('sha256').update('zip').digest('hex') } },
+        archives: { zip: { file: 'Locket-1.0.0-darwin-arm64.zip', sha256: crypto.createHash('sha256').update('zip').digest('hex') } },
       })
       const dirty = buildInfo({ ...base, state: { commit: 'a'.repeat(40), dirty: true, changes: [' M src/a.ts'] } })
       expect(dirty).toMatchObject({ dirty: true, changes: [' M src/a.ts'], dirtyAllowedBy: '--allow-ad-hoc' })
@@ -307,6 +307,20 @@ describe('build-app.mjs: the source is a commit, or a tree recorded as dirty', (
 })
 
 describe('verify-app.mjs: the app in the archives is a real directory, alone at the top', () => {
+  it.each(['arm64', 'x64'])('discovers the %s update ZIP and first-install DMG by name', arch => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'locket-archives-'))
+    try {
+      const app = path.join(dir, 'Locket.app')
+      const zip = path.join(dir, `Locket-1.2.3-darwin-${arch}.zip`)
+      const dmg = path.join(dir, `Locket-1.2.3-${arch}.dmg`)
+      fs.writeFileSync(zip, '')
+      fs.writeFileSync(dmg, '')
+      expect(archivesNextTo(app, '1.2.3', arch)).toEqual({ zip, dmg })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   /** A scratch bundle signed ad hoc (a copy of /usr/bin/true as its executable), so codesign and cdhashOf work on it. */
   const scratchApp = (dir: string): string => {
     const app = path.join(dir, 'built', 'Locket.app')
@@ -400,7 +414,7 @@ describe('verify-app.mjs: the app in the archives is a real directory, alone at 
 describe('packaging files', () => {
   it('Info.plist additions: macOS 13, a copyright, no ATS exceptions; LSEnvironment disables the compile cache', () => {
     const p = plist(path.resolve('packaging', 'Info.plist'))
-    expect(p).toEqual({ LSEnvironment: LS_ENVIRONMENT, LSMinimumSystemVersion: '13.5', NSHumanReadableCopyright: expect.stringContaining('MIT') })
+    expect(p).toEqual({ ElectronSquirrelPreventDowngrades: true, LSEnvironment: LS_ENVIRONMENT, LSMinimumSystemVersion: '13.5', NSHumanReadableCopyright: expect.stringContaining('MIT') })
     // Electron's own LSEnvironment, which extendInfo replaces, is kept; the helper's window rule allows exactly this.
     expect(LS_ENVIRONMENT).toEqual({ MallocNanoZone: '0', NODE_DISABLE_COMPILE_CACHE: '1' })
     expect(plist(path.resolve('node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'Info.plist'))['LSEnvironment']).toEqual({ MallocNanoZone: '0' })
@@ -408,10 +422,11 @@ describe('packaging files', () => {
       .toContain('static let disableCompileCache = "NODE_DISABLE_COMPILE_CACHE=1"')
   })
 
-  it('the cask: the app, the locket binary inside it, auto_updates, macOS 13+, no zap of the vault', () => {
+  it('the cask installs the release DMG and bundled CLI, uses native updates and preserves the vault', () => {
     const cask = fs.readFileSync(path.resolve('packaging', 'homebrew', 'locket.rb'), 'utf8')
     expect(cask).toMatch(/^\s*app "Locket\.app"$/m)
     expect(cask).toMatch(/^\s*binary "#\{appdir\}\/Locket\.app\/Contents\/Resources\/bin\/locket"$/m)
+    expect(cask).toContain('url "https://github.com/Standlc/locket/releases/download/v#{version}/Locket-#{version}-#{arch}.dmg"')
     expect(cask).toMatch(/^\s*auto_updates true$/m)
     expect(cask).toMatch(/^\s*depends_on macos: ">= :ventura"$/m)
     expect(cask).not.toMatch(/^\s*zap /m)

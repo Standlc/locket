@@ -20,6 +20,16 @@ Open the Locket disk image for your Mac, drag **Locket.app** into **Applications
 Choose **Locket → Install “locket” Command…** to use the CLI from Terminal. Run `locket --version` to check
 the installation. To run from a checkout, see [From a checkout](#from-a-checkout).
 
+Locket checks for stable releases in the background. To check now, choose **Locket → Check for Updates…**.
+When the signed download is ready, click **Update and restart** in the notification. Locket locks the
+vault, installs the update, and reopens. If you dismiss the notification, the downloaded update can
+install when you quit. The bundled `locket` command updates with the app. In an interactive terminal,
+the CLI also tells you when a newer version is available.
+
+If you opened a separate vault using `--home` or `LOCKET_HOME`, finish any open approval prompts
+and close that vault’s window. Open **Locket.app** from **Applications** and check for updates there.
+After the update, reopen the separate vault the way you usually do.
+
 ## Walkthrough
 
 ### Set up once
@@ -337,6 +347,29 @@ A checkout uses the dev builds (`native/helper/bin`, `native/window/bin`, bundle
 and, from source, the daemon as `node --import <tsx loader> src/agent/main.ts`. What only a person can check (the
 panels, Touch ID, the window, Claude Code, screen lock, SSH) is walked through by
 `bash scripts/manual-test.sh` in throwaway homes; it never builds `dist/` or touches your real vault.
+
+## Publishing an update
+
+Keep the version in `package.json`, `HelperInfo.version` in `native/helper/Sources/Protocol.swift`,
+and both bundle version fields in `native/helper/Info.plist` in sync. Sign successive releases
+with the same Apple Developer ID team and bundle identifier. Set `CODESIGN_IDENTITY` to the
+Developer ID Application identity and `LOCKET_NOTARY_PROFILE` to the notarytool keychain profile,
+then run `npm run build:app -- --arch both`.
+
+Use a stable release tag matching `package.json`, such as `v1.2.3` or `1.2.3`. Attach all four
+artifacts from the corresponding directories under `.tmp-dist/app-release/` and publish the
+release as the latest stable version on the public [Locket GitHub Releases page](https://github.com/Standlc/locket/releases).
+
+| Mac | First installation | In-app update |
+| --- | --- | --- |
+| Apple silicon | `Locket-1.2.3-arm64.dmg` | `Locket-1.2.3-darwin-arm64.zip` |
+| Intel | `Locket-1.2.3-x64.dmg` | `Locket-1.2.3-darwin-x64.zip` |
+
+Electron’s update service uses the `-darwin-` and architecture markers to select the ZIP for each Mac.
+Keep the generated archive names when uploading. [Electron update asset naming](https://github.com/electron/update.electronjs.org#macos-assets)
+
+For distributions that supply a Squirrel.Mac feed, pass `--update-feed URL` when building the app.
+That build checks the configured feed for its updates.
 
 ## License
 

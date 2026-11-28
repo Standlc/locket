@@ -5,5 +5,5 @@
 declare const __LOCKET_BUILD__: 'release' | 'dev' | 'test'
 /** package.json version. */
 declare const __LOCKET_VERSION__: string
-/** The update feed URL (docs/electron-app.md §9.2, §12.1); '' turns updates off. */
+/** Optional Squirrel.Mac feed URL. An empty value selects the public Electron update service. */
 declare const __LOCKET_UPDATE_FEED__: string

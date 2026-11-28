@@ -2,13 +2,11 @@
  * Electron hardening shared by the main window and the sheets (docs/electron-app.md §7.2). No `electron` import at run
  * time: every function takes the Session or WebContents it hardens, so the rules are unit-tested with fakes.
  *
- * - Process (main.ts, every build): no host name is ever resolved. HOST_RESOLVER_RULES (a switch, before ready) maps
- *   every name to "not found", IP literals included, except exactly 127.0.0.1, the dev origin's host; and on ready
- *   DNS-over-HTTPS is off (HOST_RESOLVER: no DoH upgrade or probe, which page activity could otherwise set off and
- *   which goes around the proxy). Nothing the app needs has a name: locket: is local, the dev origin is an IP literal,
- *   and the updater (Squirrel.Mac) does not use Chromium's network stack. Without them, page script reaches the
- *   resolver without any request: <link rel=dns-prefetch>, or a WebRTC TURN server's name, carried data out in DNS
- *   queries that no proxy, CSP or webRequest sees.
+ * - Chromium's resolver maps every name and IP literal to "not found" except 127.0.0.1, the dev origin's host.
+ *   main.ts sets HOST_RESOLVER_RULES before ready and disables DNS-over-HTTPS on ready (HOST_RESOLVER).
+ *   Native update checks and signed ZIP downloads run through Squirrel.Mac, outside Chromium's network stack.
+ *   Without the Chromium DNS restrictions, page scripts can send data in DNS queries using <link rel=dns-prefetch>
+ *   or a WebRTC TURN server's name. Those queries bypass the proxy, CSP and webRequest.
  * - webPreferences: sandbox, contextIsolation, no Node anywhere (main frame, subframes, workers), no <webview>, no
  *   spellcheck, no navigation on drag and drop, no JavaScript dialogs (0.4 answered alert/confirm/prompt itself), no
  *   File System Access pickers (showOpenFilePicker and the rest: Blink's FileSystemAccessLocal off in every frame),

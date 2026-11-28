@@ -39,6 +39,15 @@ export function defaultHome(): string {
   return defaultVaultHome(userHome())
 }
 
+/** Squirrel relaunches without --home. Only the vault opened by a normal Finder launch owns updates. */
+export function isUpdateHome(preparedHome: string): boolean {
+  try {
+    return fs.realpathSync.native(defaultVaultHome(os.userInfo().homedir)) === preparedHome
+  } catch {
+    return false
+  }
+}
+
 /** The kernel's limit on links followed in one lookup (MAXSYMLINKS). */
 const MAX_LINKS = 32
 

@@ -3,7 +3,7 @@
 <!--
   The keys scripts/build-app.mjs adds to Locket.app's Info.plist (@electron/packager extendInfo, docs/electron-app.md
   §3). Packager sets CFBundleIdentifier, the names, the versions, LSApplicationCategoryType and ElectronAsarIntegrity
-  itself. No NSAppTransportSecurity exceptions: the app makes no network requests (§7.1).
+  itself. Squirrel checks for signed updates over HTTPS. The release renderer's network access is disabled (§7.1).
 
   LSEnvironment replaces Electron's own (MallocNanoZone=0, kept) for every LaunchServices launch, and adds
   NODE_DISABLE_COMPILE_CACHE=1: Node in the main process then never reads a compile cache, which NODE_COMPILE_CACHE
@@ -13,6 +13,8 @@
 -->
 <plist version="1.0">
 <dict>
+	<key>ElectronSquirrelPreventDowngrades</key>
+	<true/>
 	<key>LSEnvironment</key>
 	<dict>
 		<key>MallocNanoZone</key>

@@ -19,10 +19,10 @@
 /// - The window (`window`): also no `ELECTRON_*` variable (none is needed; a LaunchServices launch has launchd's
 ///   environment), with two exceptions to the NODE_ rule: exactly `NODE_DISABLE_COMPILE_CACHE=1`, which the app's
 ///   Info.plist sets (LSEnvironment) so that node never loads a compile cache, and `NODE_EXTRA_CA_CERTS` with any
-///   value. That one only adds CA certificates to Node's TLS, which the app's main process never uses (it makes no
-///   request of its own; every session's proxy is a dead one, §7.2), and it names a file that is parsed as
-///   certificates, never run. Managed Macs put it in launchd's environment (`launchctl setenv`, for a TLS-inspecting
-///   proxy); every LaunchServices launch inherits that and LSEnvironment cannot remove a variable, so refusing it
+///   value. Node reads that file as additional trusted CAs. Squirrel.Mac uses the native macOS TLS trust settings
+///   to fetch updates and verifies each new app against the installed app's code-signing requirement.
+///   Managed Macs put extra CAs in launchd's environment (`launchctl setenv`, for a TLS-inspecting
+///   proxy). Every LaunchServices launch inherits that and LSEnvironment cannot remove a variable, so refusing it
 ///   would leave those users without an edit session and nothing to tell them why. Every other NODE_ name still
 ///   changes what node runs (NODE_OPTIONS, NODE_COMPILE_CACHE, NODE_PATH, NODE_REPL_EXTERNAL_MODULE) or reads
 ///   (NODE_ICU_DATA), and is refused.

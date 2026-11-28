@@ -3,9 +3,10 @@
  * native/helper/Sources/EnvironmentRules.swift, rule `.window`). No `electron` import: unit-tested under vitest.
  *
  * The helper attests no app whose initial environment has a NODE_*, ELECTRON_* or DYLD_* variable, except exactly
- * `NODE_DISABLE_COMPILE_CACHE=1` (the Info.plist's LSEnvironment sets it) and NODE_EXTRA_CA_CERTS (certificates only,
- * and the app makes no TLS request). A LaunchServices launch inherits launchd's environment (`launchctl setenv`, a
- * managed Mac's configuration), which LSEnvironment can add to but not remove from, so such a variable silently means
+ * `NODE_DISABLE_COMPILE_CACHE=1` (the Info.plist's LSEnvironment sets it) and NODE_EXTRA_CA_CERTS (additional CAs
+ * for Node TLS). Squirrel.Mac uses the native macOS network stack for updates. A LaunchServices launch inherits
+ * launchd's environment, including a managed Mac's `launchctl setenv` settings. LSEnvironment can add to it but
+ * not remove from it, so a refused variable means
  * no edit session: every edit then asks for approval. main.ts logs the names at startup (`window_env`), never a value.
  * DYLD_* variables rarely show here: dyld removes them from a hardened process's own environment, while the kernel's
  * copy, which the helper reads, keeps them.
