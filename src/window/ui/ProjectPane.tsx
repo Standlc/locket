@@ -327,17 +327,21 @@ function EntryRow({ entry, project, busy, actions }: {
   const [menu, setMenu] = useState(false)
   const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null)
   const id = project.id as string
+  // The initial value can be timestamped just before the entry is created.
+  const updated = Date.parse(entry.updated_at) > Date.parse(entry.created_at)
+  const timestamp = updated ? entry.updated_at : entry.created_at
   return (
     <li className="entry" data-entry={entry.name}>
       <div className="entry-main">
         <div className="entry-label">
         <div className="entry-name-row">
           <CopyButton key={entry.name} className="entry-name-copy" data-copy-name={entry.name} aria-label={`Copy name ${entry.name}`} onCopy={() => actions.copyName(entry.name)}>
-            <span className="entry-name mono">{entry.name}</span>
+            <span className="entry-name mono" title={entry.name}>{entry.name}</span>
           </CopyButton>
         </div>
         </div>
       </div>
+      <time className="entry-date muted" dateTime={timestamp}>{new Date(timestamp).toLocaleDateString()}</time>
       {entry.empty ? (
         <div className="entry-value">
           <Badge variant="warning" className="ui-mx-1 ui-size-4 ui-shrink-0 ui-justify-center ui-rounded-full ui-p-0 ui-font-bold" aria-hidden="true">!</Badge>
