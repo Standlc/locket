@@ -6,7 +6,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_DEV_HOME, PROJECT_ROOT } from './dev-paths.mjs'
 
-const home = path.resolve(process.env.LOCKET_HOME || process.env.LOAD_SECRETS_HOME || DEFAULT_DEV_HOME)
+const home = path.resolve(process.env.LOCKET_HOME || DEFAULT_DEV_HOME)
 console.error(`CLI vault: ${home}`)
 const child = spawn(process.execPath, [
   '--import', pathToFileURL(path.join(PROJECT_ROOT, 'node_modules/tsx/dist/loader.mjs')).href,

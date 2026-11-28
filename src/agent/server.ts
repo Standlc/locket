@@ -68,7 +68,7 @@ import type {
 } from '../types.js'
 import {
   DEFAULT_SETTINGS, MAX_GRANT_MINUTES, MAX_TOKEN_MINUTES, MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX,
-  LEGACY_TOKEN_ENV, SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
+  SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
 } from '../types.js'
 import { requestSchema } from '../schemas.js'
 import { ensureHome, pathsFor } from '../paths.js'
@@ -386,7 +386,7 @@ function invalidEnvName(name: string): SecretsError {
 }
 
 function checkInjectAs(v: string): void {
-  if (!isValidEntryName(v) || v === TOKEN_ENV || v === LEGACY_TOKEN_ENV) {
+  if (!isValidEntryName(v) || v === TOKEN_ENV) {
     throw new SecretsError(
       'invalid_request',
       `invalid inject_as variable ${JSON.stringify(v)}\nvariables match [A-Za-z_][A-Za-z0-9_]*, may not start with ${RESERVED_NAME_PREFIX} and may not be ${TOKEN_ENV}`,

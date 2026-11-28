@@ -1,8 +1,6 @@
 /**
- * CLI group B (ARCHITECTURE §13, §16): project, env, grants, lock, log, settings, agent status, doctor, import,
- * export and migrate, through run(argv) with the fakes of test/helpers/cli.ts and the real send() over a fake agent
- * client. The migrate rendering and its questions are golden-tested on a fake TTY and without one, over the core's
- * golden plans of the v1 fixtures (test/fixtures/v1/plans).
+ * CLI group B (ARCHITECTURE §13, §16): project, env, grants, lock, log, settings, agent status, doctor, import and
+ * export through run(argv) with the fakes of test/helpers/cli.ts and the real send() over a fake agent client.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'

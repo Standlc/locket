@@ -243,12 +243,12 @@ describe('§3 invariants: each one rejected on read', () => {
     ['5. environment twice in a project', f => { f.projects[1]!.environments.push({ name: 'prod' }) }],
     ['5. inject_as not NAME_RE', f => { f.projects[1]!.environments[0]!.inject_as = '1APP' }],
     ['5. inject_as is NESTED_MARKER', f => { f.projects[1]!.environments[0]!.inject_as = NESTED_MARKER }],
-    ['5. inject_as is the format-2 reserved token name', f => { f.projects[1]!.environments[0]!.inject_as = 'SECRETS_TOKEN' }],
+    ['5. inject_as is the format-2 reserved token name', f => { f.projects[1]!.environments[0]!.inject_as = TOKEN_ENV }],
     ['6. default_env not an environment of the project', f => { f.projects[1]!.default_env = 'staging' }],
     ['7. entry in an environment the project lacks', f => { f.projects[0]!.entries[0]!.env = 'dev' }],
     ['7. (env, name) twice', f => { f.projects[0]!.entries[1]!.env = 'prod'; f.projects[0]!.entries[1]!.name = 'A' }],
     ['7. entry name not NAME_RE', f => { f.projects[0]!.entries[0]!.name = 'A-B' }],
-    ['7. entry name with the reserved prefix', f => { f.projects[0]!.entries[0]!.name = '__LOAD_SECRETS_X' }],
+    ['7. entry name with the reserved prefix', f => { f.projects[0]!.entries[0]!.name = '__LOCKET_X' }],
     ['schema: an entry with an unknown key', f => { (f.projects[0]!.entries[0] as unknown as Record<string, unknown>)['protected'] = true }],
     ['schema: an entry id that is not a uuid', f => { f.projects[0]!.entries[0]!.id = 'x' }],
     ['schema: an environment with protected (format 1 shape)', f => { (f.projects[0]!.environments[0] as unknown as Record<string, unknown>)['protected'] = false }],
@@ -614,7 +614,7 @@ describe('environments', () => {
     expect(vault.project(p.id)!.environments).toEqual([{ name: 'prod' }, { name: 'staging', inject_as: 'APP_ENV' }, { name: 'dev' }])
     expect(expectSecretsError(() => vault.addEnvironment(p.id, { name: 'staging' }), 'exists').message).toBe('environment staging already exists in api')
     for (const name of ['all', 'Prod', '-x', 'x'.repeat(33), '']) expectSecretsError(() => vault.addEnvironment(p.id, { name }), 'invalid_request')
-    for (const injectAs of [NESTED_MARKER, TOKEN_ENV, '1X', '__LOAD_SECRETS_Y']) {
+    for (const injectAs of [NESTED_MARKER, TOKEN_ENV, '1X', '__LOCKET_Y']) {
       expectSecretsError(() => vault.addEnvironment(p.id, { name: 'qa', inject_as: injectAs }), 'invalid_request')
     }
     expectSecretsError(() => vault.addEnvironment('nope', { name: 'qa' }), 'not_found')
@@ -756,7 +756,7 @@ describe('entries', () => {
     put(vault, 'A', 'a')
     expect(expectSecretsError(() => vault.setEntry(p.id, 'prod', 'A', Buffer.from('x'), { replace: false }), 'exists').message).toBe('A already has a prod entry in api')
     expect(expectSecretsError(() => vault.setEntry(p.id, 'staging', 'A', Buffer.from('x'), { replace: true }), 'not_found').message).toBe('A has no staging entry in api')
-    for (const name of ['1A', 'A-B', '', '__LOAD_SECRETS_X']) {
+    for (const name of ['1A', 'A-B', '', '__LOCKET_X']) {
       expectSecretsError(() => vault.setEntry(p.id, 'prod', name, Buffer.from('x'), { replace: false }), 'invalid_name')
     }
     expect(expectSecretsError(() => vault.setEntry(p.id, 'dev', 'B', Buffer.from('x'), { replace: false }), 'unknown_env').message)

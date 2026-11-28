@@ -47,7 +47,7 @@ final class SelfTest {
     static let api = "11111111-1111-4111-8111-111111111111"
     static let billing = "22222222-2222-4222-8222-222222222222"
     static let fakeValue = "postgres://app:FAKE-VALUE-7f3a9c@db.internal/api"
-    static let fakeToken = "lst_FAKETOKENfaketokenFAKETOKENfaketokenFAKE0"
+    static let fakeToken = "locket_FAKETOKENfaketokenFAKETOKENfaketokenFAKE0"
     static let passphrase = "correct horse battery staple (test)"
     static let newValue = "sk_test_FAKE-NEW-VALUE-51c2"
     static var secrets: [String] {
@@ -145,11 +145,11 @@ final class SelfTest {
         var probes: [[String: Any]] = []
         var schemeOk = true
         let expect: [(String, String, Int)] = [
-            ("lsw://app/index.html", "GET", 200), ("lsw://app/app.js", "GET", 200), ("lsw://app/app.css", "GET", 200), ("lsw://app/", "GET", 200),
-            ("lsw://app/other.txt", "GET", 404), ("lsw://app/Info.plist", "GET", 404), ("lsw://app/web/app.js", "GET", 404),
-            ("lsw://app/.hidden", "GET", 404), ("lsw://app/app.js/", "GET", 404), ("lsw://app/%2E%2E/Info.plist", "GET", 404),
-            ("lsw://app/../../Info.plist", "GET", 404), ("lsw://app/index.html", "POST", 403), ("lsw://evil/app.js", "GET", 403),
-            ("lsw://app:8080/app.js", "GET", 403), ("lsw://u@app/app.js", "GET", 403), ("https://app/app.js", "GET", 403),
+            ("locket://app/index.html", "GET", 200), ("locket://app/app.js", "GET", 200), ("locket://app/app.css", "GET", 200), ("locket://app/", "GET", 200),
+            ("locket://app/other.txt", "GET", 404), ("locket://app/Info.plist", "GET", 404), ("locket://app/web/app.js", "GET", 404),
+            ("locket://app/.hidden", "GET", 404), ("locket://app/app.js/", "GET", 404), ("locket://app/%2E%2E/Info.plist", "GET", 404),
+            ("locket://app/../../Info.plist", "GET", 404), ("locket://app/index.html", "POST", 403), ("locket://evil/app.js", "GET", 403),
+            ("locket://app:8080/app.js", "GET", 403), ("locket://u@app/app.js", "GET", 403), ("https://app/app.js", "GET", 403),
         ]
         for (u, m, want) in expect {
             let t = ProbeTask(u, method: m)
@@ -160,9 +160,9 @@ final class SelfTest {
             probes.append(["url": u, "method": m, "status": t.status, "ok": ok])
         }
         let loc = await js("return { href: location.href, origin: location.origin, secure: window.isSecureContext }") as? [String: Any]
-        let idx = ProbeTask("lsw://app/index.html")
+        let idx = ProbeTask("locket://app/index.html")
         ww.scheme.webView(ww.webView, start: idx)
-        check("load.scheme", schemeOk && (loc?["href"] as? String) == "lsw://app/index.html" && (loc?["secure"] as? Bool) == true, [
+        check("load.scheme", schemeOk && (loc?["href"] as? String) == "locket://app/index.html" && (loc?["secure"] as? Bool) == true, [
             "location": Log.plain(loc), "probes": probes, "served": ww.scheme.served,
         ])
         check("load.csp-and-no-store-headers", idx.headers["Content-Security-Policy"] == AppSchemeHandler.csp && idx.headers["Cache-Control"] == "no-store", [
@@ -179,10 +179,10 @@ final class SelfTest {
             let target = alteredRoot.appendingPathComponent(name)
             try? (original + Data("\n/* modified */".utf8)).write(to: target)
             let handler = AppSchemeHandler(root: alteredRoot)
-            let bad = ProbeTask("lsw://app/\(name)")
+            let bad = ProbeTask("locket://app/\(name)")
             handler.webView(ww.webView, start: bad)
             try? original.write(to: target)
-            let restored = ProbeTask("lsw://app/\(name)")
+            let restored = ProbeTask("locket://app/\(name)")
             handler.webView(ww.webView, start: restored)
             resourceChecks.append(["file": name, "modified": bad.status, "restored": restored.status, "modifiedBytes": bad.bytes])
         }
@@ -389,7 +389,7 @@ final class SelfTest {
             let fetchBlocked = false;
             try { await fetch('https://example.invalid/x'); } catch (e) { fetchBlocked = true; }
             let fetchOwnBlocked = false;
-            try { await fetch('lsw://app/app.css'); } catch (e) { fetchOwnBlocked = true; }
+            try { await fetch('locket://app/app.css'); } catch (e) { fetchOwnBlocked = true; }
             await new Promise(r => { const i = new Image(); i.onerror = r; i.onload = r; i.src = 'https://example.invalid/i.png'; setTimeout(r, 1500); });
             const s = document.createElement('script'); s.textContent = 'window.__injected = 1'; document.head.appendChild(s);
             const s2 = document.createElement('script'); s2.src = 'https://example.invalid/x.js'; document.head.appendChild(s2);
@@ -397,7 +397,7 @@ final class SelfTest {
             let evalBlocked = false; try { eval('1'); } catch (e) { evalBlocked = true; }
             let fnBlocked = false; try { new Function('return 1')(); } catch (e) { fnBlocked = true; }
             let wsBlocked = false; try { new WebSocket('wss://example.invalid/'); } catch (e) { wsBlocked = true; }
-            const f = document.createElement('iframe'); f.src = 'lsw://app/index.html'; document.body.appendChild(f);
+            const f = document.createElement('iframe'); f.src = 'locket://app/index.html'; document.body.appendChild(f);
             await new Promise(r => setTimeout(r, 500));
             let frameLoaded = false; try { frameLoaded = !!(f.contentDocument && f.contentDocument.body && f.contentDocument.body.childElementCount); } catch (e) {}
             f.remove();
@@ -410,7 +410,7 @@ final class SelfTest {
               && (csp?["styleApplied"] as? Bool) == false && viol.contains { $0.hasPrefix("connect-src") } && viol.contains { $0.hasPrefix("img-src") },
               ["result": Log.plain(csp), "policy": AppSchemeHandler.csp])
 
-        // ------------------------------------------------------------------------------------------------ navigation locked to lsw://app
+        // ------------------------------------------------------------------------------------------------ navigation locked to locket://app
         let nav = await js("""
             const popup = window.open('https://example.invalid/popup');
             location.href = 'https://example.invalid/away';
@@ -425,7 +425,7 @@ final class SelfTest {
             return { popup: popup === null ? null : 'window', href: location.href, confirm: c, prompt: p };
             """) as? [String: Any]
         let blocked = ww.blockedNavigations
-        check("load.navigation-restricted", (nav?["href"] as? String) == "lsw://app/index.html" && (nav?["popup"] is NSNull)
+        check("load.navigation-restricted", (nav?["href"] as? String) == "locket://app/index.html" && (nav?["popup"] is NSNull)
               && blocked.contains { $0.hasPrefix("https://example.invalid/away") } && blocked.contains { $0.hasPrefix("data:") }
               && blocked.contains { $0.hasPrefix("https://example.invalid/link") } && ww.blockedPopups.count >= 1 && ww.blockedDialogs == 3
               && (nav?["confirm"] as? Bool) == false && nav?["prompt"] is NSNull, [

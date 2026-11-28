@@ -1,7 +1,7 @@
 /**
- * What a test build exposes to Playwright (docs/electron-app.md §10.2): one main-process global, `__lsTest`, read and
+ * What a test build exposes to Playwright (docs/electron-app.md §10.2): one main-process global, `__locketTest`, read and
  * set with electronApp.evaluate. Never reachable from a page or a socket. main.ts creates it only under
- * `__LS_BUILD__ === 'test'`, so a release or dev bundle contains no reference to it.
+ * `__LOCKET_BUILD__ === 'test'`, so a release or dev bundle contains no reference to it.
  *
  * - events: every log event since startup (capped), as parsed JSON.
  * - folder / importFile: what chooseFolder / chooseImportFile answer instead of showing a dialog (null cancels);
@@ -32,12 +32,12 @@ export interface TestHooks {
 
 declare global {
   // eslint-disable-next-line no-var
-  var __lsTest: TestHooks | undefined
+  var __locketTest: TestHooks | undefined
 }
 
 export function installTestHooks(): TestHooks {
   const hooks: TestHooks = { events: [], folder: null, importFile: null, dialogs: [], clipboard: [], mainWindow: null, presenter: null, approvalUi: null }
-  globalThis.__lsTest = hooks
+  globalThis.__locketTest = hooks
   return hooks
 }
 

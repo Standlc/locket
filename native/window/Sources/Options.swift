@@ -86,12 +86,7 @@ struct HomePaths: Sendable {
         return home + "/Library/Application Support"
     }
 
-    static var defaultHome: String {
-        let current = support + "/locket"
-        let legacy = support + "/load-secrets"
-        if FileManager.default.fileExists(atPath: current + "/vault.json") || !FileManager.default.fileExists(atPath: legacy) { return current }
-        return legacy
-    }
+    static var defaultHome: String { support + "/locket" }
 
     static func realPath(_ p: String) -> String? {
         guard let r = Darwin.realpath(p, nil) else { return nil }
@@ -101,10 +96,8 @@ struct HomePaths: Sendable {
 
     var isDefault: Bool {
         let target = HomePaths.realPath(home) ?? home
-        return ["locket", "load-secrets"].contains { name in
-            let candidate = HomePaths.support + "/" + name
-            return (HomePaths.realPath(candidate) ?? candidate) == target
-        }
+        let candidate = HomePaths.defaultHome
+        return (HomePaths.realPath(candidate) ?? candidate) == target
     }
 
     /// Creates the home (0700) when missing, then requires a directory owned by this user with no group or other

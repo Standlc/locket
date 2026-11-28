@@ -114,7 +114,7 @@ const NORMAL_VAULT = 'Use a separate dev home, not the normal vault.'
  * home.ts isDefaultHome: a $HOME set for one run must not hide the real vault.
  */
 const isDefaultVault = (home, homedir, userHome) => [homedir, userHome]
-  .some(h => ['locket', 'load-secrets'].some(name => samePath(home, path.join(h, 'Library', 'Application Support', name))))
+  .some(h => samePath(home, path.join(h, 'Library', 'Application Support', 'locket')))
 
 /** The safeguards that need no process: platform, port, the default vault, socket path lengths. */
 export function checkOptions(o, { platform = process.platform, homedir = os.homedir(), userHome = os.userInfo().homedir } = {}) {

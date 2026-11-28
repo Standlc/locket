@@ -197,15 +197,15 @@ describe('format 2: entryAad, encryptWithAad / decryptWithAad, plaintextLength, 
   const ids = { projectId: '0b7e5a1c-2c3d-4e5f-8a9b-0c1d2e3f4a5b', env: 'staging', entryId: '91d2b3c4-5e6f-4a7b-8c9d-0e1f2a3b4c5d' }
 
   it('the constants match ARCHITECTURE §3 byte for byte', () => {
-    expect(ENTRY_AAD_PREFIX).toBe('load-secrets/entry/v2')
-    expect(IDENTITY_AAD_V2).toBe('load-secrets/identity/v2')
+    expect(ENTRY_AAD_PREFIX).toBe('locket/entry/v2')
+    expect(IDENTITY_AAD_V2).toBe('locket/identity/v2')
   })
 
-  it('entryAad is load-secrets/entry/v2 NUL project id NUL env NUL entry id, UTF-8', () => {
+  it('entryAad is locket/entry/v2 NUL project id NUL env NUL entry id, UTF-8', () => {
     const aad = entryAad(ids)
-    expect(aad.toString('utf8')).toBe(`load-secrets/entry/v2\0${ids.projectId}\0staging\0${ids.entryId}`)
+    expect(aad.toString('utf8')).toBe(`locket/entry/v2\0${ids.projectId}\0staging\0${ids.entryId}`)
     expect(aad.equals(Buffer.concat([
-      Buffer.from('load-secrets/entry/v2'), Buffer.from([0]), Buffer.from(ids.projectId), Buffer.from([0]),
+      Buffer.from('locket/entry/v2'), Buffer.from([0]), Buffer.from(ids.projectId), Buffer.from([0]),
       Buffer.from('staging'), Buffer.from([0]), Buffer.from(ids.entryId),
     ]))).toBe(true)
     // NUL separators: shifting text between fields changes the bytes.
@@ -257,7 +257,7 @@ describe('format 2: entryAad, encryptWithAad / decryptWithAad, plaintextLength, 
 
   it('sha256Hex hashes strings as UTF-8 and buffers as bytes', () => {
     expect(sha256Hex('')).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
-    expect(sha256Hex('lst_é')).toBe(createHash('sha256').update(Buffer.from('lst_é', 'utf8')).digest('hex'))
+    expect(sha256Hex('locket_é')).toBe(createHash('sha256').update(Buffer.from('locket_é', 'utf8')).digest('hex'))
     expect(sha256Hex(Buffer.from([0, 1, 2]))).toBe(createHash('sha256').update(Buffer.from([0, 1, 2])).digest('hex'))
   })
 })

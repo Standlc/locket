@@ -1,24 +1,14 @@
-import { existsSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-/** Both locations are private vault directories, including when another vault is selected. */
-export function vaultHomeLocations(userHome: string): [string, string] {
-  const support = path.join(userHome, 'Library', 'Application Support')
-  return [path.join(support, 'locket'), path.join(support, 'load-secrets')]
-}
-
-/** Keep an existing installation in place, including its backups and running agent socket. */
 export function defaultVaultHome(userHome: string): string {
-  const [current, legacy] = vaultHomeLocations(userHome)
-  if (existsSync(path.join(current, 'vault.json')) || !existsSync(legacy)) return current
-  return legacy
+  return path.join(userHome, 'Library', 'Application Support', 'locket')
 }
 
 /** All state lives under one directory. `LOCKET_HOME` overrides it (tests, multiple vaults). */
 export function homeDir(): string {
-  const override = process.env['LOCKET_HOME'] || process.env['LOAD_SECRETS_HOME']
+  const override = process.env['LOCKET_HOME']
   if (override && override.length > 0) return path.resolve(override)
   return defaultVaultHome(os.homedir())
 }

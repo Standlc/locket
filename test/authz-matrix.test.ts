@@ -71,7 +71,7 @@ interface Op {
   peer?: boolean
 }
 
-const UNKNOWN_TOKEN = `lst_${'Q'.repeat(43)}`
+const UNKNOWN_TOKEN = `locket_${'Q'.repeat(43)}`
 
 function caller(c: BuildCtx, over: Partial<CallerContext> = {}): CallerContext {
   return callerFor(c.kind, { gui: c.gui, ...over })

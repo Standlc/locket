@@ -16,7 +16,7 @@ import {
   fail, fakeContents, fakeFrame, from, hello, invoke, ok, session, type FakeContents, type Json,
 } from './fixtures/bridge-fakes.js'
 
-const START = 'lsw://app/index.html'
+const START = 'locket://app/index.html'
 
 let home: string
 
@@ -57,7 +57,7 @@ function make(opts: Partial<BridgeDeps> & { url?: string } = {}) {
 const errorOf = (r: Json): { code?: string; message?: string } => (r['error'] ?? {}) as { code?: string; message?: string }
 
 describe('who may call', () => {
-  it('issues a fresh documentId per page load and answers the main frame at lsw://app/index.html', async () => {
+  it('issues a fresh documentId per page load and answers the main frame at locket://app/index.html', async () => {
     const t = make()
     const first = hello(t.ipc, t.page)
     const second = hello(t.ipc, t.page)
@@ -88,8 +88,8 @@ describe('who may call', () => {
         ok: false, error: { code: 'invalid_request', message: "only the window's own page may call the host", hints: [] },
       })
     }
-    for (const url of ['https://app/index.html', 'lsw://evil/index.html', 'lsw://app/other.html', 'lsw://app/index.html?x=1', 'lsw://app/index.html#a',
-      'lsw://u@app/index.html', 'lsw://app:8080/index.html', 'http://127.0.0.1:5173/dev.html', 'file:///index.html', 'about:blank', 'not a url']) {
+    for (const url of ['https://app/index.html', 'locket://evil/index.html', 'locket://app/other.html', 'locket://app/index.html?x=1', 'locket://app/index.html#a',
+      'locket://u@app/index.html', 'locket://app:8080/index.html', 'http://127.0.0.1:5173/dev.html', 'file:///index.html', 'about:blank', 'not a url']) {
       t.contents.mainFrame.url = url
       expect(hello(t.ipc, t.page), url).toBeNull()
     }
@@ -195,7 +195,7 @@ describe('requests', () => {
       { type: 'value', value: Buffer.from(FAKE_VALUE).toString('base64') },
       { type: 'project', project: { entries: [{ name: 'A', value: FAKE_VALUE }] } },
       { type: 'run', values: [{ value: FAKE_VALUE }] },
-      { type: 'grants', grants: [], tokens: [{ token: 'lst_x' }] },
+      { type: 'grants', grants: [], tokens: [{ token: 'locket_x' }] },
       { type: 'needs_unlock', op: 'rename' },
       { type: `<${FAKE_VALUE}>` },
     ]
@@ -257,7 +257,7 @@ describe('the edit session', () => {
       .toEqual({ ok: true, session: { unlocked: true, available: true, expiresAt: 12, reason: 'r' } })
     expect(t.agent.sent).toEqual([{ request: { type: 'window_session_status' }, timeoutMs: 15_000 }])
     expect(t.events()).toEqual([])
-    t.agent.handler = () => ok({ type: 'window_session', unlocked: true, available: true, expiresAt: null, token: 'lst_x' })
+    t.agent.handler = () => ok({ type: 'window_session', unlocked: true, available: true, expiresAt: null, token: 'locket_x' })
     expect(errorOf(await t.call({ call: 'window_session', action: 'status' })).code).toBe('internal')
   })
 

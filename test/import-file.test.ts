@@ -42,7 +42,7 @@ describe('file import preview', () => {
     ['missing assignment', 'SECRET_CONTENT_WITHOUT_ASSIGNMENT', 'expected NAME=value on line 2'],
     ['invalid name', 'SECRET-CONTENT=value', 'invalid secret name on line 2'],
     ['empty name', '=SECRET_CONTENT', 'invalid secret name on line 2'],
-    ['reserved name', '__LOAD_SECRETS_PRIVATE=SECRET_CONTENT', 'invalid secret name on line 2'],
+    ['reserved name', '__LOCKET_PRIVATE=SECRET_CONTENT', 'invalid secret name on line 2'],
     ['unclosed quote', 'PRIVATE="SECRET_CONTENT', 'quoted value that starts on line 2 never closes'],
     ['unquoted multiline PEM', 'KEY=-----BEGIN PRIVATE KEY-----\nSECRET_CONTENT=\n-----END PRIVATE KEY-----', 'value on line 2 starts a multi-line block'],
     ['trailing text after quote', 'A="value" SECRET_CONTENT', 'unexpected text after the quoted value on line 2'],

@@ -1,13 +1,13 @@
 import Foundation
 import WebKit
 
-/// Serves the UI from a read-only directory under a custom scheme: lsw://app/<path>. No network port, a real origin
-/// (lsw://app) and real response headers, so the CSP below is a header, not a <meta>.
+/// Serves the UI from a read-only directory under a custom scheme: locket://app/<path>. No network port, a real origin
+/// (locket://app) and real response headers, so the CSP below is a header, not a <meta>.
 @MainActor
 final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
-    static let scheme = "lsw"
+    static let scheme = "locket"
     static let host = "app"
-    static let startURL = URL(string: "lsw://app/index.html")!
+    static let startURL = URL(string: "locket://app/index.html")!
 
     /// Everything from our origin only; nothing inline, no eval, no network, no frames, no forms, no workers.
     static let csp = [

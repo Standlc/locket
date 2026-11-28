@@ -2,7 +2,7 @@
  * The Presenter of contracts.ts (docs/electron-app.md §7.3 sheets.ts; 0.4 Presenter.swift LivePresenter).
  *
  * - askPassphrase / askNewPassphrase: a modal child BrowserWindow of the main window (a sheet on macOS), with the
- *   hardened webPreferences, its own preload (preload/sheet.cjs) and its own in-memory partition (`lsw-sheet`, the same
+ *   hardened webPreferences, its own preload (preload/sheet.cjs) and its own in-memory partition (`locket-sheet`, the same
  *   scheme handler and session hardening), loading exactly SHEET_URL. One sheet at a time: a second ask while one is
  *   open is a cancel.
  * - IPC.sheetAsk and IPC.sheetDone are answered only for the open sheet's WebContents, from its main frame at
@@ -28,7 +28,7 @@ import { dialogPath } from './validate.js'
 import { backgroundColor } from './window.js'
 import type { MainWindow } from './window.js'
 
-export const SHEET_PARTITION = 'lsw-sheet'
+export const SHEET_PARTITION = 'locket-sheet'
 export const SHEET_WIDTH = 392
 const MIN_HEIGHT = 120
 const MAX_HEIGHT = 640
@@ -78,7 +78,7 @@ export class Sheets implements Presenter {
   }
 
   async chooseFolder(): Promise<string | null> {
-    if (__LS_BUILD__ === 'test') {
+    if (__LOCKET_BUILD__ === 'test') {
       const hooks = this.o.testHooks
       hooks?.dialogs.push({ kind: 'folder', directory: null })
       return dialogPath(hooks?.folder ?? null)
@@ -94,7 +94,7 @@ export class Sheets implements Presenter {
   }
 
   async chooseImportFile(directory: string | null): Promise<string | null> {
-    if (__LS_BUILD__ === 'test') {
+    if (__LOCKET_BUILD__ === 'test') {
       const hooks = this.o.testHooks
       hooks?.dialogs.push({ kind: 'import_file', directory })
       return dialogPath(hooks?.importFile ?? null)

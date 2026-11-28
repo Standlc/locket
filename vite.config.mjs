@@ -13,7 +13,7 @@ const UI = path.join(ROOT, 'src/window/ui')
 const nonce = randomBytes(18).toString('base64')
 
 // Development only. The packaged app keeps build-window.mjs and its sealed,
-// network-free lsw:// resources. A nonce permits Vite's preamble and CSS updates.
+// network-free locket:// resources. A nonce permits Vite's preamble and CSS updates.
 export default defineConfig({
   root: UI,
   publicDir: false,

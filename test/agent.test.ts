@@ -466,8 +466,8 @@ describe('entry writes (§9.1: a write grant covers them in its project and envi
   it('set validation comes first, with the pinned texts: name, size, exists, not_found', async () => {
     const h = await harness(world)
     expectError(await h.core.handle(set({ name: '1BAD', auth: { passphrase: WRONG_PW } })), 'invalid_name',
-      'invalid secret name "1BAD"\nnames match [A-Za-z_][A-Za-z0-9_]* and may not start with __LOAD_SECRETS')
-    expectError(await h.core.handle(set({ name: '__LOAD_SECRETS_X' })), 'invalid_name')
+      'invalid secret name "1BAD"\nnames match [A-Za-z_][A-Za-z0-9_]* and may not start with __LOCKET')
+    expectError(await h.core.handle(set({ name: '__LOCKET_X' })), 'invalid_name')
     expectError(await h.core.handle(set({ value: Buffer.alloc(1024 * 1024 + 1).toString('base64') })), 'invalid_request', 'value for NEW_KEY is larger than 1048576 bytes')
     const ex = expectError(await h.core.handle(set({ name: 'DB_URL' })), 'exists', 'DB_URL already has a staging entry in api')
     expect(ex.hints).toEqual(['locket edit DB_URL --env staging'])
@@ -490,7 +490,7 @@ describe('entry writes (§9.1: a write grant covers them in its project and envi
   it('import: every name validated first, a repeated name keeps its last value, one save, created and updated', async () => {
     const h = await harness(world)
     expectError(await h.core.handle(rq('import', { entries: [{ name: 'OK', value: b64('x') }, { name: 'bad-1', value: b64('y') }, { name: '2X', value: b64('z') }] }, human())), 'invalid_name',
-      'invalid secret names "bad-1", "2X"\nnames match [A-Za-z_][A-Za-z0-9_]* and may not start with __LOAD_SECRETS')
+      'invalid secret names "bad-1", "2X"\nnames match [A-Za-z_][A-Za-z0-9_]* and may not start with __LOCKET')
     expectError(await h.core.handle(rq('import', { entries: [] }, human())), 'invalid_request', 'nothing to import')
     const nu = expectType(await h.core.handle(rq('import', { entries: [{ name: 'DB_URL', value: b64('a') }] }, human())), 'needs_unlock')
     expect(nu).toMatchObject({ reason: 'write', canGrant: true, grantKind: 'write' })
@@ -720,7 +720,7 @@ describe('projects, scopes, environments, settings (§10): a fresh approval, nev
     expectError(await h.core.handle(rq('env_add', { name: 'all' }, human())), 'invalid_request')
     expectError(await h.core.handle(rq('env_add', { name: 'dev' }, human())), 'exists', 'environment dev already exists in api')
     expectError(await h.core.handle(rq('env_add', { name: 'qa', inject_as: 'LOCKET_TOKEN' }, human())), 'invalid_request')
-    expectError(await h.core.handle(rq('env_add', { name: 'qa', inject_as: '__LOAD_SECRETS_RUN_ENV' }, human())), 'invalid_request')
+    expectError(await h.core.handle(rq('env_add', { name: 'qa', inject_as: '__LOCKET_RUN_ENV' }, human())), 'invalid_request')
     expect(expectType(await h.core.handle(rq('env_add', { name: 'qa', inject_as: 'APP_ENV' }, human())), 'needs_unlock')).toMatchObject({ reason: 'admin', canGrant: false, env: 'qa', detail: 'adds environment qa to api (APP_ENV=qa)' })
     expectError(await h.core.handle(rq('env_update', { name: 'qa', inject_as: 'X' }, human())), 'unknown_env')
     expect(expectType(await h.core.handle(rq('env_update', { name: 'staging', inject_as: null }, human())), 'needs_unlock').detail).toBe('removes the inject_as of staging in api')
@@ -1294,7 +1294,7 @@ describe('the leak check itself', () => {
   it('catches a value, a passphrase or a token (or its base64) written to the agent log or the audit', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ls-leak-'))
     try {
-      const token = sensitive(`lst_${'Z'.repeat(43)}`)
+      const token = sensitive(`locket_${'Z'.repeat(43)}`)
       for (const [file, text] of [
         ['agent.log', `2026-11-08 run run ${VALUES.api.prod.DB_URL}\n`],
         ['audit.jsonl', JSON.stringify({ detail: b64(PW) }) + '\n'],

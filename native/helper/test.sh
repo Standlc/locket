@@ -310,7 +310,7 @@ const agree = (privateKey, peer) => {
   if (s.toString("base64") !== r.shared_secret || s.length !== 32) throw new Error(`bad shared_secret ${lines[0]}`);
   return s;
 };
-const SALT = Buffer.from("load-secrets/se/v1"), AAD = Buffer.from("protector:se");
+const SALT = Buffer.from("locket/se/v1"), AAD = Buffer.from("protector:se");
 const kek = (shared, ephPub, recipientPub) =>
   Buffer.from(crypto.hkdfSync("sha256", shared, SALT, Buffer.concat([ephPub, recipientPub]), 32));
 const wrap = (shared, ephPub, recipientPub, vaultKey) => {

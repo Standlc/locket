@@ -23,7 +23,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { defaultVaultHome, vaultHomeLocations } from '../../paths.js'
+import { defaultVaultHome } from '../../paths.js'
 
 export class HomeError extends Error {}
 
@@ -89,14 +89,14 @@ export function samePath(a: string, b: string): boolean {
 
 /** The default home, under $HOME or under the user's home directory from the user database (when there is one). */
 export function isDefaultHome(home: string): boolean {
-  if (vaultHomeLocations(userHome()).some(p => samePath(home, p))) return true
+  if (samePath(home, defaultHome())) return true
   let userDb: string
   try {
     userDb = os.userInfo().homedir
   } catch {
     return false
   }
-  return userDb.startsWith('/') && vaultHomeLocations(userDb).some(p => samePath(home, p))
+  return userDb.startsWith('/') && samePath(home, defaultVaultHome(userDb))
 }
 
 function uid(): number {

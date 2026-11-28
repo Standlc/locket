@@ -8,8 +8,8 @@
  *
  * Rules enforced here:
  * - A message is accepted only from `contents` (the one window), from its main frame (not a subframe, not a
- *   detached or destroyed frame), while that frame shows exactly `lsw://app/index.html` with origin `lsw://app` or,
- *   in dev and test builds with devOrigin set, exactly `<devOrigin>/dev.html` with that origin (then lsw:// is not
+ *   detached or destroyed frame), while that frame shows exactly `locket://app/index.html` with origin `locket://app` or,
+ *   in dev and test builds with devOrigin set, exactly `<devOrigin>/dev.html` with that origin (then locket:// is not
  *   accepted). An opaque origin (a CSP sandbox) is refused even at the right URL. Anything else gets
  *   `invalid_request` "only the window's own page may call the host" (hello: null), logged by kind only.
  * - Every call carries the current documentId (stricter than 0.4, which checked it on the value-bearing calls only);
@@ -28,7 +28,7 @@
 import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
-import { vaultHomeLocations } from '../../paths.js'
+import { defaultVaultHome } from '../../paths.js'
 import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContents, WebFrameMain } from 'electron'
 import type {
   AgentFailure, AgentLink, AgentResult, ApprovalUi, BridgeApi, BuildKind, Logger, Presenter, StatePaths, WindowSelection,
@@ -115,7 +115,7 @@ function defaultHomes(): string[] {
   } catch {
     // no user database entry: $HOME alone
   }
-  return [...new Set(homes.filter(h => path.isAbsolute(h)).flatMap(vaultHomeLocations))]
+  return [...new Set(homes.filter(h => path.isAbsolute(h)).map(defaultVaultHome))]
 }
 
 export class Bridge implements BridgeApi {

@@ -111,7 +111,7 @@ try {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('--port must be between 1 and 65535')
   const support = path.join(os.homedir(), 'Library', 'Application Support')
   const real = p => { try { return fs.realpathSync(p) } catch { return p } }
-  if (['locket', 'load-secrets'].some(name => real(home) === real(path.join(support, name)))) throw new Error('Use a separate dev home, not the normal vault.')
+  if (real(home) === real(path.join(support, 'locket'))) throw new Error('Use a separate dev home, not the normal vault.')
   if (Buffer.byteLength(socket) >= 104) throw new Error('The dev home path is too long; use --home /tmp/lsdev.')
   await fsp.mkdir(home, { recursive: true, mode: 0o700 })
   await fsp.chmod(home, 0o700)

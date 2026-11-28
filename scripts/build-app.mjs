@@ -121,7 +121,7 @@ function sha256(file) {
 
 export function parseArgs(argv, env = process.env) {
   const host = process.arch === 'arm64' ? 'arm64' : 'x64'
-  const o = { archs: [host], identity: env['CODESIGN_IDENTITY'] ?? null, allowAdHoc: false, allowDirty: false, noAddon: false, updateFeed: env['LOCKET_UPDATE_FEED'] ?? env['LOAD_SECRETS_UPDATE_FEED'] ?? '' }
+  const o = { archs: [host], identity: env['CODESIGN_IDENTITY'] ?? null, allowAdHoc: false, allowDirty: false, noAddon: false, updateFeed: env['LOCKET_UPDATE_FEED'] ?? '' }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--arch') {
@@ -498,7 +498,7 @@ export function buildInfo({ state, o, team, arch, version, electronVersion, lock
 
 export async function buildApp(o) {
   log(`Locket.app ${o.archs.join(' + ')}, identity ${o.adHoc ? 'ad hoc' : o.identity}`)
-  const profile = process.env['LOCKET_NOTARY_PROFILE'] ?? process.env['LOAD_SECRETS_NOTARY_PROFILE'] ?? ''
+  const profile = process.env['LOCKET_NOTARY_PROFILE'] ?? ''
   const state = sourceState()
   checkSource(state, o)
   if (state.dirty) {

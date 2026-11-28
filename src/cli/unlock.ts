@@ -37,7 +37,7 @@ import fs from 'node:fs/promises'
 import type { GrantView, NeedsUnlock, Request, RequestType, Response } from '../protocol.js'
 import type { AgentClient } from '../agent/client.js'
 import type { GrantChoice } from '../types.js'
-import { LEGACY_TOKEN_ENV, SecretsError, TOKEN_ENV } from '../types.js'
+import { SecretsError, TOKEN_ENV } from '../types.js'
 import { pathsFor } from '../paths.js'
 import { ui } from '../ui.js'
 import { shellJoin } from '../resolve.js'
@@ -372,7 +372,7 @@ const tokenNoted = new WeakSet<object>()
 
 export async function send(client: AgentClient, req: Request, opts: SendOptions = {}): Promise<Response> {
   const env = opts.env ?? process.env
-  const token = env[TOKEN_ENV] ?? env[LEGACY_TOKEN_ENV]
+  const token = env[TOKEN_ENV]
   const hasToken = token !== undefined && token !== ''
   const finish = (res: Response): Response => {
     if (opts.report !== false) reportOutcome(res)

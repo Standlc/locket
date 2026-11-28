@@ -41,7 +41,7 @@ export async function presentConsentPanel<Model, Answer>(
   panel: ConsentPanel<Model, Answer>, model: Model, offscreen = false, onAllow?: () => void,
 ): Promise<Answer | null> {
   const appPath = app.getAppPath()
-  const partition = `lsw-${panel.name}`
+  const partition = `locket-${panel.name}`
   await prepareSession(session.fromPartition(partition), { build: 'release', devOrigin: null, webRoot: path.join(appPath, 'web'), log, label: panel.name })
   const win = new BrowserWindow({
     title: 'Locket', type: 'panel', width: WIDTH, height: 440, useContentSize: true,
@@ -145,8 +145,8 @@ function presentation<Model>(): Promise<Model> {
 export function startConsentPanel<Model, Answer>(panel: ConsentPanel<Model, Answer>): void {
   app.setActivationPolicy('accessory')
   const appPath = app.getAppPath()
-  if (__LS_BUILD__ === 'dev' && !appPath.endsWith(path.sep + DEV_BUILD_REL)) { app.exit(1); return }
-  const helper = __LS_BUILD__ === 'release' ? path.join(process.resourcesPath, '..', 'Helpers', HELPER_NAME)
+  if (__LOCKET_BUILD__ === 'dev' && !appPath.endsWith(path.sep + DEV_BUILD_REL)) { app.exit(1); return }
+  const helper = __LOCKET_BUILD__ === 'release' ? path.join(process.resourcesPath, '..', 'Helpers', HELPER_NAME)
     : path.join(appPath.slice(0, -DEV_BUILD_REL.length), 'native', 'helper', 'bin', HELPER_NAME)
   if (spawnSync(helper, ['consent-panel-parent'], { stdio: 'ignore', timeout: 2000 }).status !== 0) {
     app.exit(1)
@@ -165,7 +165,7 @@ export function startConsentPanel<Model, Answer>(panel: ConsentPanel<Model, Answ
     Menu.setApplicationMenu(null)
     app.configureHostResolver(HOST_RESOLVER)
     await session.defaultSession.setProxy(proxyConfig(null))
-    const activation = loadActivation(addonPath(__LS_BUILD__, { resourcesPath: process.resourcesPath, appPath, arch: process.arch }), log)
+    const activation = loadActivation(addonPath(__LOCKET_BUILD__, { resourcesPath: process.resourcesPath, appPath, arch: process.arch }), log)
     const answer = await presentConsentPanel(panel, model, false, () => activation.yieldActivation(HELPER_ID))
     process.stdout.write(JSON.stringify(answer) + '\n')
   }).catch(() => app.exit(1))

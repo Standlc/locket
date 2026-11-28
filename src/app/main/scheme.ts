@@ -1,9 +1,9 @@
 /**
- * `lsw://app/` (docs/electron-app.md §7.3 scheme.ts; 0.4 SchemeHandler.swift): serves only the files of APP_FILES
+ * `locket://app/` (docs/electron-app.md §7.3 scheme.ts; 0.4 SchemeHandler.swift): serves only the files of APP_FILES
  * from `<appPath>/web` (inside app.asar in a release), with the CSP as a response header. No `electron` import at run
  * time: the handler is registered on the Session main.ts and sheets.ts pass in.
  *
- * - GET only, and only `lsw://app/` with no port or credentials: anything else 403.
+ * - GET only, and only `locket://app/` with no port or credentials: anything else 403.
  * - The raw, still percent-encoded path must be exactly a key of APP_FILES (`/` is `/index.html`): one segment, no dot
  *   segment, no backslash, no query or fragment; anything else 404. The file is read from `<web root>/<name>` and the
  *   joined path must stay directly under the web root (realpath does not resolve into app.asar, so the check is
@@ -91,7 +91,7 @@ export function appSchemeHandler(webRoot: string, log: Logger): (request: Reques
   }
 }
 
-/** session.protocol.handle('lsw', …) for one session (the main window's or the sheets'). */
+/** session.protocol.handle('locket', …) for one session (the main window's or the sheets'). */
 export function registerAppScheme(ses: Session, webRoot: string, log: Logger): void {
   ses.protocol.handle(APP_SCHEME, appSchemeHandler(webRoot, log))
 }

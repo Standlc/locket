@@ -49,8 +49,8 @@ describe('release hygiene', () => {
     for (const rel of RELEASE_CHECKED as string[]) {
       const file = path.join(out, rel)
       const original = fs.readFileSync(file, 'utf8')
-      fs.writeFileSync(file, `${original}\nglobalThis.__lsTest = 1\n`)
-      expect(() => checkRelease(out)).toThrow(`the release ${rel} carries test or dev code: __lsTest`)
+      fs.writeFileSync(file, `${original}\nglobalThis.__locketTest = 1\n`)
+      expect(() => checkRelease(out)).toThrow(`the release ${rel} carries test or dev code: __locketTest`)
       fs.writeFileSync(file, original)
     }
   })

@@ -8,7 +8,7 @@
  *    ever restored.
  * 3. Electron's single instance lock (in userData, so one instance per home): a second instance quits at once and the
  *    first brings its window forward (second-instance).
- * 4. No host name resolution (hardening.ts HOST_RESOLVER_RULES, every build), lsw:// registered as privileged
+ * 4. No host name resolution (hardening.ts HOST_RESOLVER_RULES, every build), locket:// registered as privileged
  *    (standard, secure; nothing more), the sandbox enforced for every renderer, no popup or <webview> and WebRTC on
  *    proxied connections only for any WebContents (DevTools in dev builds included), and the activation policy
  *    ('prohibited' offscreen, else 'regular'). Outside test builds, the names of environment variables that keep the
@@ -55,8 +55,8 @@ const EXIT_USAGE = 64
 const EXIT_FAIL = 2
 
 const stdout = (line: string): void => { process.stdout.write(line + '\n') }
-const testHooks: TestHooks | null = __LS_BUILD__ === 'test' ? installTestHooks() : null
-const log: Logger = createLogger(__LS_BUILD__ === 'test' && testHooks !== null ? recordingWriter(testHooks, stdout) : stdout)
+const testHooks: TestHooks | null = __LOCKET_BUILD__ === 'test' ? installTestHooks() : null
+const log: Logger = createLogger(__LOCKET_BUILD__ === 'test' && testHooks !== null ? recordingWriter(testHooks, stdout) : stdout)
 
 function exitNow(code: number, type: string, fields: Record<string, unknown>): never {
   log.event(type, fields)
@@ -66,9 +66,9 @@ function exitNow(code: number, type: string, fields: Record<string, unknown>): n
 function checkArgs(): ArgsResult {
   const argv = process.argv.slice(1)
   const ctx: ArgsContext = { appPath: app.getAppPath(), isDefaultHome }
-  if (__LS_BUILD__ === 'release') {
+  if (__LOCKET_BUILD__ === 'release') {
     return parseReleaseArgs(argv)
-  } else if (__LS_BUILD__ === 'dev') {
+  } else if (__LOCKET_BUILD__ === 'dev') {
     return parseDevArgs(argv, ctx)
   } else {
     // A refused test launch must not show up in the Dock either.
@@ -90,7 +90,7 @@ function start(): void {
     exitNow(EXIT_FAIL, 'error', { message: e instanceof HomeError ? e.message : 'home: cannot prepare' })
   }
   // The argv check compared the path as given; this compares the directory it turned out to be.
-  if (__LS_BUILD__ !== 'release' && isDefaultHome(home)) {
+  if (__LOCKET_BUILD__ !== 'release' && isDefaultHome(home)) {
     exitNow(EXIT_USAGE, 'refused', { flag: '--home', reason: 'development and test builds never serve the default home' })
   }
   try {
@@ -111,7 +111,7 @@ function start(): void {
     return
   }
   app.commandLine.appendSwitch('host-resolver-rules', HOST_RESOLVER_RULES)
-  if (__LS_BUILD__ !== 'test') {
+  if (__LOCKET_BUILD__ !== 'test') {
     const names = windowEnvironmentRefusals(process.env)
     if (names.length > 0) log.event('window_env', { names, attested: false, fix: 'launchctl unsetenv NAME, then open the app again' })
   }
@@ -125,7 +125,7 @@ function start(): void {
   })
   app.setActivationPolicy(offscreen ? 'prohibited' : 'regular')
 
-  const build = __LS_BUILD__
+  const build = __LOCKET_BUILD__
   const isDefault = isDefaultHome(home)
   let shutdown: Promise<void> | null = null
   let stopping: (() => Promise<void>) | null = null
@@ -180,7 +180,7 @@ function start(): void {
     const agent = createAgentLink({ paths, build, log, state, execPath: fs.realpathSync(process.execPath) })
     const bridge = new Bridge({
       paths, build, devOrigin: devUrl?.origin ?? null, presenter: sheets, approvalUi: main.approvalUi, agent, state, log,
-      writeText: __LS_BUILD__ === 'test' && testHooks !== null ? text => { testHooks.clipboard.push(text) } : text => clipboard.writeText(text),
+      writeText: __LOCKET_BUILD__ === 'test' && testHooks !== null ? text => { testHooks.clipboard.push(text) } : text => clipboard.writeText(text),
       onAuthenticate: () => main.bringForward('authenticate', true),
       isWindowFocused: () => app.isActive() && !main.win.isDestroyed() && main.win.isFocused(),
     })
@@ -202,7 +202,7 @@ function start(): void {
     main.win.once('closed', () => sheets.closeAll())
 
     let dev: DevControls | null = null
-    if (__LS_BUILD__ !== 'release' && devUrl !== null) {
+    if (__LOCKET_BUILD__ !== 'release' && devUrl !== null) {
       dev = devControls({ url: devUrl.url, quit: () => app.quit(), reload: () => { if (!main.win.isDestroyed()) main.load() } })
     }
     try {
@@ -214,7 +214,7 @@ function start(): void {
       exitNow(EXIT_FAIL, 'error', { message: e instanceof Error ? e.message : 'window.sock' })
     }
     installMenu({ build, log, window: () => (main.win.isDestroyed() ? null : main.win) })
-    updates = startUpdates({ build, feed: __LS_UPDATE_FEED__, agent, log, window: () => (main.win.isDestroyed() ? null : main.win) })
+    updates = startUpdates({ build, feed: __LOCKET_UPDATE_FEED__, agent, log, window: () => (main.win.isDestroyed() ? null : main.win) })
 
     const endSession = (): void => bridge.endWindowSession()
     powerMonitor.on('lock-screen', endSession)
@@ -231,8 +231,8 @@ function start(): void {
 
 const argv = process.argv.slice(1)
 // Match the helper's attested argv exactly. The regular window parser rejects both panel flags.
-const panelArgv = __LS_BUILD__ === 'release' ? argv.length === 1 : argv.length === 2 && argv[0] === app.getAppPath()
-const panelFlag = __LS_BUILD__ !== 'test' && panelArgv ? argv.at(-1) : undefined
+const panelArgv = __LOCKET_BUILD__ === 'release' ? argv.length === 1 : argv.length === 2 && argv[0] === app.getAppPath()
+const panelFlag = __LOCKET_BUILD__ !== 'test' && panelArgv ? argv.at(-1) : undefined
 if (panelFlag === '--token-panel') {
   startConsentPanel(tokenPanel)
 } else if (panelFlag === '--run-panel') {

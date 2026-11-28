@@ -149,7 +149,7 @@ describe('the other calls', () => {
   it('import_values: import.validates-entire-batch-before-write', () => {
     const invalid: unknown[] = [
       [], [{ name: 'SAME', value: 'a' }, { name: 'SAME', value: 'b' }], [{ name: 'INVALID-NAME', value: 'a' }],
-      [{ name: '__LOAD_SECRETS_PRIVATE', value: 'a' }], [{ name: 'A', value: null }], [{ name: 'A', value: 'a\0b' }],
+      [{ name: '__LOCKET_PRIVATE', value: 'a' }], [{ name: 'A', value: null }], [{ name: 'A', value: 'a\0b' }],
       [{ name: 'A', value: 'é'.repeat(524_289) }], Array.from({ length: 1001 }, (_, i) => ({ name: `A${i}`, value: '' })), ['A=b'], 'A=b',
     ]
     for (const entries of invalid) expect(() => importValues({ projectId: API, env: 'prod', entries })).toThrow(Refusal)
@@ -191,7 +191,7 @@ describe('the response filter', () => {
     expect(classify({ type: 'status', version: 2 })).toEqual({ kind: 'page', response: { type: 'status', version: 2 } })
     expect(classify({ type: 'project', project: { entries: [{ name: 'A' }] } }).kind).toBe('page')
     for (const res of [
-      { type: 'value', value: 'x' }, { type: 'run', values: [] }, { type: 'export', entries: [] }, { type: 'token', token: 'lst_x' },
+      { type: 'value', value: 'x' }, { type: 'run', values: [] }, { type: 'export', entries: [] }, { type: 'token', token: 'locket_x' },
       { type: 'project', project: { entries: [{ name: 'A', value: 'x' }] } }, { type: 'project', entries: [] },
       { type: 'grants', grants: [{ token: 'x' }] }, { type: 'list', projects: [], passphrase: 'x' }, { type: 'window_session' },
       { type: 'project_directory', directory: null }, { noType: true },

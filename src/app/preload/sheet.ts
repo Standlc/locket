@@ -1,6 +1,6 @@
 /**
  * The sheet pages' preload (docs/electron-app.md §7.3 sheets.ts): exposes only `window.sheetHost` with ask, submit
- * and cancel, and only in the main frame of a page at exactly lsw://app/sheet.html. Sandboxed: CommonJS, `electron`
+ * and cancel, and only in the main frame of a page at exactly locket://app/sheet.html. Sandboxed: CommonJS, `electron`
  * the only import at run time.
  *
  * - First, guards.ts (drops refused, WebRTC globals removed from the main world), whatever the page.

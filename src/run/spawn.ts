@@ -54,7 +54,7 @@ import type { Readable } from 'node:stream'
 import tty from 'node:tty'
 import type { ProjectLabel } from '../protocol.js'
 import type { Environment, InjectedValue, MissingEntry } from '../types.js'
-import { LEGACY_TOKEN_ENV, MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, NESTED_MARKER, SecretsError, TOKEN_ENV } from '../types.js'
+import { MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, NESTED_MARKER, SecretsError, TOKEN_ENV } from '../types.js'
 import { ui } from '../ui.js'
 import { shellJoin } from '../resolve.js'
 import { Masker, maskPatterns } from './mask.js'
@@ -394,7 +394,6 @@ function spawnAndWait(
 function childBaseEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, ...handedOver }
   delete env[TOKEN_ENV]
-  delete env[LEGACY_TOKEN_ENV]
   return env
 }
 

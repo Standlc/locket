@@ -3,7 +3,7 @@
  *
  * Blocks until the user decides in the token panel, then prints on stdout exactly, in this order and nothing else:
  *
- *   LOCKET_TOKEN=lst_…
+ *   LOCKET_TOKEN=locket_…
  *   LOCKET_TOKEN_ID=<uuid>
  *   LOCKET_TOKEN_PROJECT=<project name>
  *   LOCKET_TOKEN_ENV=<env>

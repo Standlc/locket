@@ -12,23 +12,23 @@ describe('hardenedWebPreferences', () => {
   it('is exactly the hardened set, with DevTools only in dev builds', () => {
     const base = {
       sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
-      webviewTag: false, spellcheck: false, navigateOnDragDrop: false, partition: 'lsw', preload: '/app/preload/bridge.cjs',
+      webviewTag: false, spellcheck: false, navigateOnDragDrop: false, partition: 'locket', preload: '/app/preload/bridge.cjs',
       safeDialogs: true, disableDialogs: true, disableBlinkFeatures: 'FileSystemAccessLocal',
     }
-    expect(hardenedWebPreferences({ build: 'release', partition: 'lsw', preload: '/app/preload/bridge.cjs' })).toEqual({ ...base, devTools: false })
-    expect(hardenedWebPreferences({ build: 'test', partition: 'lsw', preload: '/app/preload/bridge.cjs' })).toEqual({ ...base, devTools: false })
-    expect(hardenedWebPreferences({ build: 'dev', partition: 'lsw', preload: '/app/preload/bridge.cjs' })).toEqual({ ...base, devTools: true })
+    expect(hardenedWebPreferences({ build: 'release', partition: 'locket', preload: '/app/preload/bridge.cjs' })).toEqual({ ...base, devTools: false })
+    expect(hardenedWebPreferences({ build: 'test', partition: 'locket', preload: '/app/preload/bridge.cjs' })).toEqual({ ...base, devTools: false })
+    expect(hardenedWebPreferences({ build: 'dev', partition: 'locket', preload: '/app/preload/bridge.cjs' })).toEqual({ ...base, devTools: true })
   })
 
   it('refuses a persistent partition', () => {
-    expect(() => hardenedWebPreferences({ build: 'release', partition: 'persist:lsw', preload: '/p' })).toThrow('in-memory')
+    expect(() => hardenedWebPreferences({ build: 'release', partition: 'persist:locket', preload: '/p' })).toThrow('in-memory')
   })
 })
 
 describe('requestAllowed', () => {
-  it('lets only lsw through, plus exactly the dev origin over http and ws', () => {
-    for (const url of ['lsw://app/app.js', 'lsw://other/x']) expect(requestAllowed(url, null)).toBe(true)
-    for (const url of ['https://example.com/', 'http://127.0.0.1:5173/dev.html', 'ws://127.0.0.1:5173/', 'file:///etc/hosts', 'data:text/plain,x', 'blob:lsw://app/x', 'devtools://devtools/x']) {
+  it('lets only locket through, plus exactly the dev origin over http and ws', () => {
+    for (const url of ['locket://app/app.js', 'locket://other/x']) expect(requestAllowed(url, null)).toBe(true)
+    for (const url of ['https://example.com/', 'http://127.0.0.1:5173/dev.html', 'ws://127.0.0.1:5173/', 'file:///etc/hosts', 'data:text/plain,x', 'blob:locket://app/x', 'devtools://devtools/x']) {
       expect(requestAllowed(url, null)).toBe(false)
     }
     const dev = 'http://127.0.0.1:5173'
@@ -41,11 +41,11 @@ describe('requestAllowed', () => {
 
 describe('navigationAllowed', () => {
   it('needs the main frame and exactly an allowed URL', () => {
-    const allowed = ['lsw://app/index.html']
-    expect(navigationAllowed('lsw://app/index.html', true, allowed)).toBe(true)
-    expect(navigationAllowed('lsw://app/index.html', false, allowed)).toBe(false)
-    expect(navigationAllowed('lsw://app/sheet.html', true, allowed)).toBe(false)
-    expect(navigationAllowed('lsw://app/index.html?x', true, allowed)).toBe(false)
+    const allowed = ['locket://app/index.html']
+    expect(navigationAllowed('locket://app/index.html', true, allowed)).toBe(true)
+    expect(navigationAllowed('locket://app/index.html', false, allowed)).toBe(false)
+    expect(navigationAllowed('locket://app/sheet.html', true, allowed)).toBe(false)
+    expect(navigationAllowed('locket://app/index.html?x', true, allowed)).toBe(false)
     expect(navigationAllowed('https://example.com/', true, allowed)).toBe(false)
   })
 })
@@ -93,16 +93,16 @@ describe('hardenContents', () => {
   it('denies popups, foreign navigations, redirects and webviews', () => {
     const events: Record<string, unknown>[] = []
     const wc = new FakeContents()
-    hardenContents(wc as unknown as WebContents, { allowed: ['lsw://app/index.html'], log: log(events), label: 'main' })
+    hardenContents(wc as unknown as WebContents, { allowed: ['locket://app/index.html'], log: log(events), label: 'main' })
     expect(wc.openHandler?.({ url: 'https://example.com/x?secret' })).toEqual({ action: 'deny' })
     for (const name of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
       const bad = navEvent('https://example.com/', true)
       wc.emit(name, bad)
       expect(bad.prevented).toBe(true)
-      const sub = navEvent('lsw://app/index.html', false)
+      const sub = navEvent('locket://app/index.html', false)
       wc.emit(name, sub)
       expect(sub.prevented).toBe(true)
-      const ok = navEvent('lsw://app/index.html', true)
+      const ok = navEvent('locket://app/index.html', true)
       wc.emit(name, ok)
       expect(ok.prevented).toBe(false)
     }
@@ -116,7 +116,7 @@ describe('hardenContents', () => {
   it('WebRTC on proxied connections only, set before anything loads; a page beforeunload never vetoes', () => {
     const events: Record<string, unknown>[] = []
     const wc = new FakeContents()
-    hardenContents(wc as unknown as WebContents, { allowed: ['lsw://app/sheet.html'], log: log(events), label: 'sheet' })
+    hardenContents(wc as unknown as WebContents, { allowed: ['locket://app/sheet.html'], log: log(events), label: 'sheet' })
     expect(wc.webrtc).toBe('disable_non_proxied_udp')
     const unload = { prevented: false, preventDefault() { this.prevented = true } }
     wc.emit('will-prevent-unload', unload)
@@ -127,7 +127,7 @@ describe('hardenContents', () => {
   it('intercepts and cancels every file chooser through its own debugger session, attached again after a detach', async () => {
     const events: Record<string, unknown>[] = []
     const wc = new FakeContents()
-    hardenContents(wc as unknown as WebContents, { allowed: ['lsw://app/index.html'], log: log(events), label: 'main' })
+    hardenContents(wc as unknown as WebContents, { allowed: ['locket://app/index.html'], log: log(events), label: 'main' })
     await tick()
     expect(wc.debugger.commands).toEqual([['Page.enable', undefined], ['Page.setInterceptFileChooserDialog', { enabled: true, cancel: true }]])
     expect(events).toContainEqual({ type: 'file_chooser_interception', contents: 'main', enabled: true })
@@ -161,12 +161,12 @@ describe('hardenContents', () => {
     const events: Record<string, unknown>[] = []
     const wc = new FakeContents()
     let counted = 0
-    hardenContents(wc as unknown as WebContents, { allowed: ['lsw://app/index.html'], log: log(events), label: 'main', onSubframe: () => { counted++ } })
+    hardenContents(wc as unknown as WebContents, { allowed: ['locket://app/index.html'], log: log(events), label: 'main', onSubframe: () => { counted++ } })
     const created = (frame: unknown): void => { wc.emit('frame-created', {}, { frame }) }
     // The main frame (its first load, a reload) and a frame already gone are not subframes.
     created({ parent: null, frameTreeNodeId: 1, processId: 7 })
     created(null)
-    wc.emit('did-frame-navigate', {}, 'lsw://app/index.html', -1, '', true, 7, 1)
+    wc.emit('did-frame-navigate', {}, 'locket://app/index.html', -1, '', true, 7, 1)
     await tick()
     expect([wc.crashes, counted, events.filter(e => e.type === 'subframe_refused')]).toEqual([0, 0, []])
     // An about:blank frame, then more frames of the same page: ended each time, logged and counted once.
@@ -264,7 +264,7 @@ describe('proxyConfig', () => {
 })
 
 describe('prepareSession', () => {
-  it.each(['dev', 'release', 'test'] as const)('applies the %s session rules and registers lsw once', async build => {
+  it.each(['dev', 'release', 'test'] as const)('applies the %s session rules and registers locket once', async build => {
     const events: Record<string, unknown>[] = []
     const handlers: Record<string, unknown> = {}
     const emitter = new EventEmitter()
@@ -277,7 +277,7 @@ describe('prepareSession', () => {
       setDisplayMediaRequestHandler: (h: unknown) => { handlers['display'] = h },
       setSpellCheckerEnabled: (on: boolean) => { handlers['spell'] = on },
       webRequest: { onBeforeRequest: (h: unknown) => { handlers['before'] = h } },
-      protocol: { handle: (scheme: string) => { if (scheme === 'lsw') registered++ } },
+      protocol: { handle: (scheme: string) => { if (scheme === 'locket') registered++ } },
       setProxy: async (p: unknown) => { proxy = p },
     })
     const o = { build, devOrigin: 'http://127.0.0.1:5173', webRoot: '/app/web', log: log(events), label: 'main' }
@@ -307,7 +307,7 @@ describe('prepareSession', () => {
     }
     expect(decision('devtools://devtools/remote/serve_file/script.js', 'remote')).toBe(true)
     expect(decision('https://example.com/script.js', 'remote')).toBe(true)
-    expect(decision('lsw://app/index.html')).toBe(false)
+    expect(decision('locket://app/index.html')).toBe(false)
     expect(decision('http://127.0.0.1:5173/dev.html')).toBe(false)
     expect(decision('https://example.com/?q=secret')).toBe(true)
     expect(events).toContainEqual({ type: 'request_cancelled', session: 'main', scheme: 'https', path: '/' })

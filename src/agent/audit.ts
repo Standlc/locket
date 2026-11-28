@@ -1,8 +1,8 @@
 /**
  * Append-only JSONL audit log (ARCHITECTURE §10 "Audit"). Owner: agent module. Never contains a value, a passphrase or
  * a token string: an entry is written field by field from AuditEntry's keys only (anything else a caller attaches is
- * dropped), and every token-shaped substring (`lst_` + 43 base64url characters, e.g. in a command such as
- * `sh -c 'LOCKET_TOKEN=lst_… …'`) is replaced by `lst_[redacted]` before the line exists. Readers skip a trailing
+ * dropped), and every token-shaped substring (`locket_` + 43 base64url characters, e.g. in a command such as
+ * `sh -c 'LOCKET_TOKEN=locket_… …'`) is replaced by `locket_[redacted]` before the line exists. Readers skip a trailing
  * partial line and damaged lines; lines written by 0.3 (no project, chain or agent fields) still read, with project
  * null.
  */
@@ -12,7 +12,7 @@ import type { AuditEntry, AuditOutcome } from '../types.js'
 import { SecretsError, TOKEN_PREFIX } from '../types.js'
 
 /** Any token-shaped substring (TOKEN_RE without its anchors). */
-const TOKEN_LIKE = /lst_[A-Za-z0-9_-]{43}/g
+const TOKEN_LIKE = /locket_[A-Za-z0-9_-]{43}/g
 const REDACTED = `${TOKEN_PREFIX}[redacted]`
 const OUTCOMES: readonly AuditOutcome[] = ['prompt', 'grant', 'token', 'denied', 'missing', 'error', 'none']
 

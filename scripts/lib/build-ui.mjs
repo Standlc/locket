@@ -61,7 +61,7 @@ export function pageScriptOptions({ entry, outfile, target, mode }) {
     plugins: [radixCspPlugin()],
     jsx: 'automatic',
     alias: { '@': UI },
-    define: { 'process.env.NODE_ENV': '"production"', __LS_BUILD__: JSON.stringify(mode ?? 'release') },
+    define: { 'process.env.NODE_ENV': '"production"', __LOCKET_BUILD__: JSON.stringify(mode ?? 'release') },
     outfile,
     metafile: true,
     sourcemap: false,

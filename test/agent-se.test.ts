@@ -450,14 +450,14 @@ describe('token use (§9.5 "Using"): every error with its exact message and exit
 
   it('1. not a token: "LOCKET_TOKEN is not a Locket token" (7)', async () => {
     const h = await harness(world)
-    const e = expectError(await h.core.handle(tok('lst_short', { env: 'staging', only: ['DB_URL', 'API_KEY'] })), 'token_invalid', 'LOCKET_TOKEN is not a Locket token')
+    const e = expectError(await h.core.handle(tok('locket_short', { env: 'staging', only: ['DB_URL', 'API_KEY'] })), 'token_invalid', 'LOCKET_TOKEN is not a Locket token')
     expect(e.hints).toEqual(HINTS)
     expect(exitCodeFor(e.code)).toBe(7)
   })
 
   it('2. unknown: "…is not known to this agent (it was never issued here, or the agent restarted since)" (7)', async () => {
     const h = await harness(world)
-    const e = expectError(await h.core.handle(tok(`lst_${'A'.repeat(43)}`)), 'token_invalid', 'LOCKET_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)')
+    const e = expectError(await h.core.handle(tok(`locket_${'A'.repeat(43)}`)), 'token_invalid', 'LOCKET_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)')
     expect(e.hints).toEqual(['locket request --env ENV --only NAMES  # ask for a new token', 'env -u LOCKET_TOKEN locket run -- npm test  # approve this run once instead'])
     expect(exitCodeFor(e.code)).toBe(7)
   })
@@ -583,7 +583,7 @@ describe('token use (§9.5 "Using"): every error with its exact message and exit
     await makeRunGrant(h.core)
     const n = (await agrees(h)).length
     for (const f of [{}, { auth: { passphrase: PW } }]) {
-      expectError(await h.core.handle(rq('run', { token: `lst_${'B'.repeat(43)}`, ...f }, human())), 'token_invalid')
+      expectError(await h.core.handle(rq('run', { token: `locket_${'B'.repeat(43)}`, ...f }, human())), 'token_invalid')
     }
     expect((await agrees(h)).length).toBe(n)
   })

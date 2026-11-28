@@ -86,7 +86,7 @@ extension SelfTest {
         check("import.rejects-stale-document-before-write", J.bool(staleCall?["ok"]) == false && logged("import").count == beforeImports)
 
         let invalidEntries: [Any] = [[], [["name": "SAME", "value": "a"], ["name": "SAME", "value": "b"]],
-            [["name": "INVALID-NAME", "value": "a"]], [["name": "__LOAD_SECRETS_PRIVATE", "value": "a"]],
+            [["name": "INVALID-NAME", "value": "a"]], [["name": "__LOCKET_PRIVATE", "value": "a"]],
             [["name": "A", "value": NSNull()]], [["name": "A", "value": "a\u{0}b"]],
             [["name": "A", "value": String(repeating: "é", count: 524_289)]],
             (0...ImportFile.maxEntries).map { ["name": "A\($0)", "value": ""] }]

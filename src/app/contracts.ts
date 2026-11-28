@@ -14,13 +14,13 @@ export type BuildKind = 'release' | 'dev' | 'test'
 // ---------------------------------------------------------------------------
 // Origins, pages and the CSP (ARCHITECTURE §15.1, kept byte for byte from 0.4's SchemeHandler.swift)
 
-export const APP_SCHEME = 'lsw'
+export const APP_SCHEME = 'locket'
 export const APP_HOST = 'app'
-export const APP_ORIGIN = 'lsw://app'
-export const START_URL = 'lsw://app/index.html'
-export const SHEET_URL = 'lsw://app/sheet.html'
-export const TOKEN_PANEL_URL = 'lsw://app/token.html'
-export const RUN_PANEL_URL = 'lsw://app/run.html'
+export const APP_ORIGIN = 'locket://app'
+export const START_URL = 'locket://app/index.html'
+export const SHEET_URL = 'locket://app/sheet.html'
+export const TOKEN_PANEL_URL = 'locket://app/token.html'
+export const RUN_PANEL_URL = 'locket://app/run.html'
 
 /** Everything from our origin only; nothing inline, no eval, no network, no frames, no forms, no workers. */
 export const APP_CSP = [
@@ -40,7 +40,7 @@ export const APP_CSP = [
   "base-uri 'none'",
 ].join('; ')
 
-/** The only paths `lsw://app/` serves, with their Content-Type (scheme.ts). Anything else: 404 (403 for another origin or method). */
+/** The only paths `locket://app/` serves, with their Content-Type (scheme.ts). Anything else: 404 (403 for another origin or method). */
 export const APP_FILES: Readonly<Record<string, string>> = {
   '/index.html': 'text/html; charset=utf-8',
   '/app.css': 'text/css; charset=utf-8',

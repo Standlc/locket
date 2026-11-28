@@ -2,7 +2,7 @@
  * Agent tokens (ARCHITECTURE §9.5). Owner: agent module. Pure: `now` is always a parameter, nothing here reads a
  * clock, a file or a process.
  *
- * - A token is `lst_` + base64url(32 random bytes). The store keeps only its SHA-256 (hex), in memory; the string is
+ * - A token is `locket_` + base64url(32 random bytes). The store keeps only its SHA-256 (hex), in memory; the string is
  *   returned once by issue() and never kept, logged or audited.
  * - It covers `run` only, for one project id, one environment and the approved entries by **id** (a renamed entry
  *   stays covered; a value renamed or added under an approved name is a new id and is not), presented by a process
@@ -100,7 +100,7 @@ export class TokenStore {
     }
   }
 
-  /** Generates `lst_` + base64url(randomBytes(32)) and stores only its SHA-256. The token string is returned once. */
+  /** Generates `locket_` + base64url(randomBytes(32)) and stores only its SHA-256. The token string is returned once. */
   issue(t: Omit<AgentToken, 'id' | 'hash'>): { token: string; record: AgentToken } {
     checkFields(t)
     this.seen(t.created_at)

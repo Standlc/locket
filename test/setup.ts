@@ -16,9 +16,8 @@ import { afterAll } from 'vitest'
 const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-guard-'))
 process.env['LOCKET_HOME'] = sandbox
 process.env['LOCKET_HELPER'] = 'none'
-delete process.env['__LOAD_SECRETS_RUN_ENV']   // NESTED_MARKER
+delete process.env['__LOCKET_RUN_ENV']
 delete process.env['LOCKET_TOKEN']
-delete process.env['SECRETS_TOKEN']            // TOKEN_ENV
 
 afterAll(() => {
   fs.rmSync(sandbox, { recursive: true, force: true })

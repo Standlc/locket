@@ -1,7 +1,7 @@
 /**
  * The one window (docs/electron-app.md §7.2, §7.4; 0.4 WebWindow.swift and the ApprovalUi half of Approval.swift).
  *
- * - A BrowserWindow with hardening.ts's webPreferences (partition `lsw`, preload/bridge.cjs) loading START_URL, or
+ * - A BrowserWindow with hardening.ts's webPreferences (partition `locket`, preload/bridge.cjs) loading START_URL, or
  *   exactly the dev URL in development. 980×640 content, at least 760×460, centred, a hidden title bar over a
  *   full-size page (titleBarStyle 'hidden'; the top 24 px drag the window, as WindowDragRegion did), the page's
  *   background, content protection on. Shown on ready-to-show unless offscreen; never restored from saved state.
@@ -26,7 +26,7 @@ import type { Activation } from './activation.js'
 import { hardenContents, hardenedWebPreferences } from './hardening.js'
 import { watchWindowIdle } from './idle-lock.js'
 
-export const MAIN_PARTITION = 'lsw'
+export const MAIN_PARTITION = 'locket'
 export const CONTENT_WIDTH = 980
 export const CONTENT_HEIGHT = 640
 export const MIN_WIDTH = 760

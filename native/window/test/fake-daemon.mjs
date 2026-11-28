@@ -18,7 +18,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const FAKE_VALUE = 'postgres://app:FAKE-VALUE-7f3a9c@db.internal/api'
-export const FAKE_TOKEN = 'lst_FAKETOKENfaketokenFAKETOKENfaketokenFAKE0'
+export const FAKE_TOKEN = 'locket_FAKETOKENfaketokenFAKETOKENfaketokenFAKE0'
 const B64 = s => Buffer.from(s).toString('base64')
 
 const argHome = process.argv[2]

@@ -149,24 +149,14 @@ describe('the default home', () => {
     expect(fs.existsSync(path.join(support, 'locket'))).toBe(false)
   })
 
-  it('folds case fully and ignores the normalization form: the legacy home also uses APFS case folding', () => {
+  it('folds the default path as APFS does and ignores normalization form', () => {
     process.env['HOME'] = root
-    const support = path.join(root, 'Library', 'Application Support')
-    for (const name of ['load-ſecrets', 'LOAD-ſECRETS', 'load-secret\u017F']) {
-      expect({ name, missing: isDefaultHome(path.join(support, name)) }).toEqual({ name, missing: true })
-    }
-    fs.mkdirSync(support, { recursive: true })
-    expect(isDefaultHome(path.join(support, 'load-ſecrets'))).toBe(true)
-    expect(foldedName('load-ſecrets')).toBe('load-secrets')
+    const variant = path.join(root, 'Library', 'Application ſupport', 'locKet')
+    expect(isDefaultHome(variant)).toBe(true)
+    fs.mkdirSync(defaultHome(), { recursive: true })
+    expect(isDefaultHome(variant)).toBe(true)
     expect(foldedName('Straße')).toBe(foldedName('STRASSE'))
-    expect(samePath(path.join(root, 'caf\u00e9'), path.join(root, 'CAFE\u0301'))).toBe(true)
-    expect(isDefaultHome(path.join(support, 'locket-ſ'))).toBe(false)
-    // Where the volume folds case (APFS by default), it agrees: the ſ spelling made the default home.
-    fs.mkdirSync(path.join(root, 'Probe'))
-    if (fs.existsSync(path.join(root, 'probe'))) {
-      fs.mkdirSync(path.join(support, 'load-ſecrets'))
-      expect(fs.existsSync(path.join(support, 'load-secrets'))).toBe(true)
-    }
+    expect(samePath(path.join(root, 'café'), path.join(root, 'CAFE\u0301'))).toBe(true)
   })
 
   it('is also the default home under the user database home, whatever $HOME says', () => {
@@ -184,25 +174,13 @@ describe('the default home', () => {
     expect(prepareHome(path.join(root, 'HOME'))).toBe(path.join(root, 'Home'))
   })
 
-  it('opens an existing vault in place from the CLI and app, even when the new directory is empty', () => {
+  it('uses the same default for the CLI and app', () => {
     vi.stubEnv('HOME', root)
     vi.stubEnv('LOCKET_HOME', '')
-    vi.stubEnv('LOAD_SECRETS_HOME', '')
     try {
-      const support = path.join(root, 'Library', 'Application Support')
-      const current = path.join(support, 'locket')
-      const legacy = path.join(support, 'load-secrets')
-      expect(homeDir()).toBe(current)
-      fs.mkdirSync(legacy, { recursive: true })
-      fs.writeFileSync(path.join(legacy, 'vault.json'), '{}')
-      fs.mkdirSync(current)
-      expect(homeDir()).toBe(legacy)
-      expect(defaultHome()).toBe(legacy)
-      expect(isDefaultHome(current)).toBe(true)
-      expect(isDefaultHome(legacy)).toBe(true)
-      fs.writeFileSync(path.join(current, 'vault.json'), '{}')
-      expect(homeDir()).toBe(current)
-      expect(defaultHome()).toBe(current)
+      const expected = path.join(root, 'Library', 'Application Support', 'locket')
+      expect(homeDir()).toBe(expected)
+      expect(defaultHome()).toBe(expected)
     } finally {
       vi.unstubAllEnvs()
     }

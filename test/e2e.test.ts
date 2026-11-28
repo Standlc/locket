@@ -134,7 +134,7 @@ describe('e2e (helper off)', () => {
     const bad = await cli(w, ['run', '--env', 'staging', '--', 'true'], { cwd: w.repo, env: { LOCKET_TOKEN: 'not-a-token' } })
     expect(bad.code).toBe(7)
     expect(bad.stderr.split('\n')[0]).toBe('error: LOCKET_TOKEN is not a Locket token')
-    const unknown = await cli(w, ['run', '--env', 'staging', '--', 'true'], { cwd: w.repo, env: { LOCKET_TOKEN: 'lst_' + 'A'.repeat(43) } })
+    const unknown = await cli(w, ['run', '--env', 'staging', '--', 'true'], { cwd: w.repo, env: { LOCKET_TOKEN: 'locket_' + 'A'.repeat(43) } })
     expect(unknown.code).toBe(7)
     expect(unknown.stderr.split('\n')[0]).toBe('error: LOCKET_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)')
     expect(unknown.stderr).not.toContain(NO_TERMINAL)

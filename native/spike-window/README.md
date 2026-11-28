@@ -19,7 +19,7 @@ it starts.
 | Question | Recommendation |
 |---|---|
 | 1. Host | A **minimal `.app` bundle** (`Locket.app`: Info.plist, icon, `Resources/web/`, ad-hoc signed, one per-arch slice), shipped inside the existing `@locket/darwin-<arch>` npm package next to the helper, **launched with `/usr/bin/open -a`**. The unbundled executable works technically (proven), but the bundle is clearly better: real name and icon everywhere, LaunchServices activation and single-instance semantics, and **launchd as the parent**, so the window is never inside an agent's process chain (v2 §2/§3). Keep the helper unbundled and unchanged. |
-| 2. Loading | **`WKURLSchemeHandler` on a custom scheme** (`lsw://app/…`) serving the sealed `Resources/web/` files, with a **CSP response header**, `Cache-Control: no-store`, a non-persistent data store, a navigation delegate that allows only `lsw://app` main-frame loads, a UI delegate that refuses popups and JS dialogs, Safe Browsing off. Not `loadFileURL` (no headers so no header CSP, `file://` origin, `fetch` of own files fails). |
+| 2. Loading | **`WKURLSchemeHandler` on a custom scheme** (`locket://app/…`) serving the sealed `Resources/web/` files, with a **CSP response header**, `Cache-Control: no-store`, a non-persistent data store, a navigation delegate that allows only `locket://app` main-frame loads, a UI delegate that refuses popups and JS dialogs, Safe Browsing off. Not `loadFileURL` (no headers so no header CSP, `file://` origin, `fetch` of own files fails). |
 | 3. Bridge | **`WKScriptMessageHandlerWithReply`** in the page world (JS gets a Promise). Native owns the daemon request: it sets `v` and `caller`, drops `auth`, allow-lists request types, withholds any response carrying a value. Native-to-JS push with **`callAsyncJavaScript(…, arguments:)`** into a queue installed by a document-start user script. One daemon connection per request, exactly the daemon's framing. |
 | 3b. Secrets in the page | **None, ever.** Reveal is a native popover, copy goes native/daemon → helper `copy`, values are typed into a native sheet, the passphrase into a native `NSSecureTextField` sheet. The page only handles names and metadata. This removes most of question 7. |
 | 4. Single instance | **`<home>/window.lock` (flock) + `<home>/window.sock` (0600 AF_UNIX) owned by the window process.** The CLI connects and sends one `show` line; if nothing listens it launches the app and sends `show` once the socket appears. Activation: the CLI then runs `open -a <bundle>` (LaunchServices reopen; proven delivered); the window's own `NSApp.activate()` is only a fallback. Not the daemon (different lifetime, framing), not NSDistributedNotificationCenter (anyone can post and observe, no reply). |
@@ -32,7 +32,7 @@ it starts.
 Sources/main.swift            modes: selftest | serve | show | make-icon | version
 Sources/App.swift             options, app delegate, programmatic main menu, `serve` (the window + single instance), `show` client, icon
 Sources/WebWindow.swift       hardened WKWebView + NSWindow, navigation/UI delegates, snapshot, crash reload
-Sources/SchemeHandler.swift   lsw://app scheme handler, CSP and headers, path allow-list
+Sources/SchemeHandler.swift   locket://app scheme handler, CSP and headers, path allow-list
 Sources/Bridge.swift          JS <-> native bridge, daemon relay (allow-list, caller, needs_unlock -> native passphrase)
 Sources/NativeViews.swift     passphrase sheet, reveal popover, value editor (+ live versions for --visible)
 Sources/SingleInstance.swift  window.lock / window.sock server and client
@@ -102,7 +102,7 @@ Check names are as printed by `run.sh`; `bare.*` is the unbundled executable, `b
 
 ### 2. Loading with no network port
 
-- `load.scheme`: `lsw://app/index.html`, origin `lsw://app`, `isSecureContext` true (so `crypto.subtle` etc. work),
+- `load.scheme`: `locket://app/index.html`, origin `locket://app`, `isSecureContext` true (so `crypto.subtle` etc. work),
   only `/index.html`, `/app.css`, `/app.js` served; anything else 403/404 (dot segments, unknown extensions, paths
   outside the root are refused).
 - `load.csp`: the CSP **header** from the scheme handler is enforced: the inline probe in index.html did not run, an
@@ -363,6 +363,6 @@ paths) in `src/native/window-hashes.ts`, checked before each launch; the repo's 
    `window.sock`, send `show`. Exit 0.
 
 **Window process:** take `window.lock` with `flock(LOCK_EX|LOCK_NB)` (busy: hand the `show` over and exit), unlink a
-stale `window.sock` and bind it 0600, load `lsw://app/index.html` with the hardened configuration above, set
+stale `window.sock` and bind it 0600, load `locket://app/index.html` with the hardened configuration above, set
 activation policy `.regular`, show the window, quit on close. Everything that touches plaintext stays native: reveal
 popover, value editor sheet, passphrase sheet, setup sheet.

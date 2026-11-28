@@ -40,7 +40,7 @@ final class WindowDragRegion: NSView {
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
 }
 
-/// The one window: a hardened WKWebView showing lsw://app/index.html. Offscreen (never ordered front) in test modes.
+/// The one window: a hardened WKWebView showing locket://app/index.html. Offscreen (never ordered front) in test modes.
 @MainActor
 final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     let webView: HardenedWebView

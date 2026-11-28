@@ -29,7 +29,7 @@ const caller: CallerContext = {
   command: ['npm', 'test'], tty: true, gui: true, client: 'cli',
 }
 const runReq: Request = { type: 'run', v: PROTOCOL_VERSION, caller }
-const TOKEN = 'lst_' + 'B'.repeat(43)
+const TOKEN = 'locket_' + 'B'.repeat(43)
 
 let home: string
 let stderr: string[]

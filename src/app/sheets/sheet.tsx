@@ -1,6 +1,6 @@
 /**
  * The passphrase and setup sheets (docs/electron-app.md §7.3; 0.4 NativeViews.swift), one page loaded at
- * lsw://app/sheet.html in a modal child window. It talks only to `window.sheetHost` (preload/sheet.ts): what to ask,
+ * locket://app/sheet.html in a modal child window. It talks only to `window.sheetHost` (preload/sheet.ts): what to ask,
  * then one answer or a cancel. The main page never sees this page or its passphrase.
  *
  * Password fields are type=password (Chromium turns on secure keyboard entry while one has focus), with no

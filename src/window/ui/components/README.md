@@ -109,7 +109,7 @@ npm run dev
 ```
 
 Vite serves the React page inside **Locket — Development** with Fast Refresh and live CSS updates. The
-separate vault at `.tmp-dist/window-dev/` persists across restarts. Close the window or press Ctrl-C to stop.
+separate vault at `.tmp-dist/locket-dev/` persists across restarts. Close the window or press Ctrl-C to stop.
 Swift and daemon edits need a restart; the launcher rebuilds changed Swift sources. Requires Node 22.12+.
 
 To add a component and validate a packaged build:

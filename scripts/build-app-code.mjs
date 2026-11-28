@@ -5,12 +5,12 @@
 //   OUT/main/main.mjs              the main process (ESM, `electron` external), from src/app/main/main.ts
 //   OUT/preload/bridge.cjs         the main page's preload (sandboxed: CommonJS, only `electron` external)
 //   OUT/preload/{sheet,token,run}.cjs   each standalone sheet's preload
-//   OUT/web/                       local HTML, JavaScript and shared CSS served at lsw://app/ (scheme.ts)
+//   OUT/web/                       local HTML, JavaScript and shared CSS served at locket://app/ (scheme.ts)
 //   OUT/addon/…                    (when present) the activation addon, copied by whoever builds it
 //
 //   node scripts/build-app-code.mjs --mode release|dev|test --out DIR
 //
-// --mode sets __LS_BUILD__: release builds carry no dev or test code (dead branches are dropped by minification), and
+// --mode sets __LOCKET_BUILD__: release builds carry no dev or test code (dead branches are dropped by minification), and
 // a release main.mjs or preload holding a marker of that code (RELEASE_FORBIDDEN) fails the build.
 // Exports buildAppCode() and watchAppCode() for scripts/dev-app.mjs and scripts/build-app.mjs.
 import fs from 'node:fs'
@@ -36,9 +36,9 @@ function checkElectron() {
 
 function defines(mode, updateFeed) {
   return {
-    __LS_BUILD__: JSON.stringify(mode),
-    __LS_VERSION__: JSON.stringify(PKG.version),
-    __LS_UPDATE_FEED__: JSON.stringify(mode === 'release' ? updateFeed ?? '' : ''),
+    __LOCKET_BUILD__: JSON.stringify(mode),
+    __LOCKET_VERSION__: JSON.stringify(PKG.version),
+    __LOCKET_UPDATE_FEED__: JSON.stringify(mode === 'release' ? updateFeed ?? '' : ''),
     'process.env.NODE_ENV': '"production"',
   }
 }
@@ -54,7 +54,7 @@ function mainOptions(mode, out, updateFeed) {
     target: NODE_TARGET,
     external: ['electron'],
     // ESM output still needs `require` for CommonJS dependencies bundled in.
-    banner: { js: "import { createRequire as __lsCreateRequire } from 'node:module'; const require = __lsCreateRequire(import.meta.url);" },
+    banner: { js: "import { createRequire as __locketCreateRequire } from 'node:module'; const require = __locketCreateRequire(import.meta.url);" },
     minify: mode === 'release',
     keepNames: true,
     sourcemap: mode === 'release' ? false : 'inline',
@@ -101,7 +101,7 @@ function checkPreloads(metafile) {
  * prefix and the test and dev switches with their parsers.
  */
 export const RELEASE_FORBIDDEN = [
-  '__lsTest', 'installTestHooks', 'recordingWriter', 'dev-reload', 'dev-status', 'dev-quit', 'devControls',
+  '__locketTest', 'installTestHooks', 'recordingWriter', 'dev-reload', 'dev-status', 'dev-quit', 'devControls',
   'playwright-core/lib/server/electron', '--inspect=0', '--remote-debugging-port=0', '--offscreen', '--dev-url',
   'parseTestArgs', 'parseDevArgs',
 ]
@@ -166,7 +166,7 @@ export async function watchAppCode({ mode, out, onMain, onReload, onError = e =>
     entryPoints: SHEET_PAGES.map(name => path.join(SHEETS, name + '.tsx')), outdir: path.join(out, 'web'),
     bundle: true, minify: false, format: 'iife', platform: 'browser', jsx: 'automatic',
     alias: { '@': path.join(ROOT, 'src', 'window', 'ui') },
-    define: { 'process.env.NODE_ENV': '"development"', __LS_BUILD__: JSON.stringify(mode) },
+    define: { 'process.env.NODE_ENV': '"development"', __LOCKET_BUILD__: JSON.stringify(mode) },
     tsconfig: path.join(APP, 'tsconfig.json'),
     plugins: [notify(onReload, 'sheets')],
   }

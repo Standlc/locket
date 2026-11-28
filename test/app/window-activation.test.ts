@@ -72,7 +72,7 @@ describe('onScreensSleep', () => {
         state: new FakeState(), log: new FakeLog(), writeText: () => undefined,
       })
       const ipc = new FakeIpc()
-      const contents = fakeContents(fakeFrame('lsw://app/index.html'))
+      const contents = fakeContents(fakeFrame('locket://app/index.html'))
       bridge.attach(ipc as unknown as IpcMain, contents as unknown as WebContents)
       const page = from(contents)
       const documentId = hello(ipc, page)

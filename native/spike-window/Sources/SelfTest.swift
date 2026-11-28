@@ -113,7 +113,7 @@ final class SelfTest {
 
         // 2. Loading through the custom scheme, CSP from the response header
         let loc = try? await ww.js("return { href: location.href, origin: location.origin, secure: window.isSecureContext }") as? [String: Any]
-        check("load.scheme", (loc?["href"] as? String) == "lsw://app/index.html" && ww.scheme.served.contains("/app.js"), [
+        check("load.scheme", (loc?["href"] as? String) == "locket://app/index.html" && ww.scheme.served.contains("/app.js"), [
             "location": Log.plain(loc), "served": ww.scheme.served, "refused": ww.scheme.refused,
         ])
 
@@ -244,7 +244,7 @@ final class SelfTest {
             let evalBlocked = false; try { eval('1'); } catch (e) { evalBlocked = true; }
             let fnBlocked = false; try { new Function('return 1')(); } catch (e) { fnBlocked = true; }
             let wsBlocked = false; try { new WebSocket('wss://example.invalid/'); } catch (e) { wsBlocked = true; }
-            const f = document.createElement('iframe'); f.src = 'lsw://app/index.html'; document.body.appendChild(f);
+            const f = document.createElement('iframe'); f.src = 'locket://app/index.html'; document.body.appendChild(f);
             await new Promise(r => setTimeout(r, 500));
             let frameLoaded = false; try { frameLoaded = !!(f.contentDocument && f.contentDocument.body && f.contentDocument.body.childElementCount); } catch (e) {}
             f.remove();
@@ -259,7 +259,7 @@ final class SelfTest {
             "result": Log.plain(csp), "policy": AppSchemeHandler.csp,
         ])
 
-        // 2. Navigation restricted to lsw://app
+        // 2. Navigation restricted to locket://app
         let nav = try? await ww.js("""
             const popup = window.open('https://example.invalid/popup');
             location.href = 'https://example.invalid/away';
@@ -274,7 +274,7 @@ final class SelfTest {
             """) as? [String: Any]
         let blocked = ww.blockedNavigations
         // file: from a non-file origin is refused by WebKit itself before the policy delegate; the page must not move.
-        check("load.navigation-restricted", (nav?["href"] as? String) == "lsw://app/index.html" && (nav?["popup"] is NSNull)
+        check("load.navigation-restricted", (nav?["href"] as? String) == "locket://app/index.html" && (nav?["popup"] is NSNull)
               && blocked.contains { $0.hasPrefix("https://example.invalid/away") } && blocked.contains { $0.hasPrefix("data:") }
               && blocked.contains { $0.hasPrefix("https://example.invalid/link") } && ww.blockedPopups.count == 1, [
             "page": Log.plain(nav), "blockedByPolicyDelegate": blocked, "blockedPopups": ww.blockedPopups,

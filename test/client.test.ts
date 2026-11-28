@@ -2,8 +2,7 @@
  * The client (ARCHITECTURE §13, protocol.ts transport): one JSON line each way, auto-start with an allow-listed
  * environment, the 120 s deadline, and how a protocol-2 client meets an agent of another version on the same socket:
  * an older one is stopped with the shutdown of ITS protocol, then this version's agent starts and the request is sent
- * again once; a newer one is left running. Neither ever hangs or touches the vault file (also shown against the real
- * 0.3.0 agent of the v1 reference tree when LOCKET_BASELINE names it).
+ * again once; a newer one is left running. Neither ever hangs or touches the vault file.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs/promises'
@@ -12,8 +11,6 @@ import path from 'node:path'
 import net from 'node:net'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { spawn } from 'node:child_process'
-import { pathToFileURL } from 'node:url'
 import { AgentClient, DEFAULT_TIMEOUT_MS, agentEnv, agentProtocolOf, currentCaller, guiSession, tmuxSessionSsh } from '../src/agent/client.js'
 import { startAgent } from '../src/agent/server.js'
 import type { AgentHandle } from '../src/agent/server.js'
@@ -464,55 +461,6 @@ describe('AgentClient against the real agent', () => {
     await AgentClient.connect({ home, autoStart: false }).then(c => c.request({ type: 'shutdown', v: PROTOCOL_VERSION }))
     await waitFor(() => !alive(pid), 5000, 'the agent process to exit')
   }, 15_000)
-})
-
-const BASELINE = process.env['LOCKET_BASELINE'] ?? ''
-const haveBaseline = BASELINE !== '' && await fs.stat(path.join(BASELINE, 'dist', 'agent', 'main.js')).then(() => true, () => false)
-
-describe('a v2 client meets the real 0.3.0 agent on the same socket (LOCKET_BASELINE)', () => {
-  it.skipIf(!haveBaseline)('the 0.3 agent is stopped by its own shutdown, this agent starts, the format-1 vault is left byte for byte', async () => {
-    const p = pathsFor(home)
-    const fixture = JSON.parse(await fs.readFile(new URL('./fixtures/v1/walkthrough.json', import.meta.url), 'utf8')) as { vault: unknown }
-    await fs.writeFile(p.vault, JSON.stringify(fixture.vault, null, 2), { mode: 0o600 })
-    const before = await fs.readFile(p.vault)
-    // BASELINE has no node_modules: its bare imports (zod, picomatch) resolve from this repository's.
-    const hooks = path.join(home, 'resolve-hooks.mjs')
-    await fs.writeFile(hooks, `
-let fallback
-export async function initialize(data) { fallback = data.fallback }
-export async function resolve(specifier, context, next) {
-  try { return await next(specifier, context) } catch (e) {
-    if (e?.code !== 'ERR_MODULE_NOT_FOUND' || /^(?:[./]|node:|file:)/.test(specifier)) throw e
-    return next(specifier, { ...context, parentURL: fallback })
-  }
-}`)
-    const loader = path.join(home, 'loader.mjs')
-    await fs.writeFile(loader, `import { register } from 'node:module'\nregister(${JSON.stringify(pathToFileURL(hooks).href)}, import.meta.url, { data: { fallback: ${JSON.stringify(pathToFileURL(path.resolve('package.json')).href)} } })\n`)
-    const oldAgent = spawn(process.execPath, ['--import', pathToFileURL(loader).href, path.join(BASELINE, 'dist', 'agent', 'main.js')], {
-      cwd: '/', stdio: 'ignore', env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: os.homedir(), LOAD_SECRETS_HOME: home, LOAD_SECRETS_HELPER: 'none' },
-    })
-    const oldPid = oldAgent.pid!
-    try {
-      await waitFor(() => exists(p.socket), 8000, 'the 0.3 agent socket')
-      const client = await AgentClient.connect({ home })
-      const res = await client.request(statusReq)
-      expect(res).toMatchObject({ type: 'status', version: 2, vaultExists: true, vaultFormat: null })
-      await waitFor(() => !alive(oldPid), 5000, 'the 0.3 agent to exit')
-      const newPid = Number.parseInt((await fs.readFile(p.pidFile, 'utf8')).trim(), 10)
-      expect(newPid).not.toBe(oldPid)
-      expect((res as Extract<Response, { type: 'status' }>).pid).toBe(newPid)
-      expect((await fs.readFile(p.vault)).equals(before)).toBe(true)
-      expect(await exists(p.backups)).toBe(false)
-      // The new agent rejects the unsupported format-1 vault, and still changes nothing.
-      const run = await client.request({ type: 'run', v: PROTOCOL_VERSION, caller })
-      expect(run).toMatchObject({ type: 'error', code: 'io' })
-      expect((await fs.readFile(p.vault)).equals(before)).toBe(true)
-      expect(await client.request({ type: 'shutdown', v: PROTOCOL_VERSION })).toEqual({ type: 'ok' })
-      await waitFor(() => !alive(newPid), 5000, 'the v2 agent to exit')
-    } finally {
-      if (alive(oldPid)) oldAgent.kill('SIGKILL')
-    }
-  }, 30_000)
 })
 
 describe('agentEnv: the auto-started agent\'s allow-list', () => {

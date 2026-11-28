@@ -29,15 +29,15 @@ const b64 = (b: Buffer) => b.toString('base64')
  * R = sha256("locket se KAT recipient"), E = sha256("locket se KAT ephemeral"), K = 00..1f, nonce = a0..ab.
  */
 const KAT = {
-  recipient: hex('4fc26f4f054757dbcfe95df011d2dded1fb9e860763f3c717f888ae558753d27'),
-  recipientPub: hex('0497c3e8212e74950ff9dfe262d0330f74ee39dba434bc12c592b4887a5388746430e03d1d57e82c45f75b2e02450027f5801aa58bec82244b5f2d88d5ed136c92'),
-  ephemeral: hex('e405d491e3d1d290a8a037f867bf58ff5c83ca95c5d2497b23e7424dfed12991'),
-  ephemeralPub: hex('0400e28e05596d696c5d59aaf85e942320b02e898884a3906470812946f3806e9303fbaa35b3f6948bbbcea8908ad9381e1f1fcdda188231193181060379346c8e'),
-  shared: hex('2ff958a4d9f95ec0600d3cd50d2beb686002beb9b2dc81ffa68aefe1b7e4f410'),
-  kek: hex('2cf3f82367f7a53623fbc7c7aa6d893c77544b5a7d1d37e730a0731e851ba85c'),
+  recipient: hex('6d4c5c53f142f94c5485da589799d745b83b450edd51fae01828b8950da83e30'),
+  recipientPub: hex('041f42c4e93ff22d91e79902849baa3c64dfe21eb49a13c155db1f1c3affb761683e8efbc465d6cb870bbfbcb668ce038ef38f5a479e50a9f1713f0afaa041bd4f'),
+  ephemeral: hex('6d04192b842f6fcaafa4688577bb5d3f00e416c46a8d6d7a508c641e1f9e93b6'),
+  ephemeralPub: hex('04441e09fb365b887ba9c4528a0e7e13f5f34eeb5ff30c9d02ee20668f7d627f6b52debe2e220f67f98001ac7287ac155a659ed851e80f264db0b372cbfcfe5bc2'),
+  shared: hex('bcadce770cfe51b0210dfadc5b4cbd3f6162cd42158129d4af9ba992ba318cc0'),
+  kek: hex('35582980665d6c0cca307f6ca59d03900ce3135bd82f2bf9e2cab0d7c497234f'),
   vaultKey: Buffer.from(Array.from({ length: 32 }, (_, i) => i)),
   nonce: hex('a0a1a2a3a4a5a6a7a8a9aaab'),
-  ct: hex('7a6a8638d84e1cbac3c4a9abef948585e7f9f3e2abdaac94cdfe4fb645a486fa7f781bbc8724d015ffe8fa6069ea3b22'),
+  ct: hex('9dc4a50949a20c576826bb62449f4ce9110939d11de4e9072d9683ab1c495b24bd437665f1c60db354d21da19acfa7ee'),
 }
 
 const katWrapped = (): SeWrapped => ({ ephemeral_pub: b64(KAT.ephemeralPub), nonce: b64(KAT.nonce), ct: b64(KAT.ct) })
@@ -63,7 +63,7 @@ function flip(b64s: string, index: number): string {
 /** Independent §2 decryption with plain node:crypto (no code from src/). */
 function referenceUnwrap(w: SeWrapped, recipientPub: Buffer, shared: Buffer): Buffer {
   const eph = Buffer.from(w.ephemeral_pub, 'base64')
-  const kek = Buffer.from(hkdfSync('sha256', shared, Buffer.from('load-secrets/se/v1'), Buffer.concat([eph, recipientPub]), 32))
+  const kek = Buffer.from(hkdfSync('sha256', shared, Buffer.from('locket/se/v1'), Buffer.concat([eph, recipientPub]), 32))
   const ct = Buffer.from(w.ct, 'base64')
   const d = createDecipheriv('aes-256-gcm', kek, Buffer.from(w.nonce, 'base64'))
   d.setAAD(Buffer.from('protector:se'))
@@ -102,7 +102,7 @@ function leadingZeroSharedPair(): { a: { privateKey: Buffer; publicKey: Buffer }
 
 describe('ECIES constants (m2-design §2)', () => {
   it('match the design byte for byte', () => {
-    expect(SE_HKDF_SALT).toBe('load-secrets/se/v1')
+    expect(SE_HKDF_SALT).toBe('locket/se/v1')
     expect(PROTECTOR_SE_AAD).toBe('protector:se')
     expect(P256_PUBLIC_KEY_BYTES).toBe(65)
     expect(P256_SCALAR_BYTES).toBe(32)
@@ -466,7 +466,7 @@ describe('contract: request schemas of protocol 2', () => {
   })
 
   it('run with token and only; token_request durations; grants without where', () => {
-    ok({ type: 'run', token: 'lst_x', only: ['A', 'B'], strict: true })
+    ok({ type: 'run', token: 'locket_x', only: ['A', 'B'], strict: true })
     ok({ type: 'token_request', env: 'staging', names: ['A'], duration: { type: 'minutes', minutes: 60 }, label: 'claude: tests' })
     ok({ type: 'token_request', env: 'staging', names: ['A'], duration: { type: 'session' } })
     bad({ type: 'token_request', names: ['A'], duration: { type: 'session' } })

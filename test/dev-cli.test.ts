@@ -19,7 +19,7 @@ const agents: AgentHandle[] = []
 
 beforeAll(async () => {
   checkout = await fs.realpath(await fs.mkdtemp('/tmp/ls-devcli-'))
-  devHome = path.join(checkout, '.tmp-dist/window-dev')
+  devHome = path.join(checkout, '.tmp-dist/locket-dev')
   regularHome = path.join(checkout, 'Library/Application Support/locket')
   await fs.mkdir(path.join(checkout, 'scripts'))
   for (const file of ['dev-cli.mjs', 'dev-paths.mjs']) {

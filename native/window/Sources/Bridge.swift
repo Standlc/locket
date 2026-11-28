@@ -4,7 +4,7 @@ import WebKit
 /// The page ⇄ native bridge (ARCHITECTURE §15.2).
 ///
 /// UI → native: `window.webkit.messageHandlers.locket.postMessage(call)` resolves with a BridgeReply
-/// (WKScriptMessageHandlerWithReply, page content world, main frame of lsw://app only). Every call is validated; a
+/// (WKScriptMessageHandlerWithReply, page content world, main frame of locket://app only). Every call is validated; a
 /// `request` body is rebuilt from an allow-list (Validate), so `v`, `caller`, `auth` and `grant` are always the host's.
 /// native → UI: `window.__locketBridge.receive(event)` through callAsyncJavaScript with the event as an argument, into
 /// the queue the document-start user script installs. Neither path is subject to the page's CSP.
@@ -536,7 +536,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         guard current() else { return Self.cancelledReply }
         let finalSession = await windowSession("status")
         guard current(), J.bool((finalSession["session"] as? [String: Any])?["unlocked"]) == true else { return Self.cancelledReply }
-        let homes = [link.paths.home, HomePaths.support + "/locket", HomePaths.support + "/load-secrets"]
+        let homes = [link.paths.home, HomePaths.defaultHome]
         let draft = await Task.detached(priority: .userInitiated) {
             do { return Result<ImportFile.Draft, ImportFile.Failure>.success(try ImportFile.read(path, protectedHomes: homes)) }
             catch let failure as ImportFile.Failure { return .failure(failure) }
@@ -569,7 +569,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             for entry in raw {
                 guard let name = J.string(entry["name"], max: Validate.maxName),
                       name.range(of: "\\A[A-Za-z_][A-Za-z0-9_]*\\z", options: .regularExpression) != nil,
-                      !name.hasPrefix("__LOAD_SECRETS"), names.insert(name).inserted else {
+                      !name.hasPrefix("__LOCKET"), names.insert(name).inserted else {
                     throw Validate.refuse("Each imported secret needs a valid, unique name.")
                 }
                 guard let value = entry["value"] as? String, !value.contains("\u{0}") else { throw Validate.refuse("Imported values must be text without null bytes.") }

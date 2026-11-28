@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { appendAudit, auditLine, readAudit, redactTokens } from '../src/agent/audit.js'
 import { TokenStore } from '../src/agent/tokens.js'
-import { SecretsError } from '../src/types.js'
+import { SecretsError, TOKEN_PREFIX } from '../src/types.js'
 import type { AuditEntry } from '../src/types.js'
 
 let home: string
@@ -122,7 +122,7 @@ describe('appendAudit / readAudit', () => {
 
 describe('non-leak rules', () => {
   it('only AuditEntry fields are written: a value, a passphrase or a token attached by mistake is dropped', async () => {
-    const leaky = { ...entry(), value: 'hunter2-value', passphrase: 'correct horse', token: 'lst_x', values: [{ value: 'aGk=' }] }
+    const leaky = { ...entry(), value: 'hunter2-value', passphrase: 'correct horse', token: 'locket_x', values: [{ value: 'aGk=' }] }
     await appendAudit(auditPath, leaky as unknown as AuditEntry)
     const text = await fs.readFile(auditPath, 'utf8')
     for (const s of ['hunter2', 'correct horse', 'aGk=', '"token":', '"value":', '"passphrase":']) expect(text).not.toContain(s)
@@ -143,10 +143,10 @@ describe('non-leak rules', () => {
     }))
     const text = await fs.readFile(auditPath, 'utf8')
     expect(text).not.toContain(token)
-    expect(text).not.toContain(token.slice(4))
-    expect(text).toContain('LOCKET_TOKEN=lst_[redacted] locket run -- env')
-    expect(redactTokens(`a ${token} b ${token}`)).toBe('a lst_[redacted] b lst_[redacted]')
-    expect(redactTokens('lst_short stays')).toBe('lst_short stays')
+    expect(text).not.toContain(token.slice(TOKEN_PREFIX.length))
+    expect(text).toContain('LOCKET_TOKEN=locket_[redacted] locket run -- env')
+    expect(redactTokens(`a ${token} b ${token}`)).toBe('a locket_[redacted] b locket_[redacted]')
+    expect(redactTokens('locket_short stays')).toBe('locket_short stays')
   })
 
   it('a malformed entry is refused (internal) and nothing is written', async () => {

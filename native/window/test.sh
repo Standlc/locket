@@ -184,7 +184,7 @@ node - "$session_reply" <<'NODE'
 const wire = process.argv[2];
 const outer = JSON.parse(wire), reply = outer.result;
 const value = 'postgres://app:FAKE-VALUE-7f3a9c@db.internal/api';
-const markers = [value, Buffer.from(value).toString('base64'), 'lst_FAKETOKENfaketokenFAKETOKENfaketokenFAKE0'];
+const markers = [value, Buffer.from(value).toString('base64'), 'locket_FAKETOKENfaketokenFAKETOKENfaketokenFAKE0'];
 const noSecrets = markers.every(marker => !wire.includes(marker))
   && !/"(?:value|values|passphrase|token|auth)"\s*:/.test(wire);
 const refused = outer.type === 'eval' && reply?.ok === false && reply.error?.code === 'internal';

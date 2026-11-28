@@ -19,22 +19,22 @@
 set -eu
 self="$(/usr/bin/readlink -f "$0")"
 BUNDLE="$(/usr/bin/dirname "$(/usr/bin/dirname "$(/usr/bin/dirname "$(/usr/bin/dirname "$self")")")")"
-secrets_names="$(/usr/bin/env | LC_ALL=C /usr/bin/sed -n -e 's/^\(LOCKET_CHILD_[A-Za-z0-9_]*\)=.*/\1/p' \
+locket_names="$(/usr/bin/env | LC_ALL=C /usr/bin/sed -n -e 's/^\(LOCKET_CHILD_[A-Za-z0-9_]*\)=.*/\1/p' \
   -e 's/^\(NODE_[A-Za-z0-9_]*\)=.*/\1/p')"
-for secrets_name in $secrets_names; do
-  case $secrets_name in
+for locket_name in $locket_names; do
+  case $locket_name in
     *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_]*) ;;
-    LOCKET_CHILD_*) unset "$secrets_name" ;;
+    LOCKET_CHILD_*) unset "$locket_name" ;;
   esac
 done
-for secrets_name in $secrets_names; do
-  case $secrets_name in
+for locket_name in $locket_names; do
+  case $locket_name in
     *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_]*) ;;
     NODE_*)
-      eval "secrets_set=\${$secrets_name+x}"
-      if [ -n "$secrets_set" ]; then
-        eval "LOCKET_CHILD_$secrets_name=\$$secrets_name; export LOCKET_CHILD_$secrets_name"
-        unset "$secrets_name"
+      eval "locket_set=\${$locket_name+x}"
+      if [ -n "$locket_set" ]; then
+        eval "LOCKET_CHILD_$locket_name=\$$locket_name; export LOCKET_CHILD_$locket_name"
+        unset "$locket_name"
       fi
       ;;
   esac

@@ -17,19 +17,17 @@
 export const VAULT_FORMAT = 2 as const
 
 /** Environment variable that marks a process as already running inside `locket run` (value: the env name). */
-export const NESTED_MARKER = '__LOAD_SECRETS_RUN_ENV'
+export const NESTED_MARKER = '__LOCKET_RUN_ENV'
 
 /** The only way a token reaches `locket run`. Never a flag. `locket run` removes it from the child's environment. */
 export const TOKEN_ENV = 'LOCKET_TOKEN'
-/** Existing client sessions and vault format 2 use this spelling. */
-export const LEGACY_TOKEN_ENV = 'SECRETS_TOKEN'
-/** Agent tokens are `lst_` + base64url (no padding) of 32 random bytes. */
-export const TOKEN_PREFIX = 'lst_'
-export const TOKEN_RE = /^lst_[A-Za-z0-9_-]{43}$/
+/** Agent tokens are `locket_` + base64url (no padding) of 32 random bytes. */
+export const TOKEN_PREFIX = 'locket_'
+export const TOKEN_RE = /^locket_[A-Za-z0-9_-]{43}$/
 
 /** Entry names (the variable the child sees) and inject_as variables. Never starting with RESERVED_NAME_PREFIX. */
 export const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
-export const RESERVED_NAME_PREFIX = '__LOAD_SECRETS'
+export const RESERVED_NAME_PREFIX = '__LOCKET'
 /** Environment names: lowercase, 1-32 characters, never a RESERVED_ENV_NAMES member. Unique within a project. */
 export const ENV_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 export const RESERVED_ENV_NAMES: readonly string[] = ['all']
@@ -136,7 +134,7 @@ export interface Environment {
 
 /**
  * One secret: unique per (project, env, name). Its value is encrypted with AAD
- * `load-secrets/entry/v2\0<project.id>\0<env>\0<entry.id>` (ARCHITECTURE "Vault format 2").
+ * `locket/entry/v2\0<project.id>\0<env>\0<entry.id>` (ARCHITECTURE "Vault format 2").
  */
 export interface Entry {
   id: string                // uuid v4; stable across renames of the entry; new for a copy

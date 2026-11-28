@@ -15,7 +15,7 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..')
 
 describe('parseArgs', () => {
   it("keeps dev-window.mjs's flags and adds the watch flags", () => {
-    expect(parseArgs([])).toMatchObject({ home: path.join(ROOT, '.tmp-dist', 'window-dev'), port: 5173, offscreen: false, watchAgent: false, watchHelper: false })
+    expect(parseArgs([])).toMatchObject({ home: path.join(ROOT, '.tmp-dist', 'locket-dev'), port: 5173, offscreen: false, watchAgent: false, watchHelper: false })
     expect(parseArgs(['--home', '/tmp/lsdev', '--port', '6000', '--offscreen', '--watch-agent', '--watch-helper']))
       .toEqual({ home: '/tmp/lsdev', port: 6000, offscreen: true, watchAgent: true, watchHelper: true, help: false })
     expect(() => parseArgs(['--nope'])).toThrow('Unknown option or missing value: --nope')
@@ -82,16 +82,16 @@ describe('checkOptions', () => {
     try {
       fs.mkdirSync(path.join(fakeHome, 'Library', 'Application Support'), { recursive: true })
       const support = path.join(fakeHome, 'Library', 'Application Support')
-      for (const home of [path.join(support, 'load-\u017fecrets'), path.join(support, 'LOAD-SECRET\u017f'), path.join(fakeHome, 'Library', 'Application \u017fupport', 'locket')]) {
+      for (const home of [path.join(support, 'loc\u212aet'), path.join(fakeHome, 'Library', 'Application \u017fupport', 'locket')]) {
         expect(() => checkOptions({ home, port: 5173 }, { platform: 'darwin', homedir: fakeHome }), home).toThrow('not the normal vault')
       }
       expect(fs.existsSync(path.join(support, 'locket')), 'nothing was created').toBe(false)
       expect(samePath(path.join(fakeHome, 'stra\u00dfe'), path.join(fakeHome, 'STRASSE'))).toBe(true)
-      expect(samePath(path.join(fakeHome, 'load-\u0455ecrets'), path.join(fakeHome, 'locket')), 'a Cyrillic dze is another name').toBe(false)
+      expect(samePath(path.join(fakeHome, 'lo\u0441ket'), path.join(fakeHome, 'locket')), 'a Cyrillic es is another name').toBe(false)
       expect(samePath(path.join(fakeHome, 'cafe\u0301'), path.join(fakeHome, 'CAF\u00c9')), 'NFD and NFC, any case').toBe(true)
       // $HOME pointed elsewhere for one run does not hide the vault under the user database's home directory.
       const userHome = path.join(fakeHome, 'user')
-      const theirs = path.join(userHome, 'Library', 'Application Support', 'load-\u017fecrets')
+      const theirs = path.join(userHome, 'Library', 'Application Support', 'loc\u212aet')
       expect(() => checkOptions({ home: theirs, port: 5173 }, { platform: 'darwin', homedir: path.join(fakeHome, 'other'), userHome })).toThrow('not the normal vault')
     } finally {
       fs.rmSync(fakeHome, { recursive: true, force: true })

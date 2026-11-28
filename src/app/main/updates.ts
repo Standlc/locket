@@ -1,6 +1,6 @@
 /**
  * Updates (docs/electron-app.md §9.2): Electron's autoUpdater (Squirrel.Mac, which installs only an update signed with
- * the same Developer ID) on __LS_UPDATE_FEED__. Release builds only; an empty feed (every build for now, §12.1) turns
+ * the same Developer ID) on __LOCKET_UPDATE_FEED__. Release builds only; an empty feed (every build for now, §12.1) turns
  * it off entirely.
  *
  * - Checked at start and every 6 hours. A downloaded update is offered; Restart sends the agent `shutdown` (bounded,

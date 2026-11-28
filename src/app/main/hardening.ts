@@ -5,7 +5,7 @@
  * - Process (main.ts, every build): no host name is ever resolved. HOST_RESOLVER_RULES (a switch, before ready) maps
  *   every name to "not found", IP literals included, except exactly 127.0.0.1, the dev origin's host; and on ready
  *   DNS-over-HTTPS is off (HOST_RESOLVER: no DoH upgrade or probe, which page activity could otherwise set off and
- *   which goes around the proxy). Nothing the app needs has a name: lsw: is local, the dev origin is an IP literal,
+ *   which goes around the proxy). Nothing the app needs has a name: locket: is local, the dev origin is an IP literal,
  *   and the updater (Squirrel.Mac) does not use Chromium's network stack. Without them, page script reaches the
  *   resolver without any request: <link rel=dns-prefetch>, or a WebRTC TURN server's name, carried data out in DNS
  *   queries that no proxy, CSP or webRequest sees.
@@ -15,10 +15,10 @@
  *   DevTools only in dev builds, an in-memory partition (never `persist:`), and one preload.
  * - Session: every permission request and check denied (clipboard-read included: a page never pastes by itself),
  *   device and display-media pickers cancelled, downloads cancelled, spellcheck off, and webRequest cancels every URL
- *   whose scheme is not lsw, except exactly the dev origin over http and ws (Vite and its HMR socket) when there is
+ *   whose scheme is not locket, except exactly the dev origin over http and ws (Vite and its HMR socket) when there is
  *   one. In dev builds the DevTools frontend also loads its bundled files and local theme. Sockets webRequest never
  *   sees (WebRTC's ICE, TURN over TCP, preconnects) fail closed: the proxy is DEAD_PROXY,
- *   loopback included (`<-loopback>`), and only the dev origin's host and port bypass it. lsw: is not network, so
+ *   loopback included (`<-loopback>`), and only the dev origin's host and port bypass it. locket: is not network, so
  *   never proxied.
  * - WebContents, before the first load: WebRTC may use proxied connections only (`disable_non_proxied_udp`, so no
  *   UDP at all, and TCP meets the dead proxy); window.open denied; will-navigate, will-frame-navigate and
@@ -88,9 +88,9 @@ export function proxyConfig(devOrigin: string | null): ProxyConfig {
   return { mode: 'fixed_servers', proxyRules: DEAD_PROXY, proxyBypassRules: bypass.join(',') }
 }
 
-/** webRequest's rule: lsw:, or exactly the dev origin over http and ws. */
+/** webRequest's rule: locket:, or exactly the dev origin over http and ws. */
 export function requestAllowed(url: string, devOrigin: string | null): boolean {
-  if (url.startsWith('lsw://')) return true
+  if (url.startsWith('locket://')) return true
   if (devOrigin === null) return false
   const host = devOrigin.slice('http://'.length)
   return url.startsWith(`${devOrigin}/`) || url.startsWith(`ws://${host}/`)
@@ -105,7 +105,7 @@ export interface SessionOptions {
   build: BuildKind
   /** `http://127.0.0.1:PORT` in development, else null. */
   devOrigin: string | null
-  /** `<appPath>/web`, served at lsw://app/. */
+  /** `<appPath>/web`, served at locket://app/. */
   webRoot: string
   log: Logger
   /** Names the session in the log (`main`, `sheet`). */
@@ -114,7 +114,7 @@ export interface SessionOptions {
 
 const prepared = new WeakSet<Session>()
 
-/** Hardens `ses` and registers the lsw scheme on it, once per session. */
+/** Hardens `ses` and registers the locket scheme on it, once per session. */
 export async function prepareSession(ses: Session, o: SessionOptions): Promise<void> {
   if (prepared.has(ses)) return
   prepared.add(ses)

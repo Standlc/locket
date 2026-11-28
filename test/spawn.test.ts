@@ -20,12 +20,12 @@ import { shellJoin } from '../src/resolve.js'
 const node = process.execPath
 const dev: Environment = { name: 'dev' }
 const api = { id: '0b5c6f7e-1111-4222-8333-444455556666', name: 'api' }
-const TOKEN = 'lst_' + 'A'.repeat(43)
+const TOKEN = 'locket_' + 'A'.repeat(43)
 
 let tmp: string
 let stderr: string[]
 let origWrite: typeof process.stderr.write
-const envKeys = ['FROM_PARENT', 'OVERRIDE', 'APP_ENV', 'PLAIN', 'SA_JSON', 'F', 'A', NESTED_MARKER, TOKEN_ENV, 'SECRETS_TOKEN']
+const envKeys = ['FROM_PARENT', 'OVERRIDE', 'APP_ENV', 'PLAIN', 'SA_JSON', 'F', 'A', NESTED_MARKER, TOKEN_ENV]
 const savedEnv: Record<string, string | undefined> = {}
 
 beforeEach(async () => {
@@ -139,13 +139,11 @@ describe('runWithSecrets: environment', () => {
 
   it('removes LOCKET_TOKEN from the child environment, leaving the parent untouched', async () => {
     process.env[TOKEN_ENV] = TOKEN
-    process.env['SECRETS_TOKEN'] = TOKEN
     process.env['FROM_PARENT'] = 'parent'
     const out = path.join(tmp, 'env.json')
     expect(await runWithSecrets(nodeCmd(DUMP_ENV, out), [value('PLAIN', 'v')], opts())).toBe(0)
     const env = await readJson(out)
     expect(env[TOKEN_ENV]).toBeUndefined()
-    expect(env['SECRETS_TOKEN']).toBeUndefined()
     expect(Object.values(env)).not.toContain(TOKEN)
     expect(env['FROM_PARENT']).toBe('parent')
     expect(env['PLAIN']).toBe('v')
@@ -756,13 +754,11 @@ describe('passThrough', () => {
 
   it('removes LOCKET_TOKEN from the passed-through environment', async () => {
     process.env[TOKEN_ENV] = TOKEN
-    process.env['SECRETS_TOKEN'] = TOKEN
     process.env['FROM_PARENT'] = 'parent'
     const out = path.join(tmp, 'env.json')
     await passThrough(nodeCmd(DUMP_ENV, out), 'dev', false)
     const env = await readJson(out)
     expect(env[TOKEN_ENV]).toBeUndefined()
-    expect(env['SECRETS_TOKEN']).toBeUndefined()
     expect(env['FROM_PARENT']).toBe('parent')
   })
 

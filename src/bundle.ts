@@ -6,7 +6,7 @@
 import path from 'node:path'
 
 export function nativePartsDisabled(env: NodeJS.ProcessEnv): boolean {
-  return env['LOCKET_HELPER'] === 'none' || env['LOAD_SECRETS_HELPER'] === 'none'
+  return env['LOCKET_HELPER'] === 'none'
 }
 
 export const APP_NAME = 'Locket.app'

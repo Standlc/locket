@@ -147,7 +147,7 @@ export class FakeState implements WindowStateStore {
 
 export interface FakeFrame {
   url: string
-  /** As Chromium serializes it: `lsw://app` for the standard scheme, the URL's origin for http, else "null". */
+  /** As Chromium serializes it: `locket://app` for the standard scheme, the URL's origin for http, else "null". */
   readonly origin: string
   /** Replaces the derived origin (an opaque CSP-sandbox origin is "null"). */
   originOverride: string | null
@@ -166,7 +166,7 @@ export function fakeFrame(url: string, processId = 7, routingId = 1, parent: Fak
     url, processId, routingId, parent, detached: false, destroyed: false, sent: [], originOverride: null,
     get origin() {
       if (f.originOverride !== null) return f.originOverride
-      if (/^lsw:\/\/app\//.test(f.url)) return 'lsw://app'
+      if (/^locket:\/\/app\//.test(f.url)) return 'locket://app'
       try {
         return new URL(f.url).origin
       } catch {

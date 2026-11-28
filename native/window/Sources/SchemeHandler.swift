@@ -2,14 +2,14 @@ import Foundation
 import CryptoKit
 import WebKit
 
-/// Serves the UI from the sealed `Contents/Resources/web/` under `lsw://app/` (ARCHITECTURE §15.1): only
+/// Serves the UI from the sealed `Contents/Resources/web/` under `locket://app/` (ARCHITECTURE §15.1): only
 /// `/index.html`, `/app.css` and `/app.js`; anything else 403 (another origin or method) or 404 (another path, dot
 /// segments, outside the root). No network port, a real origin, and real response headers, so the CSP is a header.
 @MainActor
 final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
-    static let scheme = "lsw"
+    static let scheme = "locket"
     static let host = "app"
-    static let startURL = URL(string: "lsw://app/index.html")!
+    static let startURL = URL(string: "locket://app/index.html")!
 
     /// Everything from our origin only; nothing inline, no eval, no network, no frames, no forms, no workers.
     static let csp = [

@@ -13,7 +13,7 @@ import type {
   Settings, VaultFile,
 } from '../types.js'
 import {
-  DEFAULT_SETTINGS, LEGACY_TOKEN_ENV, MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX, SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
+  DEFAULT_SETTINGS, MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX, SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
 } from '../types.js'
 import { settingsSchema, vaultFileSchema } from '../schemas.js'
 import type { Subkeys } from '../crypto/index.js'
@@ -54,9 +54,8 @@ function isValidVariableName(name: unknown): name is string {
   return typeof name === 'string' && NAME_RE.test(name) && !name.startsWith(RESERVED_NAME_PREFIX)
 }
 
-/** Format 2 keeps its original reserved names so existing authenticated metadata still opens. */
 function isValidInjectAs(name: unknown): name is string {
-  return isValidVariableName(name) && name !== LEGACY_TOKEN_ENV
+  return isValidVariableName(name) && name !== TOKEN_ENV
 }
 
 function isScopeRule(x: unknown): x is ScopeRule {
@@ -302,7 +301,7 @@ function validateEnvName(name: unknown): asserts name is string {
 }
 
 function validateInjectAs(name: unknown, env: string): asserts name is string {
-  if (!isValidInjectAs(name) || name === TOKEN_ENV) {
+  if (!isValidInjectAs(name)) {
     throw new SecretsError(
       'invalid_request',
       `invalid inject_as variable ${describeName(name)} for environment ${env}\nvariables match [A-Za-z_][A-Za-z0-9_]*, may not start with ${RESERVED_NAME_PREFIX} and are not ${TOKEN_ENV}`,

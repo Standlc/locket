@@ -23,10 +23,10 @@ export const NONCE_BYTES = 12
 export const SALT_BYTES = 16
 /** The `v1` suffix of the format-1 value AAD (aadFor). Format 2 uses entryAad(). */
 export const FORMAT_VERSION = 1
-/** Format 2 entry AAD prefix: `load-secrets/entry/v2\0<project.id>\0<env>\0<entry.id>` (ARCHITECTURE §3). */
-export const ENTRY_AAD_PREFIX = 'load-secrets/entry/v2'
+/** Format 2 entry AAD prefix: `locket/entry/v2\0<project.id>\0<env>\0<entry.id>` (ARCHITECTURE §3). */
+export const ENTRY_AAD_PREFIX = 'locket/entry/v2'
 /** Format 2 AAD of the identity's private key. */
-export const IDENTITY_AAD_V2 = 'load-secrets/identity/v2'
+export const IDENTITY_AAD_V2 = 'locket/identity/v2'
 
 /**
  * Default scrypt parameters: N=2^17, r=8, p=1 (~1 s on Apple Silicon, 128 MiB).
@@ -40,7 +40,7 @@ export const PROTECTOR_PASSPHRASE_AAD = 'protector:passphrase'
 /** M2 ECIES (docs/m2-design.md §2): AES-256-GCM AAD of the `se` protector's wrapped key. */
 export const PROTECTOR_SE_AAD = 'protector:se'
 /** M2 ECIES: HKDF-SHA256 salt of the `se` protector's key-encryption key. */
-export const SE_HKDF_SALT = 'load-secrets/se/v1'
+export const SE_HKDF_SALT = 'locket/se/v1'
 /** X9.63 uncompressed P-256 public key: 0x04 || X || Y. */
 export const P256_PUBLIC_KEY_BYTES = 65
 /** Raw P-256 private scalar and ECDH shared secret (the X coordinate). */
@@ -58,8 +58,8 @@ const SCRYPT_MIN_N = 1 << 10
 const SCRYPT_MAX_N = 1 << 20
 const SCRYPT_MAX_R = 16
 const SCRYPT_MAX_P = 4
-const HKDF_INFO_ENC = 'load-secrets/enc/v1'
-const HKDF_INFO_MAC = 'load-secrets/mac/v1'
+const HKDF_INFO_ENC = 'locket/enc/v1'
+const HKDF_INFO_MAC = 'locket/mac/v1'
 
 function tampered(what: string): SecretsError {
   return new SecretsError('tampered', `vault integrity check failed: ${what}`)
@@ -138,7 +138,7 @@ export function generateVaultKey(): Buffer {
   return randomBytes(KEY_BYTES)
 }
 
-/** HKDF-SHA256(K, salt = vaultId, info = "load-secrets/enc/v1" | "load-secrets/mac/v1"), 32 bytes each. Does not retain K. */
+/** HKDF-SHA256(K, salt = vaultId, info = "locket/enc/v1" | "locket/mac/v1"), 32 bytes each. Does not retain K. */
 export function deriveSubkeys(vaultKey: Buffer, vaultId: string): Subkeys {
   if (!Buffer.isBuffer(vaultKey) || vaultKey.length !== KEY_BYTES) {
     throw new SecretsError('internal', `vault key must be ${KEY_BYTES} bytes`)
@@ -172,7 +172,7 @@ export function decryptValue(enc: Buffer, value: EncryptedValue, aad: AadParts):
 }
 
 /**
- * Format 2 entry AAD: UTF-8 `load-secrets/entry/v2` `\0` projectId `\0` env `\0` entryId. A ciphertext moved to another
+ * Format 2 entry AAD: UTF-8 `locket/entry/v2` `\0` projectId `\0` env `\0` entryId. A ciphertext moved to another
  * entry, environment or project fails to decrypt.
  */
 export function entryAad(p: { projectId: string; env: string; entryId: string }): Buffer {
@@ -455,7 +455,7 @@ function seKek(sharedSecret: Buffer, ephemeralPub: Buffer, recipientPub: Buffer)
 /**
  * Wrap the vault key to a Secure Enclave public key (docs/m2-design.md §2): fresh ephemeral P-256 key (or
  * `ephemeral.privateKey`, a 1-32 byte scalar, for known-answer tests), shared = ECDH X coordinate, KEK =
- * HKDF-SHA256(shared, salt "load-secrets/se/v1", info ephemeral_pub || recipient_pub), ct = AES-256-GCM(KEK,
+ * HKDF-SHA256(shared, salt "locket/se/v1", info ephemeral_pub || recipient_pub), ct = AES-256-GCM(KEK,
  * random 12-byte nonce, AAD "protector:se") || tag (48 bytes). Every intermediate secret is zeroed.
  * Throws SecretsError('internal') on a vault key that is not 32 bytes, an invalid recipient key or scalar.
  */

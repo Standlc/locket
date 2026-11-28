@@ -127,7 +127,7 @@ export async function destroyWorld(w: World): Promise<void> {
  */
 export function cliEnv(w: World, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, LOCKET_HOME: w.home, NO_COLOR: '1', TERM: 'dumb', ...extra, LOCKET_HELPER: 'none' }
-  delete env['__LOAD_SECRETS_RUN_ENV']
+  delete env['__LOCKET_RUN_ENV']
   delete env['FORCE_COLOR']
   return env
 }

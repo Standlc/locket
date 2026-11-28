@@ -12,7 +12,7 @@ import {
 } from '../src/agent/tokens.js'
 import type { TokenHintContext } from '../src/agent/tokens.js'
 import { agentLabel, detectAgent } from '../src/agent/detect.js'
-import { DEFAULT_SETTINGS, MAX_TOKEN_MINUTES, SecretsError, TOKEN_RE, exitCodeFor } from '../src/types.js'
+import { DEFAULT_SETTINGS, MAX_TOKEN_MINUTES, SecretsError, TOKEN_PREFIX, TOKEN_RE, exitCodeFor } from '../src/types.js'
 import type { AgentToken, ErrorCode, TokenEndReason, UnverifiedReason } from '../src/types.js'
 import {
   CLAUDE_MARKERS, CLAUDE_NATIVE, HUMAN_API, LAUNCHD_CHILD, MARKER_ONLY, WINDOW, cli, refOf, unverified, verified,
@@ -61,7 +61,7 @@ afterEach(() => {
 })
 
 describe('TokenStore: issue and lookup', () => {
-  it('lst_ + 43 base64url characters; only its SHA-256 is kept; the string is returned once', () => {
+  it('locket_ + 43 base64url characters; only its SHA-256 is kept; the string is returned once', () => {
     const store = new TokenStore()
     const { token, record } = store.issue(fields())
     expect(token).toMatch(TOKEN_RE)
@@ -70,7 +70,7 @@ describe('TokenStore: issue and lookup', () => {
     expect(record.id).toMatch(/^[0-9a-f-]{36}$/)
     expect(JSON.stringify(record)).not.toContain(token)
     expect(JSON.stringify(store.list(T0))).not.toContain(token)
-    expect(JSON.stringify(store)).not.toContain(token.slice(4))
+    expect(JSON.stringify(store)).not.toContain(token.slice(TOKEN_PREFIX.length))
     expect(store.lookup(token, T0)).toEqual({ record })
     const second = store.issue(fields())
     expect(second.token).not.toBe(token)
@@ -80,7 +80,7 @@ describe('TokenStore: issue and lookup', () => {
   it('unknown tokens: never issued here, a different agent, a typo', () => {
     const store = new TokenStore()
     const { token } = store.issue(fields())
-    expect(store.lookup(`lst_${'A'.repeat(43)}`, T0)).toEqual({ unknown: true })
+    expect(store.lookup(`locket_${'A'.repeat(43)}`, T0)).toEqual({ unknown: true })
     expect(store.lookup(token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A'), T0)).toEqual({ unknown: true })
     expect(new TokenStore().lookup(token, T0)).toEqual({ unknown: true })
   })
@@ -216,7 +216,7 @@ describe('issuing: §9.5 step 1', () => {
     expect(exitCodeFor(e1.code)).toBe(2)
     expectError(() => validateTokenRequest({ names: undefined, duration: d }, api, 'staging'), 'invalid_request', 'name the secrets the command needs: --only A,B')
     const e2 = expectError(() => validateTokenRequest({ names: ['DB-URL'], duration: d }, api, 'staging'), 'invalid_name',
-      'invalid secret name "DB-URL"\nnames match [A-Za-z_][A-Za-z0-9_]* and may not start with __LOAD_SECRETS')
+      'invalid secret name "DB-URL"\nnames match [A-Za-z_][A-Za-z0-9_]* and may not start with __LOCKET')
     expect(exitCodeFor(e2.code)).toBe(2)
     const e3 = expectError(() => validateTokenRequest({ names: ['PSQL_URL', 'ONLY_PROD'], duration: d }, api, 'staging'), 'not_found',
       'no entry named ONLY_PROD in api [staging]', ['locket ls --project api'])
@@ -365,14 +365,14 @@ describe('using: §9.5 steps 1-2 (liveToken)', () => {
 
   it('not a Locket token → token_invalid, exit 7', () => {
     const store = new TokenStore()
-    for (const t of ['', 'lst_short', `lst_${'A'.repeat(42)}!`, `LST_${'A'.repeat(43)}`, 42, undefined]) {
+    for (const t of ['', 'locket_short', `locket_${'A'.repeat(42)}!`, `LOCKET_${'A'.repeat(43)}`, 42, undefined]) {
       const e = expectError(() => liveToken(store, t, T0, ctx), 'token_invalid', 'LOCKET_TOKEN is not a Locket token', HINTS)
       expect(exitCodeFor(e.code)).toBe(7)
     }
   })
 
   it('unknown → token_invalid, exit 7', () => {
-    const e = expectError(() => liveToken(new TokenStore(), `lst_${'A'.repeat(43)}`, T0, ctx), 'token_invalid',
+    const e = expectError(() => liveToken(new TokenStore(), `locket_${'A'.repeat(43)}`, T0, ctx), 'token_invalid',
       'LOCKET_TOKEN is not known to this agent (it was never issued here, or the agent restarted since)', HINTS)
     expect(exitCodeFor(e.code)).toBe(7)
   })

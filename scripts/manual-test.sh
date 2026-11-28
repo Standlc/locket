@@ -65,7 +65,7 @@ if [ -n "${SSH_CONNECTION+x}${SSH_TTY+x}${SSH_CLIENT+x}" ]; then
 fi
 command -v node >/dev/null || die "node is required"
 command -v git >/dev/null || die "git is required"
-unset LOCKET_HELPER LOCKET_TOKEN __LOAD_SECRETS_RUN_ENV
+unset LOCKET_HELPER LOCKET_TOKEN __LOCKET_RUN_ENV
 
 HELPER="$ROOT/native/helper/bin/locket-helper"
 APP="$ROOT/native/window/bin/Locket.app"
@@ -321,9 +321,9 @@ if part 3 "the token panel from the terminal"; then
   expect "\"zsh (PID) asks for a token\" and the orange \"No AI agent was detected in this process chain.\"" \
          "two ticked checkboxes; Duration pop-up: 15 minutes, 1 hour, 4 hours, Until this session exits, Custom… (no Once)" \
          "Custom… in days: 31 days greys Allow, 3 days works" \
-         "stdout: LOCKET_TOKEN=lst_…, LOCKET_TOKEN_NAMES=DEMO_TOKEN, LOCKET_TOKEN_NOT_GRANTED=OTHER_KEY"
+         "stdout: LOCKET_TOKEN=locket_…, LOCKET_TOKEN_NAMES=DEMO_TOKEN, LOCKET_TOKEN_NOT_GRANTED=OTHER_KEY"
   pause "Request?"
-  OUT="$(locket request --env prod --only DEMO_TOKEN,OTHER_KEY --for 1h --as "manual check")"; say "$OUT" | sed 's/^LOCKET_TOKEN=lst_.*/LOCKET_TOKEN=lst_…(hidden)/'
+  OUT="$(locket request --env prod --only DEMO_TOKEN,OTHER_KEY --for 1h --as "manual check")"; say "$OUT" | sed 's/^LOCKET_TOKEN=locket_.*/LOCKET_TOKEN=locket_…(hidden)/'
   TOKEN="$(printf '%s\n' "$OUT" | sed -n 's/^LOCKET_TOKEN=//p')"
   verdict "token panel: untick, Custom… days"
 
@@ -456,7 +456,7 @@ const c = require("node:crypto"), fs = require("node:fs");
 const R = Buffer.from(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).public_key, "base64");
 const E = c.createECDH("prime256v1"); E.generateKeys();
 const eph = E.getPublicKey(), nonce = c.randomBytes(12), vk = c.randomBytes(32);
-const kek = Buffer.from(c.hkdfSync("sha256", E.computeSecret(R), Buffer.from("load-secrets/se/v1"), Buffer.concat([eph, R]), 32));
+const kek = Buffer.from(c.hkdfSync("sha256", E.computeSecret(R), Buffer.from("locket/se/v1"), Buffer.concat([eph, R]), 32));
 const g = c.createCipheriv("aes-256-gcm", kek, nonce); g.setAAD(Buffer.from("protector:se"));
 const ct = Buffer.concat([g.update(vk), g.final(), g.getAuthTag()]);
 const b = x => x.toString("base64");
@@ -476,7 +476,7 @@ const c = require("node:crypto"), fs = require("node:fs");
 const w = JSON.parse(fs.readFileSync(process.argv[1])), r = JSON.parse(fs.readFileSync(process.argv[2]));
 if (r.type !== "shared") process.exit(0);
 const b = s => Buffer.from(s, "base64"), ct = b(w.ct);
-const kek = Buffer.from(c.hkdfSync("sha256", b(r.shared_secret), Buffer.from("load-secrets/se/v1"), Buffer.concat([b(w.ephemeral_pub), b(w.recipient_pub)]), 32));
+const kek = Buffer.from(c.hkdfSync("sha256", b(r.shared_secret), Buffer.from("locket/se/v1"), Buffer.concat([b(w.ephemeral_pub), b(w.recipient_pub)]), 32));
 const d = c.createDecipheriv("aes-256-gcm", kek, b(w.nonce)); d.setAAD(Buffer.from("protector:se")); d.setAuthTag(ct.subarray(32));
 console.log(Buffer.concat([d.update(ct.subarray(0, 32)), d.final()]).equals(b(w.expect)) ? "unwrap OK" : "unwrap MISMATCH");
 ' "$T/wrapped.json" "$T/resp.json"

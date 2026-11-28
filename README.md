@@ -136,7 +136,7 @@ chain, the session the token is bound to and any label the requester supplied. Y
 15 minutes, 1 hour, 4 hours, until the session exits or a custom duration up to 30 days. Choose Allow to authenticate.
 stdout carries only data, one `KEY=value` per line:
 
-    LOCKET_TOKEN=lst_Q2x0…
+    LOCKET_TOKEN=locket_Q2x0…
     LOCKET_TOKEN_ID=5c41e0a2-…
     LOCKET_TOKEN_PROJECT=api
     LOCKET_TOKEN_ENV=staging
@@ -147,7 +147,7 @@ stdout carries only data, one `KEY=value` per line:
 
 Then, inside the same agent session:
 
-    $ LOCKET_TOKEN=lst_Q2x0… locket run -- npm test       # env, project and names from the token; no panel
+    $ LOCKET_TOKEN=locket_Q2x0… locket run -- npm test       # env, project and names from the token; no panel
       → 2 secrets from api [staging] into npm test (token)
       could not connect to [PSQL_URL]: connection refused   # the agent reads masked output
 
@@ -276,9 +276,7 @@ What this does not stop, plainly:
 
 ## Files
 
-Existing installations keep using their vault in `~/Library/Application Support/load-secrets/`.
-
-New installations store their data in `~/Library/Application Support/locket/` (`LOCKET_HOME` overrides it): `vault.json`
+Locket stores its data in `~/Library/Application Support/locket/` (`LOCKET_HOME` overrides it): `vault.json`
 (0600), `backups/` (the last five versions), `audit.jsonl` (every request: time,
 operation, project, environment, command, names, outcome, process chain, agent; never values), `agent.log` (one line
 per request, never bodies), the daemon's `agent.sock`, and the window's `window.json`. `locket log` reads the audit
@@ -300,7 +298,7 @@ Swift sources are rebuilt automatically. Close the window or press Ctrl-C to sto
 signing approval. The dev helper verifies the app by its code hash. To test Team ID verification and library
 validation, set `CODESIGN_IDENTITY` to your signing certificate name.
 
-The dev vault is separate and persistent at `.tmp-dist/window-dev/`: set it up once in the window. Use
+The dev vault is separate and persistent at `.tmp-dist/locket-dev/`: set it up once in the window. Use
 `npm run dev -- --port 5174` for a different port, or `--home /tmp/lsdev` for another dev vault. The regular vault
 is refused in this mode. Use the window opened by the command to review UI changes. Run `npm test` for backend
 and CLI coverage and `npm run typecheck` to check TypeScript across the project.

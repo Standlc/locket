@@ -621,15 +621,15 @@ describe('run', () => {
   })
 
   it('LOCKET_TOKEN is sent with run (and only run); the token outcome reaches the runner', async () => {
-    process.env[TOKEN_ENV] = 'lst_' + 'A'.repeat(43)
+    process.env[TOKEN_ENV] = 'locket_' + 'A'.repeat(43)
     const f = fake({ respond: () => runRes({ outcome: 'token', token: { id: 't1', expires_at: null }, agent: 'claude (4242)' }) })
     expect(await run(['run', '--', 'npm', 'test'], { ...f.deps, tail: ['npm', 'test'] })).toBe(0)
-    expect((f.requests[0] as Extract<Request, { type: 'run' }>).token).toBe('lst_' + 'A'.repeat(43))
+    expect((f.requests[0] as Extract<Request, { type: 'run' }>).token).toBe('locket_' + 'A'.repeat(43))
     expect(f.spawned[0]?.opts).toMatchObject({ outcome: 'token', agent: 'claude (4242)' })
   })
 
   it('a token run is never prompted: needs_unlock is internal; token errors exit 7 and 8 with their hints', async () => {
-    process.env[TOKEN_ENV] = 'lst_x'
+    process.env[TOKEN_ENV] = 'locket_x'
     const needs: Response = {
       type: 'needs_unlock', methods: ['passphrase'], reason: 'run', op: 'run', project: { id: 'p-api', name: 'api' }, env: 'staging',
       names: ['DB_URL'], missing: [], canGrant: false, agent: null, verified: false,
@@ -674,7 +674,7 @@ describe('run', () => {
 // ---------------------------------------------------------------------------
 // request
 
-const TOKEN = 'lst_' + 'Q2x0aGlzaXNub3RhcmVhbHRva2VuYnV0aXRsb29rc2xp'.slice(0, 43)
+const TOKEN = 'locket_' + 'Q2x0aGlzaXNub3RhcmVhbHRva2VuYnV0aXRsb29rc2xp'.slice(0, 43)
 
 function tokenView(over: Partial<TokenView> = {}): TokenView {
   return {

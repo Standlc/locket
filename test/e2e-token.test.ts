@@ -110,8 +110,8 @@ it('a UI-approved run starts the child and masks piped output, and a timeout sto
   const args = ['run', '--project', 'api', '--env', 'staging']
   await fs.writeFile(s.modeFile, 'approve')
   const print = ['--', process.execPath, '-e', `
-    const { DB_URL, API_KEY, __LOAD_SECRETS_RUN_ENV, LOCKET_TOKEN } = process.env
-    console.log([DB_URL, encodeURIComponent(DB_URL), Buffer.from(API_KEY).toString('base64'), __LOAD_SECRETS_RUN_ENV, LOCKET_TOKEN === undefined].join('|'))
+    const { DB_URL, API_KEY, __LOCKET_RUN_ENV, LOCKET_TOKEN } = process.env
+    console.log([DB_URL, encodeURIComponent(DB_URL), Buffer.from(API_KEY).toString('base64'), __LOCKET_RUN_ENV, LOCKET_TOKEN === undefined].join('|'))
   `]
   const masked = await secrets(s, [...args, ...print])
   expect(masked.code).toBe(0)

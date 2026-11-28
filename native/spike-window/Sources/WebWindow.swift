@@ -16,7 +16,7 @@ final class HardenedWebView: WKWebView {
     }
 }
 
-/// The one window: a hardened WKWebView showing lsw://app/index.html. Offscreen (never ordered front) unless `visible`.
+/// The one window: a hardened WKWebView showing locket://app/index.html. Offscreen (never ordered front) unless `visible`.
 @MainActor
 final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     let webView: HardenedWebView

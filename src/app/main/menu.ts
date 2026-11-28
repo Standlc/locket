@@ -80,6 +80,6 @@ export function template(o: MenuOptions): MenuItemConstructorOptions[] {
 }
 
 export function installMenu(o: MenuOptions): void {
-  app.setAboutPanelOptions({ applicationName: 'Locket', applicationVersion: __LS_VERSION__, version: '' })
+  app.setAboutPanelOptions({ applicationName: 'Locket', applicationVersion: __LOCKET_VERSION__, version: '' })
   Menu.setApplicationMenu(Menu.buildFromTemplate(template(o)))
 }

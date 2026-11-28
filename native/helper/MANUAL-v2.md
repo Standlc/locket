@@ -37,7 +37,7 @@ const c = require("node:crypto"), fs = require("node:fs");
 const R = Buffer.from(JSON.parse(fs.readFileSync(process.argv[1], "utf8")).public_key, "base64");
 const E = c.createECDH("prime256v1"); E.generateKeys();
 const eph = E.getPublicKey(), nonce = c.randomBytes(12), vk = c.randomBytes(32);
-const kek = Buffer.from(c.hkdfSync("sha256", E.computeSecret(R), Buffer.from("load-secrets/se/v1"), Buffer.concat([eph, R]), 32));
+const kek = Buffer.from(c.hkdfSync("sha256", E.computeSecret(R), Buffer.from("locket/se/v1"), Buffer.concat([eph, R]), 32));
 const g = c.createCipheriv("aes-256-gcm", kek, nonce); g.setAAD(Buffer.from("protector:se"));
 const ct = Buffer.concat([g.update(vk), g.final(), g.getAuthTag()]);
 const b = x => x.toString("base64");
@@ -60,7 +60,7 @@ ask() {
   const w = JSON.parse(fs.readFileSync(process.argv[1])), r = JSON.parse(fs.readFileSync(process.argv[2]));
   if (r.type !== "shared") process.exit(0);
   const b = s => Buffer.from(s, "base64"), ct = b(w.ct);
-  const kek = Buffer.from(c.hkdfSync("sha256", b(r.shared_secret), Buffer.from("load-secrets/se/v1"), Buffer.concat([b(w.ephemeral_pub), b(w.recipient_pub)]), 32));
+  const kek = Buffer.from(c.hkdfSync("sha256", b(r.shared_secret), Buffer.from("locket/se/v1"), Buffer.concat([b(w.ephemeral_pub), b(w.recipient_pub)]), 32));
   const d = c.createDecipheriv("aes-256-gcm", kek, b(w.nonce)); d.setAAD(Buffer.from("protector:se")); d.setAuthTag(ct.subarray(32));
   console.log(Buffer.concat([d.update(ct.subarray(0, 32)), d.final()]).equals(b(w.expect)) ? "unwrap OK" : "unwrap MISMATCH");
   ' "$T/wrapped.json" "$T/resp.json"

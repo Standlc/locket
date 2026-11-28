@@ -261,7 +261,7 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket with the CL
     const child = `require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ env: process.env, heap: require('v8').getHeapStatistics().heap_size_limit }))`
     // A nested run (inside `locket run`) passes through without the agent.
     const r = run(launcherOf(bundle), ['run', '--', process.execPath, '-e', child], {
-      HOME: root, LOCKET_HOME: path.join(root, 'home'), LOCKET_HELPER: 'none', __LOAD_SECRETS_RUN_ENV: 'dev', ...USER_NODE,
+      HOME: root, LOCKET_HOME: path.join(root, 'home'), LOCKET_HELPER: 'none', __LOCKET_RUN_ENV: 'dev', ...USER_NODE,
     })
     expect(r.stderr).toContain('↪ nested run [dev]: secrets already loaded, passing through')
     expect(r.status).toBe(0)
