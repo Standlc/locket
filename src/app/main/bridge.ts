@@ -34,7 +34,7 @@ import type {
   AgentFailure, AgentLink, AgentResult, ApprovalUi, BridgeApi, BuildKind, Logger, Presenter, StatePaths, WindowSelection,
   WindowStateStore, UpdateOffer,
 } from '../contracts.js'
-import { APP_HOST, APP_ORIGIN, APP_SCHEME, IPC, parseDevUrl } from '../contracts.js'
+import { APP_HOST, APP_ORIGIN, APP_SCHEME, IPC, UpdateRestartError, parseDevUrl } from '../contracts.js'
 import type { BridgeEvent, ImportFile } from '../../protocol.js'
 import { APPROVAL_TIMEOUT_MS, Approval, type Outcome } from './approval.js'
 import { POLL_TIMEOUT_MS } from './agent.js'
@@ -162,9 +162,8 @@ export class Bridge implements BridgeApi {
   }
 
   offerUpdate(update: UpdateOffer | null): void {
-    const changed = this.update?.version !== update?.version
     this.update = update
-    if (changed) this.push({ event: 'update', version: update?.version ?? null })
+    this.push({ event: 'update', version: update?.version ?? null })
   }
 
   /** A WindowShow arrived: the page gets a `select` event now, or the selection with its `ready`. */
@@ -447,8 +446,8 @@ export class Bridge implements BridgeApi {
       await update.install()
       if (this.update?.version === version) this.offerUpdate(null)
       return okReply()
-    } catch {
-      return errorReply('internal', 'Locket could not install the update. Try again.')
+    } catch (error) {
+      return errorReply('internal', error instanceof UpdateRestartError ? error.message : 'Locket could not install the update. Try again.')
     } finally {
       this.installingUpdate = false
     }

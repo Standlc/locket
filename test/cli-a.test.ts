@@ -99,19 +99,20 @@ describe('main', () => {
     expect(stdout()).toBe('0.5.0\n')
   })
 
-  it('offers installation and restart in the app, including directions from an SSH session', async () => {
+  it('directs local and SSH users of an alternate vault to the installed app’s update menu', async () => {
     const release = { version: '0.5.1' }
     const checkForUpdate = vi.fn(async () => release)
     const f = fake({ stdinTty: true, stdoutTty: true })
     const terminal = { checkForUpdate, stderrIsTty: () => true }
+    const notice = 'Locket 0.5.1 is available. Open Locket from Applications on your Mac and choose Locket → Check for Updates…\n'
     expect(await f.run(['--version'], terminal)).toBe(0)
     expect(checkForUpdate).toHaveBeenCalledWith(f.home)
     expect(stdout()).toBe('0.5.0\n')
-    expect(stderr()).toBe('Locket 0.5.1 is available. Open the app (`locket window`) to install the update and restart Locket.\n')
+    expect(stderr()).toBe(notice)
     expect(f.launched).toEqual([])
     resetOutput()
     expect(await f.run(['--version'], { ...terminal, gui: () => false })).toBe(0)
-    expect(stderr()).toBe('Locket 0.5.1 is available. Open Locket on your Mac to install the update and restart Locket.\n')
+    expect(stderr()).toBe(notice)
     resetOutput()
     expect(await f.run(['--version'], { ...terminal, checkForUpdate: async () => { throw Error('offline') } })).toBe(0)
     expect(stderr()).toBe('')

@@ -63,6 +63,8 @@ export interface AgentLinkOptions {
 export interface AgentLinkState extends AgentLink {
   readonly up: boolean | null
   readonly startsAttempted: number
+  /** On success, leave this link quiescent until exit. On failure it can serve ordinary requests again. */
+  stopForUpdate(timeoutMs: number): Promise<boolean>
 }
 
 /** The window's caller (never anything the page sent). */
@@ -115,23 +117,53 @@ export function roundTrip(socketPath: string, line: Buffer, timeoutMs: number, m
   })
 }
 
-/** Something answers a connect on `socketPath` (UnixSocket.answers). */
-export function answers(socketPath: string, timeoutMs = 1_000): Promise<boolean> {
-  if (Buffer.byteLength(socketPath) >= SUN_PATH) return Promise.resolve(false)
+type SocketState = 'listening' | 'absent' | 'unknown'
+
+/** A timeout or permission failure is insufficient to establish that an agent has stopped. */
+function probe(socketPath: string, timeoutMs: number): Promise<SocketState> {
+  if (Buffer.byteLength(socketPath) >= SUN_PATH) return Promise.resolve('unknown')
   return new Promise(resolve => {
     let done = false
     const s = net.connect(socketPath)
-    const finish = (ok: boolean): void => {
+    const finish = (state: SocketState): void => {
       if (done) return
       done = true
       clearTimeout(timer)
       s.destroy()
-      resolve(ok)
+      resolve(state)
     }
-    const timer = setTimeout(() => finish(false), timeoutMs)
-    s.on('connect', () => finish(true))
-    s.on('error', () => finish(false))
+    const timer = setTimeout(() => finish('unknown'), timeoutMs)
+    s.on('connect', () => finish('listening'))
+    s.on('error', err => finish(NOT_LISTENING.has(errnoCode(err)) ? 'absent' : 'unknown'))
   })
+}
+
+export async function answers(socketPath: string, timeoutMs = 1_000): Promise<boolean> {
+  return (await probe(socketPath, timeoutMs)) === 'listening'
+}
+
+/** The agent removes its pid file only after closing the vault. A crashed process can leave a stale pid behind. */
+function agentPidGone(file: string): boolean {
+  try {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+    let pid: number
+    try {
+      const stat = fs.fstatSync(fd)
+      if (!stat.isFile() || stat.size === 0 || stat.size > 16) return false
+      const buf = Buffer.alloc(16)
+      const size = fs.readSync(fd, buf, 0, buf.length, 0)
+      const value = buf.toString('utf8', 0, size).trim()
+      if (!/^[1-9]\d*$/.test(value)) return false
+      pid = Number(value)
+    } finally {
+      fs.closeSync(fd)
+    }
+    process.kill(pid, 0)
+    return false
+  } catch (error) {
+    const code = errnoCode(error)
+    return code === 'ENOENT' || code === 'ESRCH'
+  }
 }
 
 /** child_process.spawn, detached (setsid), cwd `/`, stdin ignored, stdout and stderr appended to `logPath`. */
@@ -164,6 +196,7 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
   let starting: Promise<boolean> | null = null
   let lastStart: number | null = null
   let startsAttempted = 0
+  let stoppingForUpdate = false
 
   const decision = (): Decision => decide(opts.build, opts.execPath, opts.state.read().agentCommand)
 
@@ -223,7 +256,45 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
     get up() { return up },
     get startsAttempted() { return startsAttempted },
 
+    async stopForUpdate(timeoutMs) {
+      stoppingForUpdate = true
+      let verified = false
+      const deadline = performance.now() + timeoutMs
+      const remaining = (): number => Math.max(0, Math.ceil(deadline - performance.now()))
+      try {
+        // A previously spawned process can bind agent.sock after an early absence check.
+        if (starting !== null) {
+          const timeout = new Promise<boolean>(resolve => setTimeout(() => resolve(false), remaining()).unref())
+          if (!await Promise.race([starting, timeout])) return false
+        }
+        if (remaining() === 0) return false
+        const request = Buffer.from(JSON.stringify({ type: 'shutdown', v: PROTOCOL_VERSION }) + '\n')
+        const reply = await roundTrip(opts.paths.socket, request, remaining())
+        if (reply.ok) {
+          const response: unknown = JSON.parse(reply.text)
+          if (!isObject(response) || response['type'] !== 'ok') return false
+        } else if (!NOT_LISTENING.has(reply.code)) {
+          return false
+        }
+        while (remaining() > 0) {
+          const state = await probe(opts.paths.socket, remaining())
+          if (state === 'unknown') return false
+          if (state === 'absent' && agentPidGone(opts.paths.pidFile)) {
+            verified = true
+            return true
+          }
+          await sleep(Math.min(remaining(), 50))
+        }
+      } catch {
+        // Invalid replies and unreadable process state leave the app available for a retry.
+      } finally {
+        if (!verified) stoppingForUpdate = false
+      }
+      return false
+    },
+
     async send(request, timeoutMs = APPROVAL_TIMEOUT_MS, sendOpts = {}): Promise<AgentResult> {
+      if (stoppingForUpdate) return { ok: false, failure: { code: 'agent_unavailable', message: 'Locket is preparing to update.', hints: [] } }
       let line: Buffer
       try {
         line = Buffer.from(JSON.stringify({ ...request, v: PROTOCOL_VERSION, caller: windowCaller() }) + '\n', 'utf8')
@@ -232,8 +303,9 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
       }
       try {
         let r = await roundTrip(opts.paths.socket, line, timeoutMs)
-        if (!r.ok && NOT_LISTENING.has(r.code) && sendOpts.start !== false && await ensureAgent()) {
-          r = await roundTrip(opts.paths.socket, line, timeoutMs)
+        if (!r.ok && NOT_LISTENING.has(r.code) && sendOpts.start !== false && !stoppingForUpdate) {
+          // A restart can start quiescing the link while the agent is launching.
+          if (await ensureAgent() && !stoppingForUpdate) r = await roundTrip(opts.paths.socket, line, timeoutMs)
         }
         if (!r.ok) {
           if (NOT_LISTENING.has(r.code)) {

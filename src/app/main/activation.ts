@@ -20,6 +20,8 @@ export interface Activation {
   yieldActivation(bundleId: string): boolean
   /** Activate this app (when an approval ends and the window is not active). False when not done. */
   activate(): boolean
+  /** Another process from the same installed bundle, including a standalone approval panel. */
+  otherInstancesRunning(): boolean | null
   /** Calls `fn` each time the displays go to sleep (once per process). False when not watched. */
   onScreensSleep(fn: () => void): boolean
 }
@@ -27,6 +29,7 @@ export interface Activation {
 interface AddonExports {
   yieldActivation(bundleId: string): boolean
   activate(): boolean
+  otherInstancesRunning?: () => boolean | null
   onScreensSleep?: (callback: () => void) => boolean
 }
 
@@ -48,7 +51,7 @@ function isAddon(x: unknown): x is AddonExports {
   return typeof o === 'object' && o !== null && typeof o.yieldActivation === 'function' && typeof o.activate === 'function'
 }
 
-const NONE: Activation = { yieldActivation: () => false, activate: () => false, onScreensSleep: () => false }
+const NONE: Activation = { yieldActivation: () => false, activate: () => false, otherInstancesRunning: () => null, onScreensSleep: () => false }
 
 /** Loads the addon once. `dlopen` is process.dlopen (a fake in tests). */
 export function loadActivation(file: string | null, log: Logger, dlopen: (module: { exports: unknown }, file: string) => void = (m, f) => process.dlopen(m, f)): Activation {
@@ -79,6 +82,9 @@ export function loadActivation(file: string | null, log: Logger, dlopen: (module
   return {
     yieldActivation: bundleId => guarded(() => addon.yieldActivation(bundleId)),
     activate: () => guarded(() => addon.activate()),
+    otherInstancesRunning: () => {
+      try { return addon.otherInstancesRunning?.() ?? null } catch { return null }
+    },
     onScreensSleep: fn => {
       const watch = addon.onScreensSleep
       let ok = false

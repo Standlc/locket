@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { homeDir } from '../../src/paths.js'
-import { canonicalPath, defaultHome, foldedName, homeIsPrivate, isDefaultHome, prepareAppData, prepareHome, samePath, socketPathFits } from '../../src/app/main/home.js'
+import { canonicalPath, defaultHome, foldedName, homeIsPrivate, isDefaultHome, isUpdateHome, prepareAppData, prepareHome, samePath, socketPathFits } from '../../src/app/main/home.js'
 
 let root: string
 let savedHome: string | undefined
@@ -71,6 +71,24 @@ describe('prepareAppData', () => {
 })
 
 describe('the default home', () => {
+  it('allows only the vault a normal account launch will reopen to own updates', () => {
+    const account = path.join(root, 'account')
+    vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), homedir: account })
+    process.env['HOME'] = path.join(root, 'override')
+    const alternate = prepareHome(defaultHome())
+    const support = path.join(account, 'Library', 'Application Support')
+    const legacy = prepareHome(path.join(support, 'load-secrets'))
+    fs.writeFileSync(path.join(legacy, 'vault.json'), '{}')
+    const current = prepareHome(path.join(support, 'locket'))
+    expect(isUpdateHome(alternate)).toBe(false)
+    expect(isUpdateHome(current)).toBe(false)
+    expect(isUpdateHome(legacy)).toBe(true)
+    fs.writeFileSync(path.join(current, 'vault.json'), '{}')
+    fs.symlinkSync(current, path.join(root, 'alias'))
+    expect(isUpdateHome(prepareHome(path.join(root, 'alias')))).toBe(true)
+    expect(isUpdateHome(legacy)).toBe(false)
+  })
+
   it('is under $HOME when absolute, and compared by real path', () => {
     process.env['HOME'] = root
     const def = path.join(root, 'Library', 'Application Support', 'locket')

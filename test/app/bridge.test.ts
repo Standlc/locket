@@ -10,6 +10,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IpcMain, WebContents } from 'electron'
 import { pathsFor } from '../../src/paths.js'
+import { UpdateRestartError } from '../../src/app/contracts.js'
 import { Bridge, type BridgeDeps } from '../../src/app/main/bridge.js'
 import {
   API, BILLING, FAKE_VALUE, FakeAgent, FakeIpc, FakeLog, FakePresenter, FakeState, FakeUi, NEW_VALUE, PASSPHRASE, SECRETS,
@@ -180,17 +181,18 @@ describe('who may call', () => {
 })
 
 describe('staged updates', () => {
-  it('replays the offer on ready and installs only the staged version', async () => {
+  it('replays the offer on ready and manual checks, and installs only the staged version', async () => {
     const t = make()
     const install = vi.fn(async () => {})
     t.bridge.offerUpdate({ version: '0.5.0', install })
     expect(t.events()).toEqual([])
     await t.load()
     const available = { event: 'update', version: '0.5.0' }
-    t.bridge.offerUpdate({ version: '0.5.0', install })
     expect(t.events()).toEqual([available])
-    await t.load()
+    t.bridge.offerUpdate({ version: '0.5.0', install })
     expect(t.events()).toEqual([available, available])
+    await t.load()
+    expect(t.events()).toEqual([available, available, available])
     expect(await t.call({ call: 'install_update', version: '0.4.0' })).toMatchObject({ ok: false })
     expect(install).not.toHaveBeenCalled()
     expect(await t.call({ call: 'install_update', version: '0.5.0', url: 'file:///somewhere' })).toEqual({ ok: true })
@@ -199,6 +201,17 @@ describe('staged updates', () => {
     expect(await t.call({ call: 'install_update', version: '0.5.0' })).toMatchObject({ ok: false, error: { code: 'invalid_request' } })
     expect(install).toHaveBeenCalledOnce()
     expect(t.agent.sent).toHaveLength(0)
+  })
+
+  it('shows the reason a restart was refused and allows another attempt', async () => {
+    const t = make()
+    await t.load()
+    const reason = 'Close the other Locket window and try again.'
+    const install = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new UpdateRestartError(reason)).mockResolvedValueOnce()
+    t.bridge.offerUpdate({ version: '1.0.0', install })
+    const request = { call: 'install_update', version: '1.0.0' }
+    expect(await t.call(request)).toMatchObject({ ok: false, error: { message: reason } })
+    expect(await t.call(request)).toEqual({ ok: true })
   })
 
   it('suppresses duplicate installs, allows retry after failure and preserves a newer pending offer', async () => {

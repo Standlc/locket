@@ -20,10 +20,15 @@ Open the Locket disk image for your Mac, drag **Locket.app** into **Applications
 Choose **Locket → Install “locket” Command…** to use the CLI from Terminal. Run `locket --version` to check
 the installation. To run from a checkout, see [From a checkout](#from-a-checkout).
 
-Locket checks for stable releases and downloads the signed update for your Mac in the background.
-When it’s ready, click **Update and restart** in the notification. Locket locks the vault, installs
-the update, and reopens. The bundled `locket` command updates with the app. When you use the CLI
-in an interactive terminal, it can also tell you when a newer version is available.
+Locket checks for stable releases in the background. To check now, choose **Locket → Check for Updates…**.
+When the signed download is ready, click **Update and restart** in the notification. Locket locks the
+vault, installs the update, and reopens. If you dismiss the notification, the downloaded update can
+install when you quit. The bundled `locket` command updates with the app. In an interactive terminal,
+the CLI also tells you when a newer version is available.
+
+If you opened a separate vault using `--home` or `LOCKET_HOME`, finish any open approval prompts
+and close that vault’s window. Open **Locket.app** from **Applications** and check for updates there.
+After the update, reopen the separate vault the way you usually do.
 
 ## Walkthrough
 

@@ -235,8 +235,7 @@ export async function run(argv: string[], overrides: Partial<CliDeps> = {}): Pro
   if (code === EXIT.ok && update !== null) {
     const release = await update
     if (release !== null) {
-      const app = deps.gui() ? 'Open the app (`locket window`)' : 'Open Locket on your Mac'
-      ui.info(`Locket ${release.version} is available. ${app} to install the update and restart Locket.`)
+      ui.info(`Locket ${release.version} is available. Open Locket from Applications on your Mac and choose Locket → Check for Updates…`)
     }
   }
   return code

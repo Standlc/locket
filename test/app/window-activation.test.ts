@@ -9,6 +9,7 @@ import path from 'node:path'
 import type { IpcMain, WebContents } from 'electron'
 import { describe, expect, it } from 'vitest'
 import { addonPath, loadActivation } from '../../src/app/main/activation.js'
+import { otherInstancesInProcessList, otherInstancesRunning } from '../../src/app/main/other-instances.js'
 import { Bridge } from '../../src/app/main/bridge.js'
 import { pathsFor } from '../../src/paths.js'
 import { FakeAgent, FakeIpc, FakeLog, FakePresenter, FakeState, FakeUi, fakeContents, fakeFrame, from, hello, invoke } from './fixtures/bridge-fakes.js'
@@ -50,11 +51,40 @@ describe('loadActivation', () => {
 
   const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64'
   const built = path.resolve(import.meta.dirname, '..', '..', 'native', 'app-addon', 'bin', `activation-${arch}.node`)
-  it.skipIf(!fs.existsSync(built))('the built addon loads in plain node and exports three functions (not called)', () => {
+  it.skipIf(!fs.existsSync(built))('the built addon loads in plain node and reports no AppKit instance information', () => {
     const m: { exports: Record<string, unknown> } = { exports: {} }
     process.dlopen(m, built)
-    expect(Object.keys(m.exports).sort()).toEqual(['activate', 'onScreensSleep', 'yieldActivation'])
-    expect(Object.values(m.exports).map(f => typeof f)).toEqual(['function', 'function', 'function'])
+    expect(Object.keys(m.exports).sort()).toEqual(['activate', 'onScreensSleep', 'otherInstancesRunning', 'yieldActivation'])
+    expect((m.exports['otherInstancesRunning'] as () => unknown)()).toBeNull()
+  })
+})
+
+describe('update restart preflight', () => {
+  it.each([true, false])('uses the native running-instance result (%s)', async result => {
+    const activation = loadActivation('/x.node', log, m => {
+      m.exports = { activate: () => true, yieldActivation: () => true, otherInstancesRunning: () => result }
+    })
+    expect(await otherInstancesRunning(activation)).toBe(result)
+  })
+
+  it('recognizes the same executable through a link and ignores its own PID and another installation', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'locket-process-list-'))
+    try {
+      const dir = path.join(root, 'First Install')
+      fs.mkdirSync(dir)
+      const exe = path.join(dir, 'Locket')
+      fs.writeFileSync(exe, '')
+      const other = path.join(root, 'Locket')
+      fs.writeFileSync(other, '')
+      const alias = path.join(root, 'Alias')
+      fs.symlinkSync(dir, alias)
+      const self = `  10  ${exe}\n  11  ${other}\n`
+      expect(otherInstancesInProcessList(self, 10, exe)).toBe(false)
+      expect(otherInstancesInProcessList(self + `  13 ${alias}/Locket\n`, 10, exe)).toBe(true)
+      expect(otherInstancesInProcessList(` 10 /different/executable\n11 ${other}`, 10, exe)).toBeNull()
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

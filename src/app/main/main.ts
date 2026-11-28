@@ -27,7 +27,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app, clipboard, dialog, ipcMain, powerMonitor, protocol, session, systemPreferences } from 'electron'
 import type { Logger } from '../contracts.js'
-import { APP_SCHEME } from '../contracts.js'
+import { APP_SCHEME, UpdateRestartError } from '../contracts.js'
 import { pathsFor } from '../../paths.js'
 import { addonPath, loadActivation } from './activation.js'
 import { createAgentLink } from './agent.js'
@@ -36,11 +36,12 @@ import { parseDevArgs, parseReleaseArgs, parseTestArgs } from './args.js'
 import { Bridge } from './bridge.js'
 import { windowEnvironmentRefusals } from './environment.js'
 import { HOST_RESOLVER, HOST_RESOLVER_RULES, prepareSession, proxyConfig, WEBRTC_POLICY } from './hardening.js'
-import { defaultHome, HomeError, isDefaultHome, prepareAppData, prepareHome, socketPathFits } from './home.js'
+import { defaultHome, HomeError, isDefaultHome, isUpdateHome, prepareAppData, prepareHome, socketPathFits } from './home.js'
 import { devControls, startHost } from './host.js'
 import type { DevControls, HostServer } from './host.js'
 import { createLogger } from './log.js'
-import { installMenu } from './menu.js'
+import { installMenu, showUpdateCheckResult } from './menu.js'
+import { otherInstancesRunning } from './other-instances.js'
 import { presentConsentPanel, runPanel, startConsentPanel, tokenPanel } from './consent-panel.js'
 import { attachQuitHandlers } from './quit.js'
 import { Sheets } from './sheets.js'
@@ -173,8 +174,9 @@ function start(): void {
     stopping = async () => {
       stopWatchingIdle()
       sheets.closeAll()
-      await Promise.all([bridge.shutdown(), updates?.beforeQuit()])
-      await host?.close()
+      const cleanup = bridge.shutdown().then(() => host?.close())
+      if (updates !== null) await updates.beforeQuit(cleanup)
+      else await cleanup
     }
     main.win.once('closed', () => sheets.closeAll())
 
@@ -190,13 +192,28 @@ function start(): void {
     } catch (e) {
       exitNow(EXIT_FAIL, 'error', { message: e instanceof Error ? e.message : 'window.sock' })
     }
-    installMenu({ build, log, window: () => (main.win.isDestroyed() ? null : main.win) })
-    updates = startUpdates({
-      build, feed: __LS_UPDATE_FEED__, version: __LS_VERSION__, agent, log, quitAfterCleanup,
-      offer: update => bridge.offerUpdate(update),
-      restartFailed: () => {
-        dialog.showErrorBox('Locket could not restart to update', 'Reopen Locket to try again.')
-        app.quit()
+    const liveWindow = () => main.win.isDestroyed() ? null : main.win
+    if (__LS_BUILD__ === 'release' && isUpdateHome(home)) {
+      updates = startUpdates({
+        build, feed: __LS_UPDATE_FEED__, version: __LS_VERSION__, agent, log, quitAfterCleanup,
+        offer: update => bridge.offerUpdate(update),
+        notifyCheckResult: result => void showUpdateCheckResult(liveWindow(), result),
+        checkRestartAllowed: async () => {
+          const others = await otherInstancesRunning(activation)
+          if (others === true) throw new UpdateRestartError('Close the other Locket windows and finish any approval prompts, then try the update again.')
+          if (others === null) throw new UpdateRestartError('Locket could not check for other running copies. Quit all copies of Locket, open it from Applications, and try again.')
+        },
+        restartFailed: () => {
+          dialog.showErrorBox('Locket could not restart to update', 'Reopen Locket to try again.')
+          app.quit()
+        },
+      })
+    }
+    installMenu({
+      build, log, window: liveWindow,
+      checkForUpdates: () => {
+        if (updates !== null) updates.checkNow()
+        else void showUpdateCheckResult(liveWindow(), 'other-vault')
       },
     })
 
