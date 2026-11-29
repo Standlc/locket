@@ -1,17 +1,18 @@
 /**
  * The passphrase and setup sheets (docs/electron-app.md §7.3; 0.4 NativeViews.swift), one page loaded at
- * locket://app/sheet.html in a modal child window. It talks only to `window.sheetHost` (preload/sheet.ts): what to ask,
+ * locket://app/sheet.html in a sandboxed view over the main page. It talks only to `window.sheetHost`: what to ask,
  * then one answer or a cancel. The main page never sees this page or its passphrase.
  *
  * Password fields are type=password (Chromium turns on secure keyboard entry while one has focus), with no
  * autocomplete, spellcheck or reveal. Return approves, Escape cancels. The rules and messages are model.ts's.
  * A vault other than the account's default one (`vault` in the ask) is named under the heading of both sheets.
  */
-import { StrictMode, useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import { StrictMode, useEffect, useState } from 'react'
+import type { FormEvent, KeyboardEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Dialog } from '@/Parts'
 import type { PassphraseAsk, SheetAnswer, SheetAsk } from '../contracts.js'
 import { separateVault } from '../contracts.js'
 import { attemptsText, CUSTOM, durationItems, maxLabel, MIN_NEW_PASSPHRASE, ONCE, passphraseAnswer, setupAnswer } from './model.js'
@@ -29,14 +30,15 @@ declare global {
   }
 }
 
-const secret = { autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false } as const
-
-function Heading({ title, subtitle }: { title: string; subtitle: string }): React.JSX.Element {
-  return <div className="ui-flex ui-flex-col ui-gap-1">
-    <h1 className="sheet-title ui-m-0 ui-text-[15px] ui-font-semibold ui-leading-5">{title}</h1>
-    <p className="muted ui-m-0" data-testid="sheet-subtitle">{subtitle}</p>
-  </div>
-}
+const secret = {
+  autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false,
+  onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      event.currentTarget.form?.requestSubmit()
+    }
+  },
+} as const
 
 function Vault({ vault }: { vault: string | undefined }): React.JSX.Element | null {
   return vault === undefined ? null : <p className="note warn ui-m-0" data-testid="sheet-vault">{separateVault(vault)}</p>
@@ -77,12 +79,11 @@ function PassphraseSheet({ ask, vault, host }: { ask: PassphraseAsk; vault: stri
     setPassphrase('')
     host.submit({ kind: 'passphrase', passphrase: r.value.passphrase, grant: r.value.grant })
   }
-  return <form className="sheet ui-flex ui-flex-col ui-gap-3.5 ui-p-5" data-sheet="passphrase" onSubmit={submit}>
-    <Heading title="Approve with your passphrase" subtitle={ask.title} />
+  return <form className="modal-body" data-sheet="passphrase" onSubmit={submit}>
     <Vault vault={vault} />
     {ask.lines.map((line, i) => <p key={i} className="muted ui-m-0" data-testid="sheet-line">{line}</p>)}
     <Field label="Vault passphrase" htmlFor="passphrase" hint="Touch ID is unavailable. Use your vault passphrase to continue.">
-      <Input {...secret} id="passphrase" type="password" placeholder="Vault passphrase" autoFocus value={passphrase}
+      <Input {...secret} id="passphrase" type="password" placeholder="Vault passphrase" data-autofocus value={passphrase}
         onChange={e => setPassphrase(e.target.value)} data-testid="sheet-passphrase" />
     </Field>
     {ask.canGrant ? <>
@@ -122,11 +123,10 @@ function SetupSheet({ vault, host }: { vault: string | undefined; host: SheetHos
     setSecond('')
     host.submit({ kind: 'setup', passphrase: r.value })
   }
-  return <form className="sheet ui-flex ui-flex-col ui-gap-3.5 ui-p-5" data-sheet="setup" onSubmit={submit}>
-    <Heading title="Create your vault" subtitle="A private home for your development secrets." />
+  return <form className="modal-body" data-sheet="setup" onSubmit={submit}>
     <Vault vault={vault} />
     <Field label="Passphrase" htmlFor="first" hint={`Use at least ${MIN_NEW_PASSPHRASE} characters. Keep it somewhere safe.`}>
-      <Input {...secret} id="first" type="password" placeholder="New passphrase" autoFocus value={first}
+      <Input {...secret} id="first" type="password" placeholder="New passphrase" data-autofocus value={first}
         onChange={e => setFirst(e.target.value)} data-testid="sheet-new-passphrase" />
     </Field>
     <Field label="Confirm passphrase" htmlFor="second">
@@ -141,21 +141,17 @@ function SetupSheet({ vault, host }: { vault: string | undefined; host: SheetHos
 
 function Sheet({ host }: { host: SheetHost }): React.JSX.Element | null {
   const [ask, setAsk] = useState<SheetAsk | null>(null)
-  const cancelled = useRef(false)
   useEffect(() => {
     host.ask().then(setAsk, () => host.cancel())
-    const escape = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || cancelled.current) return
-      e.preventDefault()
-      cancelled.current = true
-      host.cancel()
-    }
-    document.addEventListener('keydown', escape, true)
-    return () => document.removeEventListener('keydown', escape, true)
   }, [host])
   if (ask === null) return null
   const vault = typeof ask.vault === 'string' && ask.vault !== '' ? ask.vault : undefined
-  return ask.kind === 'passphrase' ? <PassphraseSheet ask={ask.ask} vault={vault} host={host} /> : <SetupSheet vault={vault} host={host} />
+  const setup = ask.kind === 'setup'
+  return <Dialog title={setup ? 'Create your vault' : 'Approve with your passphrase'}
+    description={<span data-testid="sheet-subtitle">{setup ? 'A private home for your development secrets.' : ask.ask.title}</span>}
+    onClose={() => host.cancel()}>
+    {setup ? <SetupSheet vault={vault} host={host} /> : <PassphraseSheet ask={ask.ask} vault={vault} host={host} />}
+  </Dialog>
 }
 
 for (const t of ['contextmenu', 'dragstart', 'dragover', 'drop'] as const) {

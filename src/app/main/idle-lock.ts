@@ -61,7 +61,7 @@ export function watchWindowIdle(
     win.off('closed', stop)
   }
 
-  // App activation covers switching apps while a native file picker or a child passphrase sheet is key.
+  // App activation covers switching apps while a native file picker is key.
   app.on('did-resign-active', resign)
   app.on('did-become-active', foreground)
   win.on('hide', away)

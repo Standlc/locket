@@ -1,45 +1,30 @@
 /**
- * The Presenter of contracts.ts (docs/electron-app.md §7.3 sheets.ts; 0.4 Presenter.swift LivePresenter).
- *
- * - askPassphrase / askNewPassphrase: a modal child BrowserWindow of the main window (a sheet on macOS), with the
- *   hardened webPreferences, its own preload (preload/sheet.cjs) and its own in-memory partition (`locket-sheet`, the same
- *   scheme handler and session hardening), loading exactly SHEET_URL. One sheet at a time: a second ask while one is
- *   open is a cancel.
- * - IPC.sheetAsk and IPC.sheetDone are answered only for the open sheet's WebContents, from its main frame at
- *   SHEET_URL. The answer is taken once and checked again (model.ts checkAnswer; anything off is a cancel), then the
- *   sheet is destroyed and the reference dropped: the passphrase is handed to the caller and kept nowhere here. A sheet
- *   closed any other way (⌘W, the main window closing, a renderer crash, its renderer ended for a subframe by
- *   hardening.ts) is a cancel: it is never loaded again, so no ask is left pending.
- * - A vault other than the account's default one (SheetsOptions.vault) is named in every sheet (SheetAsk.vault).
- * - The sheet's height follows its content (clamped to 120–640 px). Its native opening animation starts after
- *   Chromium paints the form at the fitted size. Test builds keep the window hidden for Playwright.
- * - chooseFolder / chooseImportFile: dialog.showOpenDialog on the main window with Presenter.swift's options. Test
- *   builds never show a dialog: they answer from test-hooks.ts.
+ * Passphrase dialogs render in their own sandboxed WebContentsView over the main window. The main page has
+ * no access to the form or its answer. Each view uses the sheet preload and in-memory session and loads SHEET_URL.
+ * Only the active view's top frame can answer. Closing, reloading the parent, or losing the renderer cancels.
+ * A vault other than the account's default one (SheetsOptions.vault) is named in every dialog (SheetAsk.vault).
+ * Folder and import pickers continue to use the system open dialog.
  */
 import path from 'node:path'
-import { BrowserWindow, dialog, nativeTheme, session } from 'electron'
+import { dialog, session, WebContentsView } from 'electron'
 import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContents } from 'electron'
 import type { BuildKind, Logger, PassphraseAnswer, PassphraseAsk, Presenter, SheetAnswer, SheetAsk } from '../contracts.js'
 import { IPC, SHEET_URL } from '../contracts.js'
 import { checkAnswer } from '../sheets/model.js'
 import { hardenContents, hardenedWebPreferences, prepareSession } from './hardening.js'
-import { nextSheetHeight, paintSizedSheet } from './sheet-size.js'
 import type { TestHooks } from './test-hooks.js'
 import { dialogPath } from './validate.js'
 import type { MainWindow } from './window.js'
 
 export const SHEET_PARTITION = 'locket-sheet'
-export const SHEET_WIDTH = 392
-const MIN_HEIGHT = 120
-const MAX_HEIGHT = 640
 const SHEET_LOAD_TIMEOUT_MS = 15_000
 
 interface OpenSheet {
-  win: BrowserWindow
+  contents: WebContents
   ask: SheetAsk
-  done: boolean
+  loadTimeout: NodeJS.Timeout
   resolve(answer: SheetAnswer | null): void
-  /** A subframe was refused: the renderer is about to be ended (hardening.ts). */
+  dispose(): void
   condemned(): boolean
 }
 
@@ -132,74 +117,69 @@ export class Sheets implements Presenter {
     if (refused()) return null
     await prepareSession(session.fromPartition(SHEET_PARTITION), { build: this.o.build, devOrigin: null, webRoot: path.join(this.o.appPath, 'web'), log: this.o.log, label: 'sheet' })
     if (refused()) return null
-    this.o.main.sheetWillOpen()
-    const win = new BrowserWindow({
-      parent,
-      modal: true,
-      show: false,
-      width: SHEET_WIDTH,
-      height: 300,
-      useContentSize: true,
-      resizable: false,
-      minimizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      title: 'Locket',
-      backgroundColor: nativeTheme.shouldUseDarkColors ? '#18181b' : '#ffffff', // Match the sheet's popover surface.
-      webPreferences: hardenedWebPreferences({
-        build: this.o.build, partition: SHEET_PARTITION, preload: path.join(this.o.appPath, 'preload', 'sheet.cjs'),
-      }),
+    const view = new WebContentsView({
+      webPreferences: {
+        ...hardenedWebPreferences({
+          build: this.o.build, partition: SHEET_PARTITION, preload: path.join(this.o.appPath, 'preload', 'sheet.cjs'),
+        }),
+        transparent: true,
+      },
     })
-    win.setContentProtection(true)
-    const wc = win.webContents
+    view.setBackgroundColor('#00000000')
+    const wc = view.webContents
     let condemned = false
     hardenContents(wc, { allowed: [SHEET_URL], log: this.o.log, label: 'sheet', onSubframe: () => { condemned = true } })
     return new Promise<SheetAnswer | null>(resolve => {
-      const s: OpenSheet = { win, ask, done: false, resolve, condemned: () => condemned }
+      const resize = (): void => {
+        const { width, height } = parent.getContentBounds()
+        view.setBounds({ x: 0, y: 0, width, height })
+      }
+      const focus = (): void => {
+        if (this.live && parent.isFocused() && !wc.isDestroyed()) wc.focus()
+      }
+      const cancel = (): void => this.finish(s, null)
+      const s: OpenSheet = {
+        contents: wc, ask, resolve, condemned: () => condemned,
+        loadTimeout: setTimeout(() => {
+          this.o.log.event('sheet_load_timeout', { kind: ask.kind })
+          cancel()
+        }, SHEET_LOAD_TIMEOUT_MS),
+        dispose: () => {
+          parent.off('resize', resize)
+          if (!parent.isDestroyed()) {
+            parent.webContents.off('focus', focus)
+            parent.webContents.off('did-start-loading', cancel)
+            parent.contentView.removeChildView(view)
+          }
+          if (!wc.isDestroyed()) wc.close()
+        },
+      }
       this.current = s
       this.o.log.event('sheet', { kind: ask.kind })
-      const timeout = setTimeout(() => {
-        this.o.log.event('sheet_load_timeout', { kind: ask.kind })
-        this.finish(s, null)
-      }, SHEET_LOAD_TIMEOUT_MS)
-      wc.once('did-finish-load', () => {
-        void this.fit(s, () => {
-          clearTimeout(timeout)
-          if (this.live) win.show()
-        }).catch(() => this.finish(s, null))
+      this.o.main.sheetWillOpen()
+      parent.contentView.addChildView(view)
+      resize()
+      parent.on('resize', resize)
+      parent.webContents.on('focus', focus)
+      parent.webContents.once('did-start-loading', cancel)
+      wc.once('destroyed', cancel)
+      wc.once('render-process-gone', cancel)
+      wc.on('before-input-event', (event, input) => {
+        if (input.type === 'keyDown' && input.meta && !input.alt && !input.shift && !input.control && input.key.toLowerCase() === 'w') {
+          event.preventDefault()
+          setImmediate(cancel)
+        }
       })
-      win.once('closed', () => {
-        clearTimeout(timeout)
-        this.finish(s, null)
-      })
-      wc.on('render-process-gone', () => this.finish(s, null))
-      win.loadURL(SHEET_URL).catch(() => this.finish(s, null))
+      focus()
+      wc.loadURL(SHEET_URL).catch(cancel)
     })
-  }
-
-  /** Fit the initial form before presenting it, then follow height changes such as validation messages. */
-  private async fit(s: OpenSheet, show: () => void): Promise<void> {
-    const wc = s.win.webContents
-    const isOpen = (): boolean => !s.done && !s.win.isDestroyed() && !s.condemned() && !wc.isCrashed()
-    let last = -1
-    while (isOpen()) {
-      const first = last === -1
-      last = await nextSheetHeight(wc, last)
-      // No resize once the renderer is condemned or gone: AppKit would lay out a view Chromium is tearing down.
-      if (!isOpen()) return
-      s.win.setContentSize(SHEET_WIDTH, Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, last)))
-      if (first) {
-        await paintSizedSheet(wc, s.win.getContentBounds().height)
-        if (isOpen()) show()
-      }
-    }
   }
 
   /** The open sheet when `event` comes from its main frame at SHEET_URL, else null. */
   private sender(event: IpcMainEvent | IpcMainInvokeEvent): OpenSheet | null {
     const s = this.current
-    if (s === null || s.done || s.win.isDestroyed()) return null
-    const wc: WebContents = s.win.webContents
+    if (s === null || s.condemned() || s.contents.isDestroyed()) return null
+    const wc = s.contents
     const frame = event.senderFrame
     if (event.sender !== wc || frame === null || frame.parent !== null || frame.url !== SHEET_URL) return null
     const main = wc.mainFrame
@@ -212,6 +192,7 @@ export class Sheets implements Presenter {
       this.o.log.event('sheet_ipc_refused', { channel: IPC.sheetAsk })
       throw new Error('refused')
     }
+    clearTimeout(s.loadTimeout)
     return structuredClone(s.ask)
   }
 
@@ -227,10 +208,10 @@ export class Sheets implements Presenter {
   }
 
   private finish(s: OpenSheet, answer: SheetAnswer | null): void {
-    if (s.done) return
-    s.done = true
-    if (this.current === s) this.current = null
-    if (!s.win.isDestroyed()) s.win.destroy()
+    if (s !== this.current) return
+    this.current = null
+    clearTimeout(s.loadTimeout)
+    s.dispose()
     this.o.main.sheetDidClose()
     this.o.log.event('sheet_done', { kind: s.ask.kind, answered: answer !== null })
     s.resolve(answer)
