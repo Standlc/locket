@@ -350,6 +350,7 @@ details[open] > .settings-summary::after { transform: rotate(-90deg); }
 .hint { margin-top: 5px; font-size: 11px; }
 
 /* Feedback and dialogs. */
+.passphrase-sheet [data-slot="dialog-content"] { border-radius: 28px; }
 .dialog-title-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .toast-detail { color: var(--muted); font-weight: 400; margin-top: 3px; }
 .modal-body { display: flex; flex-direction: column; gap: 12px; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
