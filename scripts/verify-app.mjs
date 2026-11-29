@@ -23,7 +23,7 @@
 //   - the bundled node runs under the hardened runtime, and `locket --version` answers (a temporary home,
 //     LOCKET_HELPER=none), with NODE_OPTIONS set, and with NODE_COMPILE_CACHE set without node writing a cache
 //     there (the launcher keeps every NODE_* from the bundled node);
-//   - the archives: the dmg's top level is exactly Locket.app and the Applications link, the zip's exactly
+//   - the archives: the dmg holds Locket.app, the Applications link, the Finder store and its background; the zip holds
 //     Locket.app, always a real directory (a link would carry codesign to the build's own copy); the app in each
 //     is this build (same CDHash) and passes codesign --verify --strict --deep; with a real identity, spctl -a -t open
 //     --context context:primary-signature on the dmg;
@@ -250,8 +250,9 @@ export function archivesNextTo(app, version, arch) {
 }
 
 /** What the top level of a mounted dmg or an extracted zip holds as built (archives() in build-app.mjs). */
+const DMG_LAYOUT_FILES = ['.DS_Store', '.background.tiff']
 export const ARCHIVE_ROOT = Object.freeze({
-  dmg: Object.freeze([APP_NAME, 'Applications']),
+  dmg: Object.freeze([APP_NAME, 'Applications', ...DMG_LAYOUT_FILES]),
   zip: Object.freeze([APP_NAME]),
 })
 
@@ -274,19 +275,23 @@ export function archiveRootFailures(dir, kind) {
     const link = fs.lstatSync(path.join(dir, 'Applications'), { throwIfNoEntry: false })
     const target = link?.isSymbolicLink() === true ? fs.readlinkSync(path.join(dir, 'Applications')) : null
     if (target !== '/Applications') failures.push(`Applications is ${link === undefined ? 'missing' : target === null ? 'not a link' : `a link to ${target}`}`)
+    for (const name of DMG_LAYOUT_FILES) {
+      const file = fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })
+      if (!file?.isFile() || file.size === 0) failures.push(`${name} must be a nonempty regular file`)
+    }
   }
   return failures
 }
 
 /**
- * The archives hold the app alone (and the dmg the Applications link), as a real directory that is this build and
+ * The archives hold the app (plus the dmg's installation link and Finder layout), as a real directory that is this build and
  * strictly valid; the dmg is attached hidden and detached again.
  */
 export function verifyArchives(c, app, { dmg, zip }, team) {
   const want = cdhashOf(app)
   const inner = (where, root, kind) => {
     const failures = archiveRootFailures(root, kind)
-    c.check(failures.length === 0, `${where}: the top level is exactly ${APP_NAME}, a directory${kind === 'dmg' ? ', and Applications' : ''}`, failures.join('; '))
+    c.check(failures.length === 0, `${where}: the top level is exactly ${APP_NAME}, a directory${kind === 'dmg' ? ', the Applications link and the Finder layout' : ''}`, failures.join('; '))
     const copy = path.join(root, APP_NAME)
     if (fs.lstatSync(copy, { throwIfNoEntry: false })?.isDirectory() !== true) {
       c.fail(`${where}: the app is this build`, `${APP_NAME} is not a directory in the archive; nothing of it is checked`)
@@ -456,10 +461,18 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
     const tmp = fs.mkdtempSync('/tmp/lsvc')
     try {
       const clone = path.join(tmp, APP_NAME)
-      const cp = spawnSync('/bin/cp', ['-cR', app, clone], { encoding: 'utf8' })
-      if (cp.status === 0) fs.appendFileSync(path.join(clone, 'Contents', 'Resources', 'cli', 'dist', 'agent', 'main.js'), '\n')
-      const changed = cp.status === 0 ? helperTrust(path.join(clone, 'Contents', 'Helpers', 'locket-helper'), { bundle: true }) : null
-      c.check(changed?.bundle_ok === false, 'and fails for a copy whose Resources/cli/dist/agent/main.js changed', `${cp.stderr.trim()} ${JSON.stringify(changed?.bundle_ok)}`)
+      // Gatekeeper can stop a helper inside a damaged bundle before it can report the result.
+      // Run the helper's production validation code in an independent process for both checks.
+      const probe = path.join(tmp, 'verify-bundle-seal')
+      execFileSync('/usr/bin/xcrun', ['swiftc', '-swift-version', '6', '-D', 'LS_RELEASE',
+        path.join(ROOT, 'native/helper/Sources/Installation.swift'), path.join(ROOT, 'scripts/verify-bundle-seal.swift'), '-o', probe])
+      execFileSync('/bin/cp', ['-cR', app, clone])
+      const checkSeal = () => execFileSync(probe, [team, clone], { encoding: 'utf8' }).trim()
+      c.check(checkSeal() === 'valid', 'the launcher check accepts the intact copy before modification')
+      fs.appendFileSync(path.join(clone, 'Contents', 'Resources', 'cli', 'dist', 'agent', 'main.js'), '\n')
+      c.check(checkSeal() === 'invalid', 'the launcher check rejects the copy with a changed Resources/cli/dist/agent/main.js')
+    } catch (error) {
+      c.fail('the launcher bundle seal check ran to completion', error.message)
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }

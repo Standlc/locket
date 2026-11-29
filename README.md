@@ -11,10 +11,9 @@ receives the values and can use them. See [Limits](#limits).
 
 ## Install
 
-Locket requires macOS Ventura 13.5 or later. Check for a signed disk image on the
-[releases page](https://github.com/Standlc/locket/releases). Choose `-arm64.dmg` for Apple
-silicon or `-x64.dmg` for Intel. If a release is unavailable, you can run Locket
-[from a checkout](#from-a-checkout).
+Locket 0.5.0 is available for Apple silicon Macs running macOS Ventura 13.5 or later.
+Download the [signed disk image](https://github.com/Standlc/locket/releases/download/v0.5.0/Locket-0.5.0-arm64.dmg).
+You can also run Locket [from a checkout](#from-a-checkout).
 
 1. Open the disk image and drag **Locket.app** onto the **Applications** shortcut.
 2. Open **Locket.app** from Applications. To use it in Terminal, choose **Locket → Install “locket” Command…**.
@@ -344,14 +343,15 @@ Keep the version in `package.json`, `HelperInfo.version` in `native/helper/Sourc
 and both bundle version fields in `native/helper/Info.plist` in sync. Sign successive releases
 with the same Apple Developer ID team and bundle identifier. Set `CODESIGN_IDENTITY` to the
 Developer ID Application identity and `LOCKET_NOTARY_PROFILE` to the notarytool keychain profile,
-then run `npm run build:app -- --arch both` from a clean checkout.
+then run `npm run build:app -- --arch arm64` from a clean checkout for Apple silicon.
+Use `--arch both` for a release that also ships an Intel build.
 
 The build creates a temporary Python environment for the DMG installer tools and installs their
 pinned dependencies. It verifies the app inside both the DMG and the update ZIP, then records
 the archive checksums in `.tmp-dist/app-release/<arch>/build-info.json`.
 
-Use a stable release tag matching `package.json`, such as `v1.2.3` or `1.2.3`. Attach all four
-artifacts from the corresponding directories under `.tmp-dist/app-release/` and publish the
+Use a stable release tag matching `package.json`, such as `v1.2.3` or `1.2.3`. Attach the DMG and
+update ZIP for each architecture you built from `.tmp-dist/app-release/` and publish the
 release as the latest stable version on the public [Locket GitHub Releases page](https://github.com/Standlc/locket/releases).
 
 | Mac | First installation | In-app update |

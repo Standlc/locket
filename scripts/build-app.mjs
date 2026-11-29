@@ -57,7 +57,7 @@
 //     stops the build (verify-app.mjs's table).
 //  6. @electron/notarize (notarytool, which also staples), then xcrun stapler validate.
 //  7. Locket-<version>-darwin-<arch>.zip (ditto -c -k --keepParent, for updates) and Locket-<version>-<arch>.dmg
-//     (hdiutil create -srcfolder, HFS+, UDZO: no Finder information on the files, so the app inside passes a strict validation; signed,
+//     (dmgbuild, HFS+, UDZO, with the drag-to-Applications Finder layout from packaging/dmg; signed,
 //     notarized and stapled with a real identity).
 //  8. SRC's scripts/verify-app.mjs on the app and both archives, then build-info.json.
 import { spawnSync } from 'node:child_process'
@@ -457,26 +457,37 @@ async function notarizeAndStaple(src, target, profile) {
   run('/usr/bin/xcrun', ['stapler', 'validate', target], { capture: true })
 }
 
+/** Create the Finder installer around an already signed app. */
+export async function buildDmg({ src, app, dmg, identity, adHoc, profile }) {
+  const layout = path.join(src, 'packaging', 'dmg')
+  const work = fs.mkdtempSync(path.join(path.dirname(dmg), '.dmg-'))
+  try {
+    const venv = path.join(work, 'venv')
+    const python = path.join(venv, 'bin', 'python')
+    run('/usr/bin/python3', ['-m', 'venv', venv])
+    run(python, ['-m', 'pip', '--disable-pip-version-check', 'install', '--only-binary=:all:', '--require-hashes', '-r', path.join(layout, 'requirements.txt')])
+    run('/usr/bin/xcrun', ['swift', path.join(layout, 'background.swift'), work])
+    const background = path.join(work, 'installer.tiff')
+    run('/usr/bin/tiffutil', ['-cathidpicheck', path.join(work, 'background.tiff'), path.join(work, 'background@2x.tiff'), '-out', background])
+    const candidate = path.join(work, path.basename(dmg))
+    run(python, ['-I', path.join(layout, 'build.py'), app, background, candidate])
+    if (!adHoc) {
+      run('/usr/bin/codesign', ['--force', '--sign', identity, '--timestamp', candidate], { capture: true })
+      if (profile) await notarizeAndStaple(src, candidate, profile)
+    }
+    fs.renameSync(candidate, dmg)
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true })
+  }
+}
+
 /** Step 7: the zip and the dmg next to the app. */
 async function archives({ src, app, outDir, arch, identity, adHoc, profile }) {
   const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'))
   const { zip, dmg } = releaseArchivePaths(outDir, pkg.version, arch)
   fs.rmSync(zip, { force: true })
   run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, zip])
-  // The dmg's top level: exactly the app and the Applications link (verify-app.mjs ARCHIVE_ROOT).
-  const dmgSrc = path.join(outDir, 'dmg-src')
-  fs.rmSync(dmgSrc, { recursive: true, force: true })
-  fs.mkdirSync(dmgSrc)
-  run('/usr/bin/ditto', [app, path.join(dmgSrc, APP_NAME)])
-  fs.symlinkSync('/Applications', path.join(dmgSrc, 'Applications'))
-  fs.rmSync(dmg, { force: true })
-  // Not makehybrid: its HFS side gives every file a com.apple.FinderInfo, which strict validation refuses.
-  run('/usr/bin/hdiutil', ['create', '-quiet', '-srcfolder', dmgSrc, '-volname', 'Locket', '-fs', 'HFS+', '-format', 'UDZO', dmg])
-  fs.rmSync(dmgSrc, { recursive: true, force: true })
-  if (!adHoc) {
-    run('/usr/bin/codesign', ['--force', '--sign', identity, '--timestamp', dmg], { capture: true })
-    if (profile) await notarizeAndStaple(src, dmg, profile)
-  }
+  await buildDmg({ src, app, dmg, identity, adHoc, profile })
   log(`${path.relative(ROOT, zip)} (${fs.statSync(zip).size} B), ${path.relative(ROOT, dmg)} (${fs.statSync(dmg).size} B)`)
   return { zip, dmg }
 }

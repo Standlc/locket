@@ -50,13 +50,13 @@ describe('build-app.mjs options', () => {
     expect(text).toMatch(/if \[ "\$FLAVOR" = release \]; then FLAGS\+=\(-D LS_RELEASE\); fi/)
   })
 
-  it('build-app.mjs: the release-flavour helper into staging, the addon built per arch, the dmg without makehybrid', () => {
+  it('build-app.mjs builds the release helper and addon from staging and uses the staged Finder layout', () => {
     const text = fs.readFileSync(path.resolve('scripts', 'build-app.mjs'), 'utf8')
     expect(text).toContain("'build.sh'), '--release', '--out', helperDir]")
     expect(text).not.toMatch(/'native', 'helper', '\.build'|'native', 'helper', 'bin'|Sources', 'SigningTeam\.swift'/)
     expect(text).toContain("path.join(src, 'native', 'app-addon', 'build.sh')")
-    expect(text).toContain("['create', '-quiet', '-srcfolder', dmgSrc, '-volname', 'Locket', '-fs', 'HFS+', '-format', 'UDZO', dmg]")
-    expect(text).not.toMatch(/'makehybrid'/)
+    expect(text).toContain("path.join(src, 'packaging', 'dmg')")
+    expect(text).toContain("path.join(layout, 'build.py'), app, background, candidate")
   })
 
   it('build-app.mjs: everything from the staged source and its lockfile node_modules, never the repository\'s', () => {
@@ -374,7 +374,7 @@ describe('verify-app.mjs: the app in the archives is a real directory, alone at 
     }
   })
 
-  it('the dmg\'s top level (what verifyArchives checks on the mount point): exactly the app, a directory, and Applications → /Applications', () => {
+  it('checks the dmg app, Applications link and Finder layout at the mount point', () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-archive-')))
     try {
       const make = (name: string, entries: Record<string, 'dir' | 'file' | string>): string => {
@@ -382,14 +382,17 @@ describe('verify-app.mjs: the app in the archives is a real directory, alone at 
         fs.mkdirSync(root)
         for (const [entry, kind] of Object.entries(entries)) {
           if (kind === 'dir') fs.mkdirSync(path.join(root, entry))
-          else if (kind === 'file') fs.writeFileSync(path.join(root, entry), '')
+          else if (kind === 'file' || kind === 'empty') fs.writeFileSync(path.join(root, entry), kind === 'empty' ? '' : 'x')
           else fs.symlinkSync(kind, path.join(root, entry))
         }
         return root
       }
       fs.mkdirSync(path.join(dir, 'elsewhere.app'))
-      expect(archiveRootFailures(make('ok', { 'Locket.app': 'dir', Applications: '/Applications' }), 'dmg')).toEqual([])
+      const layout = { '.DS_Store': 'file', '.background.tiff': 'file' }
+      expect(archiveRootFailures(make('ok', { ...layout, 'Locket.app': 'dir', Applications: '/Applications' }), 'dmg')).toEqual([])
       expect(archiveRootFailures(make('ok-zip', { 'Locket.app': 'dir' }), 'zip')).toEqual([])
+      const plain = make('no-layout', { 'Locket.app': 'dir', Applications: '/Applications' })
+      expect(archiveRootFailures(plain, 'dmg')).not.toEqual([])
       for (const [name, entries, kind] of [
         ['link', { 'Locket.app': path.join(dir, 'elsewhere.app'), Applications: '/Applications' }, 'dmg'],
         ['dangling', { 'Locket.app': '/nonexistent/Locket.app', Applications: '/Applications' }, 'dmg'],
@@ -399,11 +402,13 @@ describe('verify-app.mjs: the app in the archives is a real directory, alone at 
         ['no-applications', { 'Locket.app': 'dir' }, 'dmg'],
         ['applications-elsewhere', { 'Locket.app': 'dir', Applications: '/tmp' }, 'dmg'],
         ['applications-dir', { 'Locket.app': 'dir', Applications: 'dir' }, 'dmg'],
+        ['layout-link', { 'Locket.app': 'dir', Applications: '/Applications', '.DS_Store': '/tmp' }, 'dmg'],
+        ['layout-empty', { 'Locket.app': 'dir', Applications: '/Applications', '.background.tiff': 'empty' }, 'dmg'],
         ['zip-link', { 'Locket.app': path.join(dir, 'elsewhere.app') }, 'zip'],
         ['zip-applications', { 'Locket.app': 'dir', Applications: '/Applications' }, 'zip'],
         ['zip-macosx', { 'Locket.app': 'dir', __MACOSX: 'dir' }, 'zip'],
       ] as const) {
-        expect(archiveRootFailures(make(name, entries), kind), name).not.toEqual([])
+        expect(archiveRootFailures(make(name, { ...(kind === 'dmg' ? layout : {}), ...entries }), kind), name).not.toEqual([])
       }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
