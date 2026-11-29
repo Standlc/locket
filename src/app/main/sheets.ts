@@ -11,29 +11,28 @@
  *   closed any other way (⌘W, the main window closing, a renderer crash, its renderer ended for a subframe by
  *   hardening.ts) is a cancel: it is never loaded again, so no ask is left pending.
  * - A vault other than the account's default one (SheetsOptions.vault) is named in every sheet (SheetAsk.vault).
- * - The sheet's height follows its content (read from an isolated world, clamped to 120–640 px); a live sheet is shown
- *   once its form rendered. Test builds (always offscreen) keep it hidden, for Playwright to drive as a page.
+ * - The sheet's height follows its content (clamped to 120–640 px). Its native opening animation starts after
+ *   Chromium paints the form at the fitted size. Test builds keep the window hidden for Playwright.
  * - chooseFolder / chooseImportFile: dialog.showOpenDialog on the main window with Presenter.swift's options. Test
  *   builds never show a dialog: they answer from test-hooks.ts.
  */
 import path from 'node:path'
-import { BrowserWindow, dialog, session } from 'electron'
+import { BrowserWindow, dialog, nativeTheme, session } from 'electron'
 import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent, WebContents } from 'electron'
 import type { BuildKind, Logger, PassphraseAnswer, PassphraseAsk, Presenter, SheetAnswer, SheetAsk } from '../contracts.js'
 import { IPC, SHEET_URL } from '../contracts.js'
 import { checkAnswer } from '../sheets/model.js'
 import { hardenContents, hardenedWebPreferences, prepareSession } from './hardening.js'
-import { nextSheetHeight } from './sheet-size.js'
+import { nextSheetHeight, paintSizedSheet } from './sheet-size.js'
 import type { TestHooks } from './test-hooks.js'
 import { dialogPath } from './validate.js'
-import { backgroundColor } from './window.js'
 import type { MainWindow } from './window.js'
 
 export const SHEET_PARTITION = 'locket-sheet'
 export const SHEET_WIDTH = 392
 const MIN_HEIGHT = 120
 const MAX_HEIGHT = 640
-const SHOW_FALLBACK_MS = 1_000
+const SHEET_LOAD_TIMEOUT_MS = 15_000
 
 interface OpenSheet {
   win: BrowserWindow
@@ -146,7 +145,7 @@ export class Sheets implements Presenter {
       maximizable: false,
       fullscreenable: false,
       title: 'Locket',
-      backgroundColor: backgroundColor(),
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#18181b' : '#ffffff', // Match the sheet's popover surface.
       webPreferences: hardenedWebPreferences({
         build: this.o.build, partition: SHEET_PARTITION, preload: path.join(this.o.appPath, 'preload', 'sheet.cjs'),
       }),
@@ -159,30 +158,40 @@ export class Sheets implements Presenter {
       const s: OpenSheet = { win, ask, done: false, resolve, condemned: () => condemned }
       this.current = s
       this.o.log.event('sheet', { kind: ask.kind })
-      const show = (): void => {
-        if (this.live && !s.done && !win.isDestroyed() && !win.isVisible()) win.show()
-      }
-      wc.once('did-finish-load', () => void this.fit(s, show))
-      win.once('ready-to-show', () => setTimeout(show, SHOW_FALLBACK_MS))
-      win.once('closed', () => this.finish(s, null))
+      const timeout = setTimeout(() => {
+        this.o.log.event('sheet_load_timeout', { kind: ask.kind })
+        this.finish(s, null)
+      }, SHEET_LOAD_TIMEOUT_MS)
+      wc.once('did-finish-load', () => {
+        void this.fit(s, () => {
+          clearTimeout(timeout)
+          if (this.live) win.show()
+        }).catch(() => this.finish(s, null))
+      })
+      win.once('closed', () => {
+        clearTimeout(timeout)
+        this.finish(s, null)
+      })
       wc.on('render-process-gone', () => this.finish(s, null))
       win.loadURL(SHEET_URL).catch(() => this.finish(s, null))
     })
   }
 
-  /** Sizes the sheet to its content for as long as it is open; shows it once the form rendered. */
+  /** Fit the initial form before presenting it, then follow height changes such as validation messages. */
   private async fit(s: OpenSheet, show: () => void): Promise<void> {
+    const wc = s.win.webContents
+    const isOpen = (): boolean => !s.done && !s.win.isDestroyed() && !s.condemned() && !wc.isCrashed()
     let last = -1
-    while (!s.done && !s.win.isDestroyed()) {
-      try {
-        last = await nextSheetHeight(s.win.webContents, last)
-      } catch {
-        return
-      }
+    while (isOpen()) {
+      const first = last === -1
+      last = await nextSheetHeight(wc, last)
       // No resize once the renderer is condemned or gone: AppKit would lay out a view Chromium is tearing down.
-      if (s.done || s.win.isDestroyed() || s.condemned() || s.win.webContents.isCrashed()) return
+      if (!isOpen()) return
       s.win.setContentSize(SHEET_WIDTH, Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, last)))
-      show()
+      if (first) {
+        await paintSizedSheet(wc, s.win.getContentBounds().height)
+        if (isOpen()) show()
+      }
     }
   }
 
