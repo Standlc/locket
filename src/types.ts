@@ -389,6 +389,8 @@ export type PeerIdentity =
       peer: { pid: number; pidversion: number; uid: number }
       /** Helper attestation of the socket peer's running Locket window code, never a caller claim. */
       nativeWindow?: boolean
+      /** Helper attestation of the signed bundled CLI in the connecting process. */
+      trustedCLI?: boolean
       /** chain[0] is the peer (the `locket` CLI or the window host), then its parents, ending with launchd. ≤ 64. */
       chain: ProcessInfo[]
     }

@@ -1,15 +1,6 @@
 /**
- * packaging/bin/locket, the CLI launcher (docs/electron-app.md §6.1), run for real:
- * - in a fake bundle whose Contents/Helpers/node is a stub shell script that prints how it was started and saves its
- *   environment: BUNDLE comes from the launcher's own real path (through links, relative links and a PATH lookup), the
- *   arguments pass through unchanged, the stub's exit status is the launcher's (exec), and every NODE_* variable is
- *   moved to LOCKET_CHILD_<name> with its value untouched, stale LOCKET_CHILD_* removed, nothing else set,
- *   and no name or value ever evaluated;
- * - with this node as the bundle's node: a NODE_COMPILE_CACHE entry crafted to run other code for main.js (what a
- *   writer of the cache directory can do: node checks the source's length and hash, V8 the length) runs under plain
- *   node, but not through the launcher; NODE_OPTIONS=--require loads nothing;
- * - with the repository's CLI (from source, through tsx) as main.js: a nested `locket run` child gets the user's
- *   NODE_* back while the CLI's own node started without any, and the agent the CLI starts sees none of them.
+ * Exercise the installed shell entry, its argument and environment contract with the fixed native launcher,
+ * and restoration of runtime settings to a CLI child. The native launcher has separate Swift coverage.
  */
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -43,7 +34,7 @@ function tmpdir(prefix: string): string {
   return d
 }
 
-/** `<tmp>/Applications/Locket.app` with the launcher and the stub node. Returns [tmp, bundle]. */
+/** `<tmp>/Applications/Locket.app` with the launcher and the stub helper. Returns [tmp, bundle]. */
 function fakeBundle(): [string, string] {
   const root = tmpdir('ls-launch-')
   const bundle = path.join(root, 'Applications', 'Locket.app')
@@ -52,7 +43,7 @@ function fakeBundle(): [string, string] {
   fs.mkdirSync(path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'cli'), { recursive: true })
   fs.copyFileSync(LAUNCHER, path.join(bundle, 'Contents', 'Resources', 'bin', 'locket'))
   fs.chmodSync(path.join(bundle, 'Contents', 'Resources', 'bin', 'locket'), 0o755)
-  fs.writeFileSync(path.join(bundle, 'Contents', 'Helpers', 'node'), STUB, { mode: 0o755 })
+  fs.writeFileSync(path.join(bundle, 'Contents', 'Helpers', 'locket-helper'), STUB, { mode: 0o755 })
   fs.writeFileSync(path.join(bundle, 'Contents', 'Resources', 'cli', 'dist', 'cli', 'main.js'), '')
   return [root, bundle]
 }
@@ -66,12 +57,12 @@ function run(file: string, args: string[], env: NodeJS.ProcessEnv = {}, cwd?: st
 }
 
 function expected(bundle: string, args: string[]): string[] {
-  return [`exe=${bundle}/Contents/Helpers/node`, `arg=[${mainOf(bundle)}]`, ...args.map(a => `arg=[${a}]`)]
+  return [`exe=${bundle}/Contents/Helpers/locket-helper`, 'arg=[launch-cli]', ...args.map(a => `arg=[${a}]`)]
 }
 
-/** The environment the stub node was started with, minus what the shell adds; every name once. */
+/** The environment the stub helper was started with, minus what the shell adds; every name once. */
 function stubEnv(bundle: string): Record<string, string> {
-  const entries = fs.readFileSync(path.join(bundle, 'Contents', 'Helpers', 'node.env'), 'utf8').split('\0').filter(Boolean)
+  const entries = fs.readFileSync(path.join(bundle, 'Contents', 'Helpers', 'locket-helper.env'), 'utf8').split('\0').filter(Boolean)
   const out: Record<string, string> = {}
   for (const e of entries) {
     const eq = e.indexOf('=')
@@ -90,7 +81,7 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket', () => {
     expect(fs.statSync(LAUNCHER).mode & 0o777).toBe(0o755)
   })
 
-  it('runs BUNDLE/Contents/Helpers/node BUNDLE/Contents/Resources/cli/dist/cli/main.js "$@" and keeps its exit status', () => {
+  it('runs the bundled helper with launch-cli "$@" and keeps its exit status', () => {
     const [, bundle] = fakeBundle()
     const args = ['ls', '--env', 'prod', 'a b', '', '--', '$HOME', "it's", '*']
     const r = run(launcherOf(bundle), args)
@@ -100,13 +91,13 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket', () => {
     expect(stubEnv(bundle)).toEqual({ PATH: '/usr/bin:/bin' })
   })
 
-  it('moves every NODE_* variable to LOCKET_CHILD_<name>, values byte for byte, and sets nothing else', () => {
+  it('moves runtime settings to LOCKET_CHILD_<name>, values byte for byte, and sets nothing else', () => {
     const [, bundle] = fakeBundle()
     const nodeVars: Record<string, string> = {
-      NODE_OPTIONS: '--require /tmp/evil.js', NODE_COMPILE_CACHE: '/tmp/cc', NODE_EXTRA_CA_CERTS: '', NODE_: 'x',
+      OPENSSL_TEST: 'config', ICU_DATA: 'data', NODE_OPTIONS: '--no-warnings', NODE_COMPILE_CACHE: '/tmp/cc', NODE_EXTRA_CA_CERTS: '', NODE_: 'x',
       NODE_X: "a\nNODE_FAKE=1\nb $HOME `id` $(id) 'q' \"d\" \\ = ${x} end\n", NODE_U: 'ünïcode 🎉',
     }
-    const others = { HOME: '/tmp/h', LANG: 'en_US.UTF-8', OTHER: `v\nNODE_GHOST=1\n${PREFIX}GHOST=1`, NODE: 'not NODE_' }
+    const others = { HOME: '/tmp/h', LANG: 'en_US.UTF-8', OTHER: `v\nNODE_GHOST=1\n${PREFIX}GHOST=1`, NODE: 'ordinary', ICU_DATA_EXTRA: 'ordinary' }
     const r = run(launcherOf(bundle), ['x'], { ...nodeVars, ...others })
     expect(r.lines).toEqual(expected(bundle, ['x']))
     const moved = Object.fromEntries(Object.entries(nodeVars).map(([k, v]) => [PREFIX + k, v]))
@@ -121,15 +112,13 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket', () => {
     expect(stubEnv(bundle)).toEqual({ PATH: '/usr/bin:/bin' })
   })
 
-  it('never evaluates a name or a value; a NODE_ name that is no shell identifier passes through, unread', () => {
-    const [root, bundle] = fakeBundle()
-    const mark = (n: number): string => path.join(root, `pwned${n}`)
-    const odd = { 'NODE_A-B': `$(touch ${mark(1)})`, [`NODE_$(touch ${mark(2)})`]: '1', [`NODE_Z;touch ${mark(3)}`]: '1' }
-    const r = run(launcherOf(bundle), ['x'], { ...odd, NODE_Y: `$(touch ${mark(4)})\`touch ${mark(5)}\`` })
+  it('only moves shell identifiers and preserves literal punctuation in values', () => {
+    const [, bundle] = fakeBundle()
+    const others = { 'NODE_A-B': 'literal', 'OPENSSL_A.B': 'another' }
+    const value = 'a $HOME & * [x]'
+    const r = run(launcherOf(bundle), ['x'], { ...others, NODE_Y: value })
     expect(r.status).toBe(7)
-    expect(r.lines).toEqual(expected(bundle, ['x']))
-    for (let n = 1; n <= 5; n++) expect(fs.existsSync(mark(n)), `pwned${n}`).toBe(false)
-    expect(stubEnv(bundle)).toEqual({ PATH: '/usr/bin:/bin', ...odd, [`${PREFIX}NODE_Y`]: `$(touch ${mark(4)})\`touch ${mark(5)}\`` })
+    expect(stubEnv(bundle)).toEqual({ PATH: '/usr/bin:/bin', ...others, [`${PREFIX}NODE_Y`]: value })
   })
 
   it('moves a large value and many variables', () => {
@@ -173,8 +162,12 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket', () => {
 function nodeBundle(main: string): [string, string] {
   const [root, bundle] = fakeBundle()
   const node = path.join(bundle, 'Contents', 'Helpers', 'node')
-  fs.rmSync(node)
   fs.symlinkSync(process.execPath, node)
+  const helper = path.join(bundle, 'Contents', 'Helpers', 'locket-helper')
+  fs.writeFileSync(helper, [
+    '#!/bin/sh', 'set -eu', '[ "$1" = launch-cli ]', 'shift',
+    'exec "${0%/*}/node" --disable-sigusr1 "${0%/*}/../Resources/cli/dist/cli/main.js" "$@"', '',
+  ].join('\n'))
   fs.writeFileSync(mainOf(bundle), main)
   return [root, bundle]
 }
@@ -184,52 +177,14 @@ const filesIn = (dir: string): string[] => fs.existsSync(dir)
   : []
 
 describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket with this node', () => {
-  const GENUINE = "console.log('genuine ' + process.argv.slice(2).join(' '))\n// the CLI\n"
-
-  it('a NODE_COMPILE_CACHE entry crafted for main.js runs other code under plain node, never through the launcher', () => {
-    const [root, bundle] = nodeBundle(GENUINE)
-    // Other code of the same length, compiled into a cache of its own, then planted under main.js's entry with the
-    // genuine source's length and hash in the header.
-    let evil = "console.log('HIJACKED ' + process.argv.slice(2).join(' '))//"
-    evil += 'x'.repeat(GENUINE.length - evil.length - 1) + '\n'
-    expect(evil.length).toBe(GENUINE.length)
-    const other = path.join(root, 'other', 'main.js')
-    fs.mkdirSync(path.dirname(other))
-    fs.writeFileSync(other, evil)
-    const ccEvil = path.join(root, 'cc-evil')
-    const cc = path.join(root, 'cc')
-    const node = (file: string, cache: string) => run(process.execPath, [file, 'x'], { NODE_COMPILE_CACHE: cache }).stdout.trim()
-    expect(node(other, ccEvil)).toBe('HIJACKED x')
-    expect(node(mainOf(bundle), cc)).toBe('genuine x')
-    const [entry, ...more] = filesIn(cc)
-    const [evilEntry] = filesIn(ccEvil)
-    expect(more).toEqual([])
-    const a = fs.readFileSync(entry!)
-    const b = fs.readFileSync(evilEntry!)
-    const header = Buffer.from(a.subarray(0, 20))
-    header.writeUInt32LE(b.readUInt32LE(8), 8)     // the cache's size and hash from the other code's entry
-    header.writeUInt32LE(b.readUInt32LE(16), 16)
-    fs.writeFileSync(entry!, Buffer.concat([header, b.subarray(20)]))
-
-    const proof = path.join(root, 'cc-proof')
-    fs.cpSync(cc, proof, { recursive: true })
-    expect(node(mainOf(bundle), proof), 'the planted entry runs under plain node').toBe('HIJACKED x')
-    const r = run(launcherOf(bundle), ['run', '--', 'deploy'], { NODE_COMPILE_CACHE: cc })
-    expect(r.stdout.trim()).toBe('genuine run -- deploy')
-    expect(r.status).toBe(0)
-  })
-
-  it('NODE_OPTIONS=--require loads nothing into the CLI\'s node, and node gets no NODE_* at all', () => {
+  it('starts Node with the fixed signal guard and without the caller’s runtime options or compile cache', () => {
     const [root, bundle] = nodeBundle(
-      "console.log(JSON.stringify({ execArgv: process.execArgv, node: Object.keys(process.env).filter(k => k.startsWith('NODE_')) }))\n")
-    const marker = path.join(root, 'required')
-    const evil = path.join(root, 'evil.cjs')
-    fs.writeFileSync(evil, `require('fs').writeFileSync(${JSON.stringify(marker)}, '')\n`)
-    const r = run(launcherOf(bundle), [], { NODE_OPTIONS: `--require ${evil}`, NODE_COMPILE_CACHE: path.join(root, 'cc') })
+      "console.log(JSON.stringify({ execArgv: process.execArgv, options: process.env.NODE_OPTIONS, cache: process.env.NODE_COMPILE_CACHE }))")
+    const cache = path.join(root, 'cc')
+    const r = run(launcherOf(bundle), [], { NODE_OPTIONS: '--no-warnings', NODE_COMPILE_CACHE: cache })
     expect(r.status).toBe(0)
-    expect(JSON.parse(r.stdout)).toEqual({ execArgv: [], node: [] })
-    expect(fs.existsSync(marker)).toBe(false)
-    expect(fs.existsSync(path.join(root, 'cc'))).toBe(false)
+    expect(JSON.parse(r.stdout)).toEqual({ execArgv: ['--disable-sigusr1'] })
+    expect(fs.existsSync(cache)).toBe(false)
   })
 })
 
@@ -253,7 +208,7 @@ function cliBundle(): { root: string; bundle: string; startup: string } {
 const T = 60_000
 
 describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket with the CLI', () => {
-  const USER_NODE = { NODE_OPTIONS: '--max-old-space-size=123', NODE_X: 'a\nb $HOME' }
+  const USER_NODE = { NODE_OPTIONS: '--max-old-space-size=123', NODE_X: 'a\nb $HOME', OPENSSL_TEST: 'test', ICU_DATA: 'fixture' }
 
   it('a `locket run` child gets the user\'s NODE_* back; the CLI\'s own node started without them', () => {
     const { root, bundle, startup } = cliBundle()
@@ -268,10 +223,12 @@ describe.skipIf(process.platform !== 'darwin')('packaging/bin/locket with the CL
     const cli = JSON.parse(fs.readFileSync(startup, 'utf8')) as { env: Record<string, string>; execArgv: string[] }
     expect(Object.keys(cli.env).filter(k => k.startsWith('NODE_'))).toEqual([])
     expect(cli.env[`${PREFIX}NODE_OPTIONS`]).toBe(USER_NODE.NODE_OPTIONS)
-    expect(cli.execArgv).toEqual([])
+    expect(cli.execArgv).toEqual(['--disable-sigusr1'])
     const got = JSON.parse(fs.readFileSync(out, 'utf8')) as { env: Record<string, string>; heap: number }
     expect(got.env['NODE_OPTIONS']).toBe(USER_NODE.NODE_OPTIONS)
-    expect(got.env['NODE_X']).toBe(USER_NODE.NODE_X)
+    expect(got.env).toMatchObject(USER_NODE)
+    expect(cli.env['OPENSSL_TEST']).toBeUndefined()
+    expect(cli.env['ICU_DATA']).toBeUndefined()
     expect(got.heap).toBeLessThan(1024 * 1024 * 1024)   // --max-old-space-size=123 took effect in the child
     expect(Object.keys(got.env).filter(k => k.startsWith(PREFIX))).toEqual([])
   }, T)

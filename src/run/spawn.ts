@@ -1,9 +1,9 @@
 /**
  * Spawn a child with secrets in its environment, masking its output (ARCHITECTURE "Run and masking"). Owner: cli.
  * - Empty command → SecretsError('invalid_request', 'no command given').
- * - env: process.env minus TOKEN_ENV (LOCKET_TOKEN), then the NODE_* variables the launcher handed over (takeLauncherEnv),
+ * - env: process.env minus TOKEN_ENV (LOCKET_TOKEN), then the runtime variables the launcher handed over (takeLauncherEnv),
  *   then injected values, then inject_as, then NESTED_MARKER=<env> (last wins). passThrough removes TOKEN_ENV and
- *   restores the handed-over NODE_* too, and changes nothing else.
+ *   restores the handed-over runtime variables too, and changes nothing else.
  * - stdio: stdin always inherited. stdout and stderr decided per stream (maskedStreams): a masked stream is a pipe from
  *   the child whose data goes through its own Masker (run/mask.ts) to the parent's fd; an unmasked one is inherited
  *   (byte for byte, TTY semantics kept). A stream is masked when masking is on (no --no-mask), there is something to
@@ -33,12 +33,8 @@
  * - Helper processes (not the user's command) get helperEnv(): an allow-list (PATH, HOME, USER, LOGNAME, SHELL,
  *   TMPDIR, LANG, LC_*), never process.env, so values injected by an enclosing `locket run` and NESTED_MARKER do
  *   not reach the auto-started agent, pbcopy, the clipboard clearer or `ps`; nor does any NODE_* variable.
- * - The launcher's hand-over (packaging/bin/locket, docs/electron-app.md §6.1): the app's `locket` moves every
- *   NODE_* variable to LOCKET_CHILD_<name> before the bundled node starts, so that none of them changes what the
- *   CLI's own node runs (NODE_OPTIONS loads code, NODE_COMPILE_CACHE runs other bytecode for main.js). At startup
- *   (cli/main.ts) takeLauncherEnv() removes every LOCKET_CHILD_* from process.env and keeps the NODE_* ones;
- *   only the commands `locket run` starts get them back, under their own names, as with 0.4's npm CLI. The dev CLI
- *   (tsx, no launcher) has none and keeps its NODE_* in process.env, as before.
+ * - The packaged launcher moves NODE_*, OPENSSL_*, DYLD_* and ICU_DATA into LOCKET_CHILD_<name>.
+ *   takeLauncherEnv removes those from the CLI environment and restores them only for the user's command.
  * - Zero every injected Buffer right after spawn returns.
  * - Output (stderr, unless quiet), before spawning. This is the only place missing-entry warnings are printed (the
  *   unlock header in cli/unlock.ts does not repeat them), so `run -q` suppresses them here:
@@ -89,13 +85,13 @@ export interface RunStdio {
 /** The launcher's prefix (module header): LOCKET_CHILD_NODE_OPTIONS holds the user's NODE_OPTIONS. */
 export const LAUNCHER_ENV_PREFIX = 'LOCKET_CHILD_'
 /** What the launcher moves, and so the only names handed back. */
-const HANDED_OVER_NAME = /^NODE_[A-Za-z0-9_]*$/
-/** The NODE_* variables taken from the launcher's LOCKET_CHILD_* (takeLauncherEnv), for `locket run` children. */
+const HANDED_OVER_NAME = /^(?:(?:NODE|OPENSSL|DYLD)_[A-Za-z0-9_]*|ICU_DATA)$/
+/** The runtime variables taken from the launcher's LOCKET_CHILD_* (takeLauncherEnv), for `locket run` children. */
 let handedOver: Record<string, string> = {}
 
 /**
  * At CLI startup (cli/main.ts, before any command): remove every LOCKET_CHILD_* variable from `env` and keep
- * the NODE_* ones under their own names for childBaseEnv (any other name is dropped: the launcher never makes one).
+ * the supported runtime settings under their own names for childBaseEnv (any other name is dropped: the launcher never makes one).
  * Replaces what an earlier call kept. Returns the names kept.
  */
 export function takeLauncherEnv(env: NodeJS.ProcessEnv = process.env): string[] {

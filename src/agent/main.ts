@@ -5,11 +5,14 @@
  * ends with it. The umask makes every file it creates 0600 and every directory 0700. An uncaught exception is logged
  * by its code only (never a message, which could carry a value) and ends the process.
  *
- * The inspector guard comes first (review-v2 F1): its only static import is evaluated before anything else, so
+ * The inspector guard comes first (review-v2 F1): its static import is evaluated before anything else, so
  * SIGUSR1 stops opening the V8 inspector as early as possible; the rest of the agent is loaded afterwards.
  */
-import { ignoreInspectorSignal, watchInspector } from './inspector-guard.js'
+import { ignoreInspectorSignal, requirePackagedNodeArgs, watchInspector } from './inspector-guard.js'
 
+import { PACKAGED } from '../native/signing.js'
+
+if (PACKAGED) requirePackagedNodeArgs('agent')
 ignoreInspectorSignal()
 watchInspector()
 

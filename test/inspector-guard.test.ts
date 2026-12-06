@@ -51,6 +51,26 @@ async function waitFor(cond: () => boolean, ms: number, what: string): Promise<v
   }
 }
 
+describe('packaged CLI and agent Node arguments', () => {
+  for (const role of ['CLI', 'agent']) {
+    it(`starts the ${role} only with the signed launcher’s fixed Node argument`, async () => {
+      const fixture = path.join(home(), 'guard.mjs')
+      const loader = pathToFileURL(path.join(ROOT, 'node_modules', 'tsx', 'dist', 'esm', 'api', 'index.mjs')).href
+      fs.writeFileSync(fixture, [
+        `import { register } from ${JSON.stringify(loader)}`, 'register()',
+        `const { requirePackagedNodeArgs } = await import(${JSON.stringify(pathToFileURL(GUARD).href)})`,
+        `requirePackagedNodeArgs(${JSON.stringify(role)})`,
+      ].join('\n'))
+      expect(await start(['--disable-sigusr1', fixture], {}).exited).toBe(0)
+      for (const args of [[], ['--disable-sigusr1', '--no-warnings']]) {
+        const process = start([...args, fixture], {})
+        expect(await process.exited).toBe(1)
+        expect(process.stderr()).toContain(`Start the packaged Locket ${role} through its installed launcher.`)
+      }
+    })
+  }
+})
+
 describe('review-v2 F1: no V8 inspector in the agent', () => {
   it('SIGUSR1 to a running agent opens no inspector; the agent keeps serving and stops cleanly', async () => {
     const h = home()

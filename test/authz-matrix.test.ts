@@ -32,6 +32,7 @@ import path from 'node:path'
 import type { NeedsUnlockReason, Request, Response } from '../src/protocol.js'
 import type { CallerContext, ErrorCode } from '../src/types.js'
 import { exitCodeFor } from '../src/types.js'
+import { cli, verified } from './fixtures/fake-peer.js'
 import {
   FACTS, IDENTITY, PW, T0, V, WHY_UNVERIFIED, WRITTEN, WRONG_PW, b64, buildWorld, callerFor, cleanup, cleanupPersistent,
   expectType, harness, inNewRepo, makeRunGrant, makeToken, makeWriteGrant, rq, sensitive,
@@ -330,6 +331,78 @@ function expectNeedsRun(r: Response, kind: CallerKind): void {
   expect(nu).toMatchObject({ reason: 'run', canGrant: f.eligible, verified: f.verified, agent: f.agent })
   expect(nu.grantKind).toBe(f.eligible ? 'run' : undefined)
 }
+
+describe('packaged credential recipients', () => {
+  const agent = { requireTrustedRecipients: true as const }
+  it('refuses secret replies to ordinary same-user processes before consulting their credentials or opening a panel', async () => {
+    const h = await harness(world, { agent })
+    const caller = callerFor('human')
+    const entry = { env: 'staging', name: 'DB_URL', purpose: 'reveal' as const }
+    const requests: Request[] = [
+      runReq('human'),
+      runReq('human', { token: UNKNOWN_TOKEN }),
+      rq('get', entry, caller),
+      rq('get', { ...entry, purpose: 'copy', deliver: 'clipboard' }, caller),
+      rq('export', { env: 'staging' }, caller),
+      rq('token_request', { env: 'staging', names: ['DB_URL'], duration: { type: 'session' } }, caller),
+    ]
+    for (const req of requests) {
+      expect(await h.core.handle({ ...req, trustedCLI: true }, { peer: IDENTITY.human }))
+        .toMatchObject({ type: 'error', code: 'denied' })
+    }
+    expect(await h.core.handle(requests[0], { peer: IDENTITY.human })).toMatchObject({
+      type: 'error', code: 'denied', message: expect.stringContaining('signed Locket app'),
+    })
+    expect(await h.core.handle(requests[0], { peer: { verified: false, reason: 'too_deep', detail: '' } })).toMatchObject({
+      type: 'error', code: 'denied', message: expect.stringMatching(/nested too deeply.*Retry/), hints: ['locket doctor'],
+    })
+    expect(await h.core.handle(requests[0], { peer: IDENTITY.no_helper })).toMatchObject({ type: 'error', code: 'denied' })
+    expect(h.core.grantCount).toBe(0)
+    expect(h.core.tokenCount).toBe(0)
+  })
+
+  it('still requires fresh authorization for an attested CLI and permits window reads only', async () => {
+    const h = await harness(world, { agent })
+    if (!IDENTITY.human.verified || !IDENTITY.window.verified) throw new Error('test identity must be complete')
+    const cli = { peer: { ...IDENTITY.human, trustedCLI: true } }
+    const win = { peer: { ...IDENTITY.window, nativeWindow: true } }
+    expect(await h.core.handle(runReq('human'), cli)).toMatchObject({ type: 'needs_unlock' })
+    expect(await h.core.handle(runReq('human', { auth: { passphrase: PW } }), cli)).toMatchObject({ type: 'run' })
+    const get = rq('get', { project: { id: world.ids.api }, env: 'staging', name: 'DB_URL', purpose: 'reveal' }, callerFor('window'))
+    expect(await h.core.handle(get, win)).toMatchObject({ type: 'needs_unlock' })
+    expect(await h.core.handle({ ...get, auth: { passphrase: PW } }, win)).toMatchObject({ type: 'value' })
+    expect(await h.core.handle(runReq('window'), win)).toMatchObject({ type: 'error', code: 'denied' })
+    expect(await h.core.handle(rq('export', { project: { id: world.ids.api }, env: 'staging' }, callerFor('window')), win))
+      .toMatchObject({ type: 'error', code: 'denied' })
+  })
+
+  it('uses the shell session across two signed invocations and refuses the same token to an unattested peer', async () => {
+    const h = await harness(world, { agent, helper: true, mode: 'token' })
+    const invocation = (pid: number) => ({
+      ...verified([cli(pid), { pid: pid + 1, name: 'locket-helper' }, { pid: 800, name: 'zsh' }]),
+      trustedCLI: true,
+    })
+    const requested = rq('token_request', { env: 'staging', names: ['DB_URL'], duration: { type: 'session' } }, callerFor('human'))
+    const issued = expectType(await h.core.handle(requested, { peer: invocation(81) }), 'token')
+    const token = sensitive(issued.token)
+    const req = runReq('human', { token, only: ['DB_URL'] })
+    expect(await h.core.handle(req, { peer: IDENTITY.human })).toMatchObject({ type: 'error', code: 'denied' })
+    expect(await h.core.handle(req, { peer: invocation(91) })).toMatchObject({ type: 'run', outcome: 'token' })
+  })
+
+  it('rechecks the socket recipient after approval and before returning credentials', async () => {
+    if (!IDENTITY.human.verified) throw new Error('test identity must be complete')
+    const cli = { ...IDENTITY.human, trustedCLI: true }
+    let checks = 0
+    const h = await harness(world, { agent: { ...agent, peerIdentity: {
+      kind: 'kernel',
+      identify: async () => ++checks === 3 ? IDENTITY.human : cli,
+      close: async () => {},
+    } } })
+    expect(await h.core.handle(runReq('human', { auth: { passphrase: PW } }))).toMatchObject({ type: 'error', code: 'denied' })
+    expect(checks).toBe(3)
+  })
+})
 
 describe('run: every caller × grants and passphrases (no helper)', () => {
   for (const kind of ALL_KINDS) {

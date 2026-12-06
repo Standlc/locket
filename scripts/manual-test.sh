@@ -597,47 +597,45 @@ if part 9 "the packaged Locket.app (docs/electron-app.md §10.3 live, §10.5)"; 
   pause "Built?"
   verdict "Developer ID build, notarized, verify-app green"
 
-  step "the helper attests the app; switches never get it (verify-app --live)"
-  todo "press Enter: the app opens on a temporary home with a fake agent.sock, then is quit; then once more with NODE_COMPILE_CACHE set (open --env), then is quit; then it is opened with --remote-debugging-port=0, --inspect, --inspect-brk=0 and --js-flags, each of which must exit at once"
+  step "verify the packaged CLI, daemon and window"
+  todo "The verifier creates empty temporary vault homes and opens the signed app. Close no windows while it runs."
   pause "Ready?"
   show node "$ROOT/scripts/verify-app.mjs" "$RELEASE_APP" --run-as-node --live
-  expect "ok launched normally: the helper attests the app (nativeWindow true)" \
-         "ok with NODE_COMPILE_CACHE: not attested (nativeWindow false), and node wrote no cache" \
-         "ok for every switch: exits at once, never connects, no window.sock; ELECTRON_RUN_AS_NODE has no effect (exit 64)"
-  verdict "attestation by Team ID; switches refused"
+  expect "The signed CLI authenticates the daemon and the daemon verifies its run recipient before reporting an empty vault." \
+         "The signed window authenticates that daemon and sends its first status request." \
+         "The verifier also checks normal window attestation, rejected runtime settings and debugging switches."
+  verdict "packaged peers authenticate in both directions"
 
-  step "the bundled CLI and agent pass the release launcher check"
+  step "approve a run from the bundled CLI"
   H9="$(newhome)"
-  todo "press Enter: setup with Touch ID on a temporary home through the bundle's launcher, then a run"
+  EXTRA_HOMES+=("$H9")
+  RELEASE_CLI="$RELEASE_APP/Contents/Resources/bin/locket"
+  todo "Set up Touch ID for this temporary vault and approve the run. Check its process chain, working directory, command and requested secret before approving."
   pause "Ready?"
-  (cd "$REPO" && LOCKET_HOME="$H9" show "$RELEASE_APP/Contents/Resources/bin/locket" setup)
-  (cd "$REPO" && printf 'v' | LOCKET_HOME="$H9" show "$RELEASE_APP/Contents/Resources/bin/locket" add X --env prod)
-  (cd "$REPO" && LOCKET_HOME="$H9" show "$RELEASE_APP/Contents/Resources/bin/locket" run --env prod -- true)
-  expect "the Touch ID enrolment and approval panels appear (the agent is BUNDLE/Contents/Helpers/node … dist/agent/main.js)" \
-         "locket doctor (same home) shows the bundled helper and peer identity: kernel"
-  verdict "bundled agent accepted by the helper"
+  (cd "$REPO" && LOCKET_HOME="$H9" show "$RELEASE_CLI" setup)
+  (cd "$REPO" && printf 'v' | LOCKET_HOME="$H9" show "$RELEASE_CLI" add X --env prod)
+  (cd "$REPO" && LOCKET_HOME="$H9" show "$RELEASE_CLI" run --env prod -- /usr/bin/true)
+  expect "The window shows /usr/bin/true and X in prod. The approved child exits 0."
+  verdict "signed CLI, daemon and approval window complete a run"
+  LOCKET_HOME="$H9" show "$RELEASE_CLI" agent stop
 
-  step "an agent on another node is refused"
-  todo "press Enter: the agent is stopped, then started by hand with the node on PATH, then a run"
-  pause "Ready?"
-  LOCKET_HOME="$H9" "$RELEASE_APP/Contents/Resources/bin/locket" agent stop >/dev/null 2>&1
-  (env -i PATH="$PATH" HOME="$HOME" LOCKET_HOME="$H9" node "$RELEASE_APP/Contents/Resources/cli/dist/agent/main.js" >/dev/null 2>&1 &)
-  sleep 1
-  (cd "$REPO" && LOCKET_HOME="$H9" show "$RELEASE_APP/Contents/Resources/bin/locket" run --env prod -- true)
-  expect "no panel: the passphrase is asked (the helper refused: the parent is not the node of this installation)"
-  LOCKET_HOME="$H9" "$RELEASE_APP/Contents/Resources/bin/locket" agent stop >/dev/null 2>&1
-  verdict "foreign node refused"
-
-  step "the bundle's own agent with a compile cache is refused"
-  todo "press Enter: the agent is started by hand on the bundled node with NODE_COMPILE_CACHE set, then a run"
-  pause "Ready?"
-  CC_DIR="$(newhome)"
-  (env -i PATH="$PATH" HOME="$HOME" LOCKET_HOME="$H9" NODE_COMPILE_CACHE="$CC_DIR" "$RELEASE_APP/Contents/Helpers/node" "$RELEASE_APP/Contents/Resources/cli/dist/agent/main.js" >/dev/null 2>&1 &)
-  sleep 1
-  (cd "$REPO" && LOCKET_HOME="$H9" show "$RELEASE_APP/Contents/Resources/bin/locket" run --env prod -- true)
-  expect "no panel: the passphrase is asked (the helper refused: a NODE_ variable is set in the parent's environment)"
-  LOCKET_HOME="$H9" "$RELEASE_APP/Contents/Resources/bin/locket" agent stop >/dev/null 2>&1
-  verdict "NODE_COMPILE_CACHE agent refused"
+  step "migrate a running daemon from the previous release"
+  todo "Use an unmodified signed copy of the previous release. Both builds can report 0.5.0. Enter its .app path, or leave it empty to skip."
+  read -r -p "Previous Locket.app path: " PREVIOUS_APP </dev/tty
+  PREVIOUS_CLI="$PREVIOUS_APP/Contents/Resources/bin/locket"
+  if [ -n "$PREVIOUS_APP" ] && [ -x "$PREVIOUS_CLI" ] && [ ! "$PREVIOUS_CLI" -ef "$RELEASE_CLI" ]; then
+    (cd "$REPO" && LOCKET_HOME="$H9" show "$PREVIOUS_CLI" ls --env prod)
+    expect "The old CLI lists X and starts its daemon on the temporary vault."
+    (cd "$REPO" && LOCKET_HOME="$H9" show "$RELEASE_CLI" ls --env prod)
+    expect "The new CLI reports that it could not authenticate the agent. There is no passphrase or approval prompt."
+    LOCKET_HOME="$H9" show "$PREVIOUS_CLI" agent stop
+    (cd "$REPO" && LOCKET_HOME="$H9" show "$RELEASE_CLI" ls --env prod)
+    expect "After the old CLI stops its own daemon, the new CLI starts an authenticated daemon and lists X."
+    LOCKET_HOME="$H9" show "$RELEASE_CLI" agent stop
+    verdict "previous release stopped cleanly and the new release read the same vault"
+  else
+    RESULTS+=("SKIP  $STEP. no distinct previous release supplied")
+  fi
 
   step "first launch from a downloaded .dmg (Gatekeeper)"
   todo "on a clean Mac or test account: download the .dmg from where it is published (or AirDrop it, so it is quarantined)," \

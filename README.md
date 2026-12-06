@@ -45,6 +45,12 @@ If you opened a separate vault using `--home` or `LOCKET_HOME`, finish any open 
 and close that vault’s window. Open **Locket.app** from **Applications** and check for updates there.
 After the update, reopen the separate vault the way you usually do.
 
+When manually replacing 0.5.0 with a build that authenticates agent connections, quit Locket and run
+`locket agent stop` with the old CLI before replacing the app. Repeat for each custom vault home.
+If the new build reports “could not authenticate the agent” after an upgrade, quit Locket and sign out
+of macOS, then sign back in and reopen the signed app from Applications. Signing out ends the old daemon
+and its remembered approvals. Your encrypted vault stays on disk.
+
 ## Walkthrough
 
 ### Set up once
@@ -287,6 +293,10 @@ seconds after its last request while nothing is live. A tmux session last attach
   `locket doctor`. A verified shell outside an agent session can change the lists with `locket settings`.
 - **Repository associations select the project.** A caller can select another with `--project`. Review the
   project and environment in the approval window. Both appear in the audit log.
+- **Local agent connections.** In signed builds with authenticated connections, the app and bundled CLI
+  verify the daemon's signing identity, launcher and vault directory before sending a request. The daemon
+  also checks the receiving process before it releases values or an agent token. Use the app and CLI from
+  the same installed copy of Locket.
 - **Approve prompts you expect.** The packaged Swift helper verifies the bundled daemon and signed app before
   showing a panel. Other software running as you can still present a lookalike prompt. Writable checkout files
   and native debugger access also affect which code you can trust.

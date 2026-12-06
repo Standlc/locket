@@ -4,7 +4,9 @@
  *
  * connect(): try net.connect(pathsFor(home).socket). The client NEVER unlinks the socket. On ENOENT/ECONNREFUSED
  * with autoStart: spawn the agent and retry every 50 ms for up to 3 s. Many clients may spawn concurrently; the
- * agents sort it out (server bind protocol). Entry resolution (works from dist, `tsx src/...`, and vitest):
+ * agents sort it out (server bind protocol). Packaged clients wait for the daemon preface and verify the actual
+ * peer with the signed helper on every connection. Only the bundle's launch-agent helper may start a release daemon.
+ * Development entry resolution (works from dist, `tsx src/...`, and vitest):
  *
  *   const here = fileURLToPath(import.meta.url)          // .../dist/agent/client.js | .../src/agent/client.ts
  *   const isTs = here.endsWith('.ts')
@@ -45,7 +47,10 @@
  * 'agent_unavailable' "the agent did not answer within N s" (log/doctor hints); an unparseable response line →
  * 'internal' "unreadable response from the agent".
  */
-import { nativePartsDisabled } from '../bundle.js'
+import { bundleOfNode, nativePartsDisabled } from '../bundle.js'
+import { signedHelper } from '../native/signed-helper.js'
+import { PACKAGED, SIGNING_TEAM } from '../native/signing.js'
+import { AGENT_TRUST_FAILURE, releaseAgentAuthenticator, type AgentAuthenticator } from '../native/agent-auth.js'
 import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import net from 'node:net'
@@ -69,6 +74,8 @@ export interface ClientOptions {
   home?: string            // default homeDir(); tests pass the agent's temp home
   /** Extra (tests): replaces spawning the real agent process when auto-start kicks in. */
   startAgent?: (home: string) => void | Promise<void>
+  /** Test transport for a checkout. A packaged client always authenticates with its own signed helper. */
+  authenticate?: AgentAuthenticator
 }
 
 /** request() deadline: longer than the helper's 60 s Touch ID timeout, so the agent always answers first. */
@@ -200,6 +207,7 @@ function exchange(socket: net.Socket, line: string, deadlineMs: number, timeoutM
     socket.on('data', onData)
     socket.on('error', onError)
     socket.on('close', onClose)
+    socket.resume()
     socket.write(line + '\n')
   })
 }
@@ -227,13 +235,22 @@ async function spawnAgentProcess(home: string): Promise<void> {
   const loader = isTs
     ? pathToFileURL(path.join(path.dirname(createRequire(import.meta.url).resolve('tsx/package.json')), 'dist', 'loader.mjs')).href
     : null
+  let executable = process.execPath
+  let argv = loader ? ['--import', loader, entry] : [entry]
+  if (PACKAGED) {
+    const bundle = bundleOfNode(fsSync.realpathSync.native(process.execPath))
+    const helper = bundle === null ? null : signedHelper(bundle, SIGNING_TEAM)
+    if (helper === null) throw new SecretsError('agent_unavailable', AGENT_TRUST_FAILURE)
+    executable = helper
+    argv = ['launch-agent']
+  }
   const logFd = fsSync.openSync(p.agentLog, 'a', 0o600)
   try {
-    const child = spawn(process.execPath, loader ? ['--import', loader, entry] : [entry], {
+    const child = spawn(executable, argv, {
       detached: true,
       cwd: '/',
       stdio: ['ignore', logFd, logFd],
-      env: agentEnv(home),
+      env: agentEnv(PACKAGED ? fsSync.realpathSync.native(home) : home),
     })
     // A spawn failure surfaces as "could not start the agent" once the connect retries run out.
     child.on('error', () => undefined)
@@ -246,12 +263,16 @@ async function spawnAgentProcess(home: string): Promise<void> {
 export class AgentClient {
   /** The state directory this client talks to (pathsFor(home).socket / promptLock). */
   readonly home: string
+  private readonly authenticate?: AgentAuthenticator
   private readonly autoStart: boolean
   private readonly timeoutMs: number
   private readonly starter: (home: string) => void | Promise<void>
 
   private constructor(opts: ClientOptions) {
     this.home = opts.home ?? homeDir()
+    this.authenticate = PACKAGED
+      ? releaseAgentAuthenticator(bundleOfNode(fsSync.realpathSync.native(process.execPath)), SIGNING_TEAM, this.home)
+      : opts.authenticate
     this.autoStart = opts.autoStart ?? true
     this.timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.starter = opts.startAgent ?? spawnAgentProcess
@@ -308,6 +329,18 @@ export class AgentClient {
     return pathsFor(this.home).socket
   }
 
+  private async openVerified(timeoutMs: number): Promise<net.Socket> {
+    const start = performance.now()
+    const socket = await connectOnce(this.socketPath, timeoutMs)
+    try {
+      if (this.authenticate !== undefined) await this.authenticate(socket, timeoutMs - (performance.now() - start))
+      return socket
+    } catch {
+      socket.destroy()
+      throw Object.assign(new Error(AGENT_TRUST_FAILURE), { code: 'EAGENTTRUST' })
+    }
+  }
+
   private async requestOnce(req: Request): Promise<Response> {
     const deadline = Date.now() + this.timeoutMs
     const socket = await this.open()
@@ -320,9 +353,10 @@ export class AgentClient {
    */
   private async open(): Promise<net.Socket> {
     try {
-      return await connectOnce(this.socketPath, this.timeoutMs)
+      return await this.openVerified(this.timeoutMs)
     } catch (e) {
       const code = errnoCode(e)
+      if (code === 'EAGENTTRUST') throw new SecretsError('agent_unavailable', AGENT_TRUST_FAILURE, agentHints(this.home))
       if (!NOT_LISTENING.has(code)) {
         throw new SecretsError('agent_unavailable', `cannot reach the agent (${code})`, agentHints(this.home))
       }
@@ -338,8 +372,9 @@ export class AgentClient {
     const deadline = Date.now() + START_WINDOW_MS
     for (;;) {
       try {
-        return await connectOnce(this.socketPath, START_WINDOW_MS)
+        return await this.openVerified(Math.max(1, deadline - Date.now()))
       } catch (e) {
+        if (errnoCode(e) === 'EAGENTTRUST') throw new SecretsError('agent_unavailable', AGENT_TRUST_FAILURE, agentHints(this.home))
         if (!NOT_LISTENING.has(errnoCode(e)) || Date.now() >= deadline) {
           throw new SecretsError('agent_unavailable', 'could not start the agent', agentHints(this.home))
         }

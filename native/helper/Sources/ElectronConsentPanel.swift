@@ -71,7 +71,7 @@ struct RunPanelAnswer: Decodable {
     }
 }
 
-private struct RunPresentation: Encodable {
+struct RunPresentation: Encodable {
     let title: String
     let project: String?, env: String?, command: String?, cwd: String?, detail: String?
     let chain: String?, unverified: String?, agent: String?

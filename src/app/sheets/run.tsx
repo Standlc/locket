@@ -14,9 +14,10 @@ function RunForm({ model, host }: { model: RunPresentation; host: RunPanelHost }
   }}>
     <div className="form ui-px-[22px] ui-pb-[18px] ui-pt-2">
       <ConsentHeading title={model.title} />
+      {model.chain && <p className="muted">Requesting processes <span className="mono">{model.chain}</span></p>}
       {(model.command || model.cwd) && <section className="ui-grid ui-gap-2">
         {model.cwd && <p className="muted"><span className="sr-only">Working directory </span><code className="ui-bg-transparent ui-p-0">{model.cwd}</code></p>}
-        {model.command && <pre aria-label="Command" className="command mono ui-min-w-0 ui-px-3 ui-py-2.5 ui-font-medium">{model.command}</pre>}
+        {model.command && <pre aria-label="Command" className="command mono ui-max-h-48 ui-overflow-y-auto ui-min-w-0 ui-px-3 ui-py-2.5 ui-font-medium">{model.command}</pre>}
       </section>}
       {(model.project || model.env || model.names.length > 0) && <section className="ui-grid ui-gap-2">
         <p id="requested-secrets" className="muted">

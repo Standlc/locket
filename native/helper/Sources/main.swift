@@ -13,6 +13,7 @@ enum Subcommand: String {
     case watch
     case copy
     case peer
+    case verifyAgent = "verify-agent"
     // Debug, never shown in usage, never show UI.
     case launcherCheck = "launcher-check"
     case consentPanelParent = "consent-panel-parent"
@@ -25,7 +26,7 @@ enum Subcommand: String {
     case debugTrust = "debug-trust"
 }
 
-let usage = "usage: locket-helper <version|available|se-create|se-agree|test-agree|watch|copy|peer> < request.json"
+let usage = "usage: locket-helper <version|available|se-create|se-agree|test-agree|watch|copy|peer|verify-agent> < request.json"
 
 // A vanished reader must turn into a failed write, not a silent SIGPIPE death.
 signal(SIGPIPE, SIG_IGN)
@@ -34,6 +35,9 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 guard let name = arguments.first else {
     Diagnostics.log(usage)
     Output.finish(HelperError(.usage, "missing subcommand"))
+}
+if let mode = NodePeer.LaunchMode(rawValue: name) {
+    PackagedLauncher.run(cli: mode == .cli, arguments: Array(arguments.dropFirst()))
 }
 guard arguments.count == 1 else {
     Output.finish(HelperError(.usage, "unexpected arguments after the subcommand; the request goes on stdin"))
@@ -88,6 +92,8 @@ do {
         Watch.run(input)
     case .copy:
         Copy.run(input)
+    case .verifyAgent:
+        Output.finish(try NodePeer.verifyAgent(input))
     case .peer:
         Output.finish(try PeerIdentity.run(input))
     case .launcherCheck, .consentPanelParent, .tokenPanelParent:

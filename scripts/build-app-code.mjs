@@ -34,16 +34,17 @@ function checkElectron() {
   if (v !== ELECTRON_VERSION) throw new BuildError(`node_modules/electron is ${v ?? 'missing'}; this build pins ${ELECTRON_VERSION}`)
 }
 
-function defines(mode, updateFeed) {
+function defines(mode, updateFeed, signingTeam) {
   return {
     __LOCKET_BUILD__: JSON.stringify(mode),
+    __LOCKET_SIGNING_TEAM__: JSON.stringify(mode === 'release' ? signingTeam ?? null : null),
     __LOCKET_VERSION__: JSON.stringify(PKG.version),
     __LOCKET_UPDATE_FEED__: JSON.stringify(mode === 'release' ? updateFeed ?? '' : ''),
     'process.env.NODE_ENV': '"production"',
   }
 }
 
-function mainOptions(mode, out, updateFeed) {
+function mainOptions(mode, out, updateFeed, signingTeam) {
   return {
     logLevel: 'warning', legalComments: 'none', charset: 'utf8',
     entryPoints: [path.join(APP, 'main', 'main.ts')],
@@ -58,7 +59,7 @@ function mainOptions(mode, out, updateFeed) {
     minify: mode === 'release',
     keepNames: true,
     sourcemap: mode === 'release' ? false : 'inline',
-    define: defines(mode, updateFeed),
+    define: defines(mode, updateFeed, signingTeam),
     tsconfig: path.join(APP, 'tsconfig.json'),
     metafile: true,
   }
@@ -122,13 +123,13 @@ function writePackageJson(out) {
 }
 
 /** One full build. Returns the output directory. */
-export async function buildAppCode({ mode, out, updateFeed = '' }) {
+export async function buildAppCode({ mode, out, updateFeed = '', signingTeam = null }) {
   if (!['release', 'dev', 'test'].includes(mode)) throw new BuildError(`--mode must be release, dev or test (got ${mode})`)
   checkElectron()
   fs.rmSync(out, { recursive: true, force: true })
   fs.mkdirSync(out, { recursive: true })
   await buildUi({ out: path.join(out, 'web'), target: CHROME_TARGET, browsers: BROWSERS, sheets: true, mode })
-  await esbuild.build(mainOptions(mode, out, updateFeed))
+  await esbuild.build(mainOptions(mode, out, updateFeed, signingTeam))
   const pre = await esbuild.build(preloadOptions(mode, out))
   checkPreloads(pre.metafile)
   if (mode === 'release') checkRelease(out)

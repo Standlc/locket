@@ -59,6 +59,21 @@ describe('names(p) and interpreters', () => {
   })
 })
 
+describe('packaged CLI launcher', () => {
+  it('uses the shell behind the attested launcher as the session root and still sees agent ancestors', () => {
+    const identity = verified([cli(410), { pid: 411, name: 'locket-helper' }, { pid: 412, name: 'zsh' }])
+    const signed = { ...identity, trustedCLI: true }
+    const detected = detectAgent(signed, S)
+    expect(detected.root?.pid).toBe(412)
+    expect(detected.chain.map(p => p.pid)).toEqual([410, 412])
+    expect(insideSession(signed, refOf(identity.chain[2]!))).toBe(true)
+    expect(insideSession(signed, refOf(identity.chain[1]!))).toBe(false)
+    expect(detectAgent(identity, S).root?.pid).toBe(411)
+    const agent = verified([cli(410), { pid: 411, name: 'locket-helper' }, { pid: 412, name: 'claude' }])
+    expect(detectAgent({ ...agent, trustedCLI: true }, S).agent?.pid).toBe(412)
+  })
+})
+
 describe('detectAgent: by executable', () => {
   it('Claude Code native: comm is its version, found by argv0 and by its path fragment; root = claude', () => {
     const d = detectAgent(CLAUDE_NATIVE, S)

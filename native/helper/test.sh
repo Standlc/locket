@@ -198,6 +198,10 @@ wait_line() {
   return 1
 }
 
+expect_error "verify-agent requires a vault home" verify-agent '{}' bad_request
+call verify-agent '{"home":"/"}'
+check "verify-agent requires a connected stream" "r.type === 'error' && r.code === 'peer_unavailable'"
+
 echo "# helper: $HELPER"
 echo "# $(file -b "$HELPER")"
 echo "# sha256 $(shasum -a 256 "$HELPER" | cut -d' ' -f1)"
@@ -473,7 +477,7 @@ try {
   const sent = ["LSH_MARKER=yes", "LSH_ABSENT", "LSH_MARKER=no", "LSH_MARKER"];
   const { answer: r, lines, code, stderr } = await peer(helper, s, sent);
   check("peer answers one line, exit 0, nothing on stderr", lines === 1 && code === 0 && stderr === "", `${lines} lines, exit ${code}, ${stderr}`);
-  check("answer keys include native window attestation, false for this Node client", r && Object.keys(r).join() === "type,peer,chain,complete,reason,nativeWindow" && r.nativeWindow === false, JSON.stringify(r)?.slice(0, 200));
+  check("answer keys include native window attestation, false for this Node client", r && Object.keys(r).join() === "type,peer,chain,complete,reason,nativeWindow,trustedCLI" && r.nativeWindow === false && r.trustedCLI === false, JSON.stringify(r)?.slice(0, 200));
   check("complete, reason null", r.complete === true && r.reason === null, `${r.complete} ${r.reason}`);
   check("peer (audit token): this process, our euid", r.peer.pid === process.pid && r.peer.euid === process.getuid() && r.peer.ruid === process.getuid()
     && Object.keys(r.peer).join() === "pid,pidversion,euid,egid,ruid,rgid,auid,asid", JSON.stringify(r.peer));
@@ -1019,7 +1023,7 @@ agent "$L/nowhere/bin/locket-helper" launcher-check - -- "$L/nowhere/dist/agent/
 agent "$L/linked/native/helper/bin/locket-helper" launcher-check - -- "$L/linked/dist/agent/main.js"
 refused "a symlinked helper: the entry is derived from its real path, not the link"
 agent "$DEV" launcher-check - LSH_VIA_SHELL=1 -- "$L/repo/dist/agent/main.js"; refused "started by a shell the agent ran (the parent is not the agent)"
-AGENT_NODE="$APPDIR/Contents/Helpers/node" agent "$REL" launcher-check - -- "$REL_ENTRY"
+AGENT_NODE="$APPDIR/Contents/Helpers/node" agent "$REL" launcher-check - -- --disable-sigusr1 "$REL_ENTRY"
 refused_why "release layout, BUNDLE/Contents/Helpers/node running the bundle's entry, helper built without TEAM" "without a Team ID"
 AGENT_NODE="$APPDIR/Contents/Helpers/node" agent "$REL" launcher-check - -- --import "$L/repo/node_modules/tsx/dist/loader.mjs" "$L/repo/src/agent/main.ts"
 refused "release layout, the tsx form"
@@ -1123,22 +1127,23 @@ agent_argv() {
   else check "agent argv ($3) → refused" "typeof r.agent_argv_why === 'string' && r.agent_argv_why.includes($(js_str "$2"))"; fi
 }
 REL_ENTRY_J="$(js_str "$REL_ENTRY")"
-agent_argv "$REL" "" "release: node BUNDLE/Contents/Resources/cli/dist/agent/main.js" "[\"node\",$REL_ENTRY_J]"
-agent_argv "$REL" "not \`node" "release: an extra argument" "[\"node\",$REL_ENTRY_J,\"x\"]"
+agent_argv "$REL" "" "release: node BUNDLE/Contents/Resources/cli/dist/agent/main.js" "[\"node\",\"--disable-sigusr1\",$REL_ENTRY_J]"
+agent_argv "$REL" "not \`node" "release: daemon without inspector protection" "[\"node\",$REL_ENTRY_J]"
+agent_argv "$REL" "not \`node" "release: an extra argument" "[\"node\",\"--disable-sigusr1\",$REL_ENTRY_J,\"x\"]"
 agent_argv "$REL" "not \`node" "release: a node flag" "[\"node\",\"--inspect\",$REL_ENTRY_J]"
 agent_argv "$REL" "not \`node" "release: the tsx form" "[\"node\",\"--import\",$(js_str "$L/repo/node_modules/tsx/dist/loader.mjs"),$(js_str "$L/repo/src/agent/main.ts")]"
-agent_argv "$REL" "does not run" "release: the dev entry" "[\"node\",$(js_str "$L/repo/dist/agent/main.js")]"
-agent_argv "$REL" "does not run" "release: a relative entry" "[\"node\",\"Contents/Resources/cli/dist/agent/main.js\"]"
-agent_argv "$REL" "does not run" "release: the entry through a symlink (compared byte for byte, not by real path)" "[\"node\",$(js_str "$L/rel-entry-link.js")]"
-agent_argv "$REL" "does not run" "release: the entry through /tmp (a link to /private/tmp)" "[\"node\",$(js_str "${REL_ENTRY#/private}")]"
-agent_argv "$REL" "does not run" "release: the entry with a ./ segment" "[\"node\",$(js_str "${REL_ENTRY%/main.js}/./main.js")]"
-agent_argv "$REL" "does not run" "release: the entry with a doubled /" "[\"node\",$(js_str "${REL_ENTRY%/main.js}//main.js")]"
+agent_argv "$REL" "does not run" "release: the dev entry" "[\"node\",\"--disable-sigusr1\",$(js_str "$L/repo/dist/agent/main.js")]"
+agent_argv "$REL" "does not run" "release: a relative entry" "[\"node\",\"--disable-sigusr1\",\"Contents/Resources/cli/dist/agent/main.js\"]"
+agent_argv "$REL" "does not run" "release: the entry through a symlink (compared byte for byte, not by real path)" "[\"node\",\"--disable-sigusr1\",$(js_str "$L/rel-entry-link.js")]"
+agent_argv "$REL" "does not run" "release: the entry through /tmp (a link to /private/tmp)" "[\"node\",\"--disable-sigusr1\",$(js_str "${REL_ENTRY#/private}")]"
+agent_argv "$REL" "does not run" "release: the entry with a ./ segment" "[\"node\",\"--disable-sigusr1\",$(js_str "${REL_ENTRY%/main.js}/./main.js")]"
+agent_argv "$REL" "does not run" "release: the entry with a doubled /" "[\"node\",\"--disable-sigusr1\",$(js_str "${REL_ENTRY%/main.js}//main.js")]"
 agent_argv "$DEV" "does not run" "dev: the release entry" "[\"node\",$REL_ENTRY_J]"
 mkdir -p "$L/swapped/Locket.app/Contents/Helpers" "$L/swapped/Locket.app/Contents/Resources/cli/dist/agent"
 cp "$HELPER" "$L/swapped/Locket.app/Contents/Helpers/locket-helper"
 ln -s "$L/evil-loader.mjs" "$L/swapped/Locket.app/Contents/Resources/cli/dist/agent/main.js"
 agent_argv "$L/swapped/Locket.app/Contents/Helpers/locket-helper" "does not run" "release: BUNDLE's own entry is a link now" \
-  "[\"node\",$(js_str "$L/swapped/Locket.app/Contents/Resources/cli/dist/agent/main.js")]"
+  "[\"node\",\"--disable-sigusr1\",$(js_str "$L/swapped/Locket.app/Contents/Resources/cli/dist/agent/main.js")]"
 
 # agent_env <helper> <expect: empty = accepted> <description> <env JSON>: the installation's agent rule; an empty
 # string ends the environment (the rest is trailing, as the kernel lays it out).
@@ -1180,15 +1185,15 @@ agent "$DEV" debug-trust "$TMP/parent-env.req" -- "$L/repo/dist/agent/main.js"
 check "parent_env, dev: the stand-in started with LSH_* → accepted" "r.parent_env_why === ''"
 agent "$DEV" debug-trust "$TMP/parent-env.req" NODE_COMPILE_CACHE="$TMP/cc" -- "$L/repo/dist/agent/main.js"
 check "parent_env, dev: with NODE_COMPILE_CACHE → refused" "r.parent_env_why.includes('a NODE_ variable')"
-AGENT_NODE="$APPDIR/Contents/Helpers/node" agent "$REL" debug-trust "$TMP/parent-env.req" -- "$REL_ENTRY"
+AGENT_NODE="$APPDIR/Contents/Helpers/node" agent "$REL" debug-trust "$TMP/parent-env.req" -- --disable-sigusr1 "$REL_ENTRY"
 check "parent_env, release: the stand-in started with LSH_* → refused (not a name the agent has)" "r.parent_env_why.includes('never started with')"
 printf '{"helper":%s,"sub":"debug-trust","req":%s}' "$(js_str "$REL")" "$(js_str "$TMP/parent-env.req")" >"$APPDIR/Contents/Resources/cli/dist/agent/lsh.json"
 if [ -n "$ENVEXEC" ]; then
-  exact_agent "${AGENT_ENV[@]}" -- "$NODE_BIN" "$REL_ENTRY"
+  exact_agent "${AGENT_ENV[@]}" -- "$NODE_BIN" --disable-sigusr1 "$REL_ENTRY"
   check "parent_env, release: exactly the agent's environment, read from the kernel → accepted" "r.parent_env_why === ''"
-  exact_agent "${AGENT_ENV[@]}" '' NODE_COMPILE_CACHE="$TMP/cc" -- "$NODE_BIN" "$REL_ENTRY"
+  exact_agent "${AGENT_ENV[@]}" '' NODE_COMPILE_CACHE="$TMP/cc" -- "$NODE_BIN" --disable-sigusr1 "$REL_ENTRY"
   check "parent_env, release: NODE_COMPILE_CACHE hidden after an empty envp string → refused" "r.parent_env_why.includes('a NODE_ variable')"
-  exact_agent "${AGENT_ENV[@]}" '' TZ=UTC -- "$NODE_BIN" "$REL_ENTRY"
+  exact_agent "${AGENT_ENV[@]}" '' TZ=UTC -- "$NODE_BIN" --disable-sigusr1 "$REL_ENTRY"
   check "parent_env, release: an uppercase variable hidden after an empty envp string → refused" "r.parent_env_why.includes('after an empty string')"
 fi
 rm -f "$APPDIR/Contents/Resources/cli/dist/agent/lsh.json"
@@ -1308,7 +1313,7 @@ C
       ok "the release flavour has no pin path: strings finds no dev_window_cdhash, disable-library-validation or cdhash requirement"
     fi
     # release_agent <node> <envp…> -- <args…>: <node> with exactly that envp (through envexec).
-    release_agent() { local node="$1"; shift; exact_agent "$@" "$node" "$TREL_ENTRY"; }
+    release_agent() { local node="$1"; shift; exact_agent "$@" "$node" --disable-sigusr1 "$TREL_ENTRY"; }
     release_agent "$NODE_BIN" "${AGENT_ENV[@]}" --
     refused_why "release: the agent's environment and argv, on a node other than BUNDLE/Contents/Helpers/node" "not the node of this installation"
     release_agent "$TAPP/Contents/Helpers/node" "${AGENT_ENV[@]}" --
@@ -1330,11 +1335,11 @@ C
     release_agent "$TAPP/Contents/Helpers/node" "${AGENT_ENV[@]}" '' OPENSSL_CONF="$TMP/x" --
     refused_why "release: OPENSSL_CONF hidden after an empty envp string" "after an empty string"
     ln -s "$TREL_ENTRY" "$L/trel-entry-link.js"
-    exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" "$L/trel-entry-link.js"
+    exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" --disable-sigusr1 "$L/trel-entry-link.js"
     refused_why "release: the bundle's entry through a symlink" "does not run the locket agent"
-    exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" "${TREL_ENTRY#/private}"
+    exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" --disable-sigusr1 "${TREL_ENTRY#/private}"
     refused_why "release: the bundle's entry by a path that is not its real path" "does not run the locket agent"
-    exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" "$TREL_ENTRY" extra
+    exact_agent "${AGENT_ENV[@]}" -- "$TAPP/Contents/Helpers/node" --disable-sigusr1 "$TREL_ENTRY" extra
     refused_why "release: an extra argument, before any signature check" "not \`node"
 
     TRDEV="$L/trrepo/native/helper/bin/locket-helper"
@@ -1597,6 +1602,20 @@ else
 fi
 
 echo "# panels: validation (debug-decision and se-agree share it), decisions, snapshots"
+if command -v swiftc >/dev/null && [ -d "$HERE/Sources" ]; then
+  presentation_sources=()
+  for f in "$HERE"/Sources/*.swift; do
+    case "$(basename "$f")" in main.swift|SigningTeam.swift) ;; *) presentation_sources+=("$f");; esac
+  done
+  printf '%s\n' 'enum SigningTeam { static let team: String? = nil; static let devWindowCDHash: String? = nil }' >"$TMP/presentation-team.swift"
+  if swiftc -Onone -swift-version 6 -target "$(uname -m)-apple-macos13.0" -module-cache-path "$TMP/presentation-cache" \
+      "${presentation_sources[@]}" "$TMP/presentation-team.swift" "$HERE/tests/RunPresentationTest.swift" -o "$TMP/presentation-test" \
+      && "$TMP/presentation-test" "$HERE/snapshots/approval-run.json"; then
+    ok "the Swift run presentation passes the full sanitized command, names and requester to Electron"
+  else
+    not_ok "the Swift run presentation must preserve the complete consent details"
+  fi
+fi
 cat >"$TMP/panels.mjs" <<'JS'
 import fs from "node:fs";
 import path from "node:path";
@@ -1892,7 +1911,7 @@ if [ "$HELPER" = "$HERE/bin/locket-helper" ] && [ -x "$X86" ] && [ "$(uname -m)"
   agent "$L/x64/native/helper/bin/locket-helper" launcher-check - -- "$L/x64/dist/agent/main.js"
   accepted "x86_64 launcher check in a dev layout"
   make_layout "$L/x64rel/Locket.app/Contents/Helpers" "$L/x64rel/Locket.app/Contents/Resources/cli/dist/agent" "$X86"
-  agent "$L/x64rel/Locket.app/Contents/Helpers/locket-helper" launcher-check - -- "$L/x64rel/Locket.app/Contents/Resources/cli/dist/agent/main.js"
+  agent "$L/x64rel/Locket.app/Contents/Helpers/locket-helper" launcher-check - -- --disable-sigusr1 "$L/x64rel/Locket.app/Contents/Resources/cli/dist/agent/main.js"
   refused_why "x86_64 release layout without TEAM" "without a Team ID"
   ENT_HELPER="$L/x64rel/Locket.app/Contents/Helpers/locket-helper"
   entitlements true "x86_64: allow-jit" '{"com.apple.security.cs.allow-jit":true}' false

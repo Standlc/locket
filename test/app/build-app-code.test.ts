@@ -23,8 +23,10 @@ const read = (dir: string, rel: string): string => fs.readFileSync(path.join(dir
 
 describe('release hygiene', () => {
   it('the release main process and preloads hold no test or dev marker; a test build holds them', async () => {
-    const release = await buildAppCode({ mode: 'release', out: path.join(root, 'release') }) as string
+    const release = await buildAppCode({ mode: 'release', out: path.join(root, 'release'), signingTeam: 'ABCDE12345' }) as string
     const test = await buildAppCode({ mode: 'test', out: path.join(root, 'test') }) as string
+    expect(read(release, 'main/main.mjs')).toContain('ABCDE12345')
+    expect(read(test, 'main/main.mjs')).not.toContain('ABCDE12345')
     const preloads = ['preload/bridge.cjs', 'preload/sheet.cjs', 'preload/token.cjs', 'preload/run.cjs']
     expect(RELEASE_CHECKED).toEqual(['main/main.mjs', ...preloads])
     for (const rel of RELEASE_CHECKED as string[]) {

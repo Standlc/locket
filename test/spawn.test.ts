@@ -338,9 +338,9 @@ describe('helperEnv', () => {
   })
 })
 
-describe('the launcher\'s NODE_* hand-over (takeLauncherEnv)', () => {
-  // packaging/bin/locket moves each NODE_* to LOCKET_CHILD_<name>; the CLI takes them out at startup.
-  const names = ['NODE_OPTIONS', 'NODE_X', 'NODE_COMPILE_CACHE']
+describe('the launcher\'s runtime environment hand-over (takeLauncherEnv)', () => {
+  // packaging/bin/locket moves runtime settings to LOCKET_CHILD_<name>; the CLI takes them out at startup.
+  const names = ['NODE_OPTIONS', 'NODE_X', 'NODE_COMPILE_CACHE', 'ICU_DATA', 'OPENSSL_TEST', 'DYLD_TEST']
   const saved: Record<string, string | undefined> = {}
   const planted = (): string[] => Object.keys(process.env).filter(k => k.startsWith(LAUNCHER_ENV_PREFIX))
   beforeEach(() => {
@@ -360,12 +360,14 @@ describe('the launcher\'s NODE_* hand-over (takeLauncherEnv)', () => {
     return takeLauncherEnv()
   }
 
-  it('removes every LOCKET_CHILD_* from the environment and keeps only NODE_* names', () => {
+  it('removes every LOCKET_CHILD_* from the environment and keeps only supported runtime settings', () => {
     const env: NodeJS.ProcessEnv = {
       [`${LAUNCHER_ENV_PREFIX}NODE_OPTIONS`]: '--max-old-space-size=123', [`${LAUNCHER_ENV_PREFIX}NODE_X`]: 'a\nb',
+      [`${LAUNCHER_ENV_PREFIX}ICU_DATA`]: 'fixture', [`${LAUNCHER_ENV_PREFIX}ICU_DATA_EXTRA`]: 'drop',
+      [`${LAUNCHER_ENV_PREFIX}OPENSSL_TEST`]: 'fixture', [`${LAUNCHER_ENV_PREFIX}DYLD_TEST`]: 'fixture',
       [`${LAUNCHER_ENV_PREFIX}PATH`]: '/evil', [LAUNCHER_ENV_PREFIX]: 'x', [`${LAUNCHER_ENV_PREFIX}NODE_A-B`]: 'y', OTHER: 'o',
     }
-    expect(takeLauncherEnv(env)).toEqual(['NODE_OPTIONS', 'NODE_X'])
+    expect(takeLauncherEnv(env)).toEqual(['NODE_OPTIONS', 'NODE_X', 'ICU_DATA', 'OPENSSL_TEST', 'DYLD_TEST'])
     expect(env).toEqual({ OTHER: 'o' })
   })
 

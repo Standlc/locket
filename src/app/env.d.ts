@@ -7,3 +7,6 @@ declare const __LOCKET_BUILD__: 'release' | 'dev' | 'test'
 declare const __LOCKET_VERSION__: string
 /** Optional Squirrel.Mac feed URL. An empty value selects the public Electron update service. */
 declare const __LOCKET_UPDATE_FEED__: string
+
+/** The release helper's compiled Apple Team ID. Ad hoc builds have no release identity. */
+declare const __LOCKET_SIGNING_TEAM__: string | null

@@ -15,7 +15,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error untyped script module
 import {
-  CLEAN_PATHS, NODE_SHA256, SIGNING_LINE, SOURCE_PATHS, buildInfo, checkNoNodeModulesAbove, checkSource, codesignArgs, parseArgs, parsePorcelain,
+  CLEAN_PATHS, NODE_SHA256, PACKAGE_LINE, SIGNING_LINE, SOURCE_PATHS, buildInfo, checkNoNodeModulesAbove, checkSource, codesignArgs, parseArgs, parsePorcelain,
   sourceState, stageSource, teamFromSwift, withTeam,
 } from '../scripts/build-app.mjs'
 // @ts-expect-error untyped script module
@@ -111,17 +111,20 @@ describe('signing', () => {
     expect(() => teamFromSwift('')).toThrow()
   })
 
-  it('the staged signing.js gets TEAM in exactly the one line tsc emits', () => {
-    const compiled = fs.readFileSync(path.resolve('src', 'native', 'signing.ts'), 'utf8')
-    expect(compiled).toContain('export const SIGNING_TEAM: string | null = null\n')
-    const js = `/** x */\n${SIGNING_LINE}\nexport const TEAM_ID_RE = /^[A-Z0-9]{10}$/;\n`
-    expect(withTeam(js, 'ABCDE12345')).toBe(`/** x */\nexport const SIGNING_TEAM = "ABCDE12345";\nexport const TEAM_ID_RE = /^[A-Z0-9]{10}$/;\n`)
-    expect(compiledTeam(withTeam(js, 'ABCDE12345'))).toBe('ABCDE12345')
-    expect(withTeam(js, null)).toBe(js)
-    expect(compiledTeam(js)).toBeNull()
+  it('stamps every packaged CLI and pins the same team as the helper for signed releases', () => {
+    const source = fs.readFileSync(path.resolve('src', 'native', 'signing.ts'), 'utf8')
+    expect(source).toContain('export const SIGNING_TEAM: string | null = null')
+    expect(source).toContain('export const PACKAGED = false')
+    const js = [SIGNING_LINE, PACKAGE_LINE].join('\n')
+    for (const team of ['ABCDE12345', null]) {
+      const result = withTeam(js, team)
+      expect(compiledTeam(result)).toBe(team)
+      expect(result).toContain('export const PACKAGED = true;')
+      expect(() => withTeam(js + PACKAGE_LINE, team)).toThrow(/exactly one/)
+      expect(() => withTeam(SIGNING_LINE, team)).toThrow(/exactly one/)
+      expect(() => withTeam(js + SIGNING_LINE, team)).toThrow(/exactly one/)
+    }
     expect(() => withTeam(js, 'abcde12345')).toThrow()
-    expect(() => withTeam(js + SIGNING_LINE, 'ABCDE12345')).toThrow(/exactly one/)
-    expect(() => withTeam('export const SIGNING_TEAM = "X";', 'ABCDE12345')).toThrow(/exactly one/)
     expect(compiledTeam('export const SIGNING_TEAM = undefined;')).toBeUndefined()
   })
 })

@@ -16,8 +16,8 @@ import Security
 ///   kernel reported, is refused;
 /// - its command line is the agent of the helper's own installation (Installation.swift), derived from the helper's
 ///   own real path (never from input):
-///     release, `BUNDLE/Contents/Helpers/` → argv exactly `NODE BUNDLE/Contents/Resources/cli/dist/agent/main.js`,
-///     argv[1] byte for byte (what the CLI and the app pass: a real path) and with no link on its path now; the
+///     release, `BUNDLE/Contents/Helpers/` → argv exactly `NODE --disable-sigusr1 BUNDLE/Contents/Resources/cli/dist/agent/main.js`,
+///     the entry byte for byte (what the CLI and the app pass: a real path) and with no link on its path now; the
 ///     parent's executable (proc_pidpath, real path) is `BUNDLE/Contents/Helpers/node`; the running parent is valid
 ///     against TEAM and `com.locket.node` (CodeSigning.validGuest: CS_VALID, CS_RUNTIME, not CS_DEBUGGED,
 ///     entitlements exactly CodeSigning.nodeEntitlements); and BUNDLE on disk passes a strict static validation
@@ -92,6 +92,9 @@ enum LauncherCheck {
                   CodeSigning.validGuest(.pid(me.ppid), requirement: requirement, entitlements: CodeSigning.nodeEntitlements) != nil else {
                 return refuse("the parent's node is not validly signed by this installation's team")
             }
+            guard NodePeer.trustedLauncher(of: parent, mode: .agent, helper: helper, team: team) else {
+                return refuse("the agent was not started by this installation's signed daemon launcher")
+            }
             guard CodeSigning.bundleValid(bundle, team: team) else {
                 return refuse("this installation's bundle does not pass a strict validation against its team")
             }
@@ -115,9 +118,9 @@ enum LauncherCheck {
         let other = "the parent does not run the locket agent of this installation"
         switch installation {
         case .release(let bundle):
-            guard argv.count == 2 else { return wrong }
+            guard argv.count == 3, argv[1] == "--disable-sigusr1" else { return wrong }
             let entry = Installation.agentEntry(bundle)
-            let exact = argv[1].utf8.elementsEqual(entry.utf8) && realPath(entry)?.utf8.elementsEqual(entry.utf8) == true
+            let exact = argv[2].utf8.elementsEqual(entry.utf8) && realPath(entry)?.utf8.elementsEqual(entry.utf8) == true
             return exact ? nil : other
         case .development(let repo):
             switch argv.count {

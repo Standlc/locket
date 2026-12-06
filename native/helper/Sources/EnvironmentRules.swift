@@ -28,7 +28,7 @@
 ///   (NODE_ICU_DATA), and is refused.
 enum EnvironmentRules {
     enum Rule {
-        case agentRelease, agentDevelopment, window
+        case agentRelease, agentDevelopment, cliRelease, window
     }
 
     /// Fed every string of one environment area in order; `problem` is the first refusal.
@@ -60,6 +60,11 @@ enum EnvironmentRules {
         if name.starts(with: "NODE_".utf8) { return "a NODE_ variable is set in the parent's environment" }
         if name.starts(with: "DYLD_".utf8) { return "a DYLD_ variable is set in the parent's environment" }
         if rule == .window && name.starts(with: "ELECTRON_".utf8) { return "an ELECTRON_ variable is set in the environment" }
+        // A terminal launch carries the user's environment for child commands. Keep runtime loader and
+        // crypto-provider controls out of the signed CLI, including after an embedded empty envp element.
+        if rule == .cliRelease && (name.starts(with: "OPENSSL_".utf8) || name.elementsEqual("ICU_DATA".utf8)) {
+            return "a runtime loader variable is set in the CLI environment"
+        }
         guard rule == .agentRelease else { return nil }
         if trailing {
             let kernel = name.count == s.count

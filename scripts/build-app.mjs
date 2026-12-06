@@ -96,6 +96,7 @@ export const CLEAN_PATHS = Object.freeze([
 const SWIFT_ARCH = { arm64: 'arm64', x64: 'x86_64' }
 /** The one line tsc emits for src/native/signing.ts's TEAM, replaced in the staged copy only. */
 export const SIGNING_LINE = 'export const SIGNING_TEAM = null;'
+export const PACKAGE_LINE = 'export const PACKAGED = false;'
 
 class Fail extends Error {}
 
@@ -172,13 +173,14 @@ export function teamFromSwift(source) {
   return m[2] ?? null
 }
 
-/** The staged signing.js with TEAM set: exactly one SIGNING_LINE replaced, or a failure. */
+/** Stamp the packaged trust boundary before signing. An ad hoc build is still a packaged build. */
 export function withTeam(source, team) {
-  if (team === null) return source
-  if (!/^[A-Z0-9]{10}$/.test(team)) throw new Fail(`bad Team ID ${team}`)
-  const parts = source.split(SIGNING_LINE)
-  if (parts.length !== 2) throw new Fail(`signing.js does not hold exactly one "${SIGNING_LINE}"`)
-  return parts.join(`export const SIGNING_TEAM = ${JSON.stringify(team)};`)
+  if (team !== null && !/^[A-Z0-9]{10}$/.test(team)) throw new Fail(`bad Team ID ${team}`)
+  for (const line of [SIGNING_LINE, PACKAGE_LINE]) {
+    if (source.split(line).length !== 2) throw new Fail(`signing.js does not hold exactly one "${line}"`)
+  }
+  return source.replace(SIGNING_LINE, `export const SIGNING_TEAM = ${JSON.stringify(team)};`)
+    .replace(PACKAGE_LINE, 'export const PACKAGED = true;')
 }
 
 // ---------------------------------------------------------------------------
@@ -539,7 +541,7 @@ export async function buildApp(o) {
       fs.mkdirSync(stage, { recursive: true })
       // 1. The CLI and the app code.
       stageCli(src, path.join(stage, 'cli'), githubReleaseUpdates)
-      const appCode = await buildAppCode({ mode: 'release', out: path.join(stage, 'app-code'), updateFeed: o.updateFeed })
+      const appCode = await buildAppCode({ mode: 'release', out: path.join(stage, 'app-code'), updateFeed: o.updateFeed, signingTeam: team })
       // 4, 5.
       const built = await packageApp({ src, electronVersion, arch, stage, appCode, team, helperDir, identity: o.identity, noAddon: o.noAddon })
       await fuseAndSign(src, built, arch, o.identity, o.adHoc)

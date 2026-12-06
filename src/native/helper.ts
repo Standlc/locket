@@ -26,7 +26,7 @@
  *   gets no durations whatever the caller built. A decision is checked against the panel that was sent.
  * - Nothing here logs. Failure messages name subcommands and fields, never values.
  */
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import type net from 'node:net'
 import path from 'node:path'
@@ -41,8 +41,10 @@ import {
 } from '../types.js'
 import { helperEnv } from '../run/spawn.js'
 import { P256_SCALAR_BYTES, decodeBase64, isP256PublicKey, padScalar, zero } from '../crypto/index.js'
-import { HELPER_ID, HELPER_NAME, bundleOfCliModule, layout, nativePartsDisabled } from '../bundle.js'
-import { CODESIGN, SIGNING_TEAM, codesignVerifyArgs } from './signing.js'
+import { HELPER_NAME, bundleOfCliModule, nativePartsDisabled } from '../bundle.js'
+import { SIGNING_TEAM } from './signing.js'
+import { hasVerifiedHelper, signedHelper, stillVerified, type CodesignVerify } from './signed-helper.js'
+export type { CodesignVerify } from './signed-helper.js'
 
 export const HELPER_BINARY = HELPER_NAME
 /** The helper protocol this module speaks (`version.protocol`). */
@@ -68,7 +70,7 @@ export const TOKEN_DURATION_OPTIONS: readonly TokenDurationOption[] = ['minutes:
 
 /**
  * Panel limits the helper enforces (`bad_request` otherwise; ARCHITECTURE §12.1), in characters. The TypeScript side
- * clips to these (the command to 4096 as in v1, below the helper's 16384) and refuses what it cannot clip.
+ * retains full run commands and secret lists up to these limits. Other presentation fields may be clipped.
  */
 export const PANEL_LIMITS = {
   op: 64, title: 256, project: 256, env: 256, name: 1024, names: 256, command: 16384, cwd: 4096, detail: 1024,
@@ -145,7 +147,7 @@ export type PeerIncompleteReason = 'peer_gone' | 'pid_reused' | 'link_broken' | 
  * native/peer.ts's validatePeerAnswer. An incomplete answer carries no chain (whatever came is dropped).
  */
 export type PeerAnswer =
-  | { type: 'peer'; complete: true; reason: null; peer: PeerToken; chain: ProcessInfo[]; nativeWindow?: boolean }
+  | { type: 'peer'; complete: true; reason: null; peer: PeerToken; chain: ProcessInfo[]; nativeWindow?: boolean; trustedCLI?: boolean }
   | { type: 'peer'; complete: false; reason: PeerIncompleteReason; peer: null; chain: [] }
 
 export type WatchEvent =
@@ -353,7 +355,15 @@ function nullableLine(s: unknown, max: number): string | null {
  * an unverified panel has an empty chain and no durations; a panel naming an agent has no durations; durations are
  * distinct ApprovalDuration members in display order; maxMinutes is MAX_GRANT_MINUTES.
  */
-function approvalPanelForWire(p: ApprovalPanel): ApprovalPanel {
+function approvalPanelForWire(p: ApprovalPanel): ApprovalPanel | string {
+  if (p.op === 'run') {
+    if (Array.from(p.command).length > PANEL_LIMITS.command) return 'the full run command exceeds the approval panel limit'
+    for (const names of [p.names, p.missing]) {
+      if (names.length > PANEL_LIMITS.names || names.some(name => name.length > PANEL_LIMITS.name)) {
+        return 'the full run secret list exceeds the approval panel limit'
+      }
+    }
+  }
   const chain = chainForWire(p.chain)
   const verified = p.verified === true && chain.length > 0
   const agent = nullableLine(p.agent, PANEL_LIMITS.agent)
@@ -367,7 +377,7 @@ function approvalPanelForWire(p: ApprovalPanel): ApprovalPanel {
     env: nullableLine(p.env, PANEL_LIMITS.env),
     names: lines(p.names, PANEL_LIMITS.name).slice(0, PANEL_LIMITS.names),
     missing: lines(p.missing, PANEL_LIMITS.name).slice(0, PANEL_LIMITS.names),
-    command: line(p.command, PANEL_COMMAND_CHARS),
+    command: line(p.command, p.op === 'run' ? PANEL_LIMITS.command : PANEL_COMMAND_CHARS),
     cwd: line(p.cwd, PANEL_LIMITS.cwd),
     chain: verified ? chain : [],
     verified,
@@ -583,7 +593,9 @@ export function parsePeerAnswer(raw: unknown): { ok: true; answer: PeerAnswer } 
     items.push(item)
   }
   if (o['nativeWindow'] !== undefined && typeof o['nativeWindow'] !== 'boolean') return { ok: false, why: 'nativeWindow' }
+  if (o['trustedCLI'] !== undefined && typeof o['trustedCLI'] !== 'boolean') return { ok: false, why: 'trustedCLI' }
   return { ok: true, answer: { type: 'peer', complete: true, reason: null, peer, chain: items,
+    ...(o['trustedCLI'] === true ? { trustedCLI: true } : {}),
     ...(o['nativeWindow'] === true ? { nativeWindow: true } : {}) } }
 }
 
@@ -620,47 +632,6 @@ function realpathOrNull(p: string): string | null {
   }
 }
 
-/** What identifies a file's bytes without reading them: a change of any field means it must be verified again. */
-function fileIdentity(p: string): string | null {
-  try {
-    const st = fs.statSync(p, { bigint: true })
-    return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':')
-  } catch {
-    return null
-  }
-}
-
-/** The code-signing check of a bundled helper: true when `/usr/bin/codesign --verify` accepts `args`. */
-export type CodesignVerify = (args: readonly string[]) => boolean
-
-const runCodesign: CodesignVerify = args => {
-  try {
-    execFileSync(CODESIGN, [...args], { env: helperEnv(), stdio: 'ignore', timeout: 15_000 })
-    return true
-  } catch {
-    return false
-  }
-}
-
-/**
- * Real paths of bundled helpers verified in this process, with what verified them and the file identity they had:
- * a Helper re-checks the identity before every spawn and verifies again when it changed.
- */
-const verified = new Map<string, { args: readonly string[]; verify: CodesignVerify; identity: string }>()
-
-/** null when the verified helper at `p` may run now (verifying it again if its file changed); else why not. */
-function stillVerified(p: string): string | null {
-  const v = verified.get(p)
-  if (v === undefined) return null
-  const now = fileIdentity(p)
-  if (now !== null && now === v.identity) return null
-  if (now === null || !v.verify(v.args) || fileIdentity(p) !== now) {
-    return 'the helper binary changed and no longer passes its code-signing check; refusing to run it'
-  }
-  v.identity = now
-  return null
-}
-
 export interface HelperBinary {
   /** The binary's real path (what is spawned). */
   path: string
@@ -694,18 +665,8 @@ export function resolveHelper(env: NodeJS.ProcessEnv = process.env, from: string
   if (realModule === null) return null
   const bundle = bundleOfCliModule(realModule, 'native', 'helper.js')
   if (bundle !== null) {
-    const real = realpathOrNull(layout(bundle).helper)
-    if (real === null || real !== layout(bundle).helper || !isExecutableFile(real)) return null
-    if (verified.has(real)) return stillVerified(real) === null ? { path: real, source: 'release' } : null
-    const team = opts.team !== undefined ? opts.team : SIGNING_TEAM
-    if (team === null) return null
-    const args = codesignVerifyArgs(real, HELPER_ID, team)
-    if (args === null) return null
-    const verify = opts.verify ?? runCodesign
-    const identity = fileIdentity(real)
-    if (identity === null || !verify(args) || fileIdentity(real) !== identity) return null
-    verified.set(real, { args, verify, identity })
-    return { path: real, source: 'release' }
+    const real = signedHelper(bundle, opts.team === undefined ? SIGNING_TEAM : opts.team, opts.verify)
+    return real === null ? null : { path: real, source: 'release' }
   }
   const root = path.resolve(path.dirname(module), '..', '..')
   const realRoot = realpathOrNull(root)
@@ -821,7 +782,7 @@ export class Helper {
 
   /** Whether this path is a bundled helper findHelper() verified (a code-signing check guards each spawn). */
   get pinned(): boolean {
-    return verified.has(this.path)
+    return hasVerifiedHelper(this.path)
   }
 
   /** null when the binary may be spawned; else why not (a verified helper changed and fails its check again). */

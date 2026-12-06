@@ -137,11 +137,15 @@ function rootOf(p: ProcessInfo, name: string): NonNullable<AgentDetection['root'
  * - by marker: otherwise, a process with a marker of `agent_env_markers` (only readable environments carry any) →
  *   agent {name 'an AI agent', pid null, via 'marker', marker: the first spec of the nearest marked process}, root
  *   null (the agent has no process of its own in the chain: tokens are refused);
- * - no agent: root = chain[1] (the process that ran `locket`) unless it is launchd, else null.
+ * - no agent: the process that invoked the CLI is the root unless it is launchd. For the packaged CLI,
+ *   that process is the parent of the attested launcher.
  * `chain`: the display items for chain[0..] up to and excluding launchd, at most 8, with `agent` and `root` flags.
  */
 export function detectAgent(identity: VerifiedIdentity, settings: Pick<Settings, 'agent_executables' | 'agent_env_markers'>): AgentDetection {
   const procs = identity.chain
+  // Only an attested CLI has the signed, per-invocation launcher at index 1.
+  // Its parent owns the session. Keep all kernel links and inherited marker checks.
+  const firstCaller = identity.trustedCLI === true ? 2 : 1
   const rules = rulesOf(settings)
   const known = new Set(Array.isArray(settings.agent_env_markers) ? settings.agent_env_markers : [])
 
@@ -150,7 +154,7 @@ export function detectAgent(identity: VerifiedIdentity, settings: Pick<Settings,
   let root: AgentDetection['root'] = null
   let rootIndex = -1
 
-  for (let i = 1; i < procs.length; i++) {
+  for (let i = firstCaller; i < procs.length; i++) {
     const p = procs[i]!
     if (p.pid === LAUNCHD_PID) break
     const rule = matchingRule(p, rules)
@@ -173,15 +177,16 @@ export function detectAgent(identity: VerifiedIdentity, settings: Pick<Settings,
     }
   }
   if (agent === null) {
-    const parent = procs[1]
+    const parent = procs[firstCaller]
     if (parent !== undefined && parent.pid !== LAUNCHD_PID) {
-      root = rootOf(parent, displayName(parent, 1))
-      rootIndex = 1
+      root = rootOf(parent, displayName(parent, firstCaller))
+      rootIndex = firstCaller
     }
   }
 
   const chain: ChainItem[] = []
   for (let i = 0; i < procs.length && chain.length < MAX_CHAIN_ITEMS; i++) {
+    if (i > 0 && i < firstCaller) continue
     const p = procs[i]!
     if (p.pid === LAUNCHD_PID) break
     chain.push({
@@ -214,7 +219,7 @@ export function agentLabel(d: AgentDetection): string | null {
  */
 export function insideSession(identity: PeerIdentity | null | undefined, root: ProcessRef): boolean {
   if (identity === null || identity === undefined || identity.verified !== true) return false
-  return identity.chain.slice(1).some(p => p.pid === root.pid && p.uniqueid === root.uniqueid && p.start === root.start)
+  return identity.chain.slice(identity.trustedCLI === true ? 2 : 1).some(p => p.pid === root.pid && p.uniqueid === root.uniqueid && p.start === root.start)
 }
 
 /** One line for panels, `doctor` and the audit (§8.1). */

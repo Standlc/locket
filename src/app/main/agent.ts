@@ -3,6 +3,7 @@
  * per request on `<home>/agent.sock`, protocol 2 framing (one JSON line out, one JSON line back).
  *
  * Rules enforced here:
+ * - Release connections verify the signed daemon for this vault via the connected descriptor before writing a request.
  * - Every request gets `v` and the window's own caller `{pid, cwd: '/', repo: null, command: [], tty: false,
  *   gui: true, client: 'window'}`, replacing anything the request carried (the bridge rebuilt it already).
  * - When nothing listens (ENOENT, ECONNREFUSED, ENOTSOCK), the agent is started as agent-start.ts decides (at most
@@ -18,6 +19,8 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import type { AgentFailure, AgentLink, AgentResult, BuildKind, Logger, StatePaths, WindowStateStore } from '../contracts.js'
+import { bundleOfMainExecutable } from '../../bundle.js'
+import { AGENT_TRUST_FAILURE, releaseAgentAuthenticator, type AgentAuthenticator } from '../../native/agent-auth.js'
 import { PROTOCOL_VERSION } from '../../protocol.js'
 import type { CallerContext } from '../../types.js'
 import { agentEnvironment, decide, type Decision } from './agent-start.js'
@@ -57,6 +60,8 @@ export interface AgentLinkOptions {
   spawn?: AgentSpawner
   /** Tests: shorter waits. */
   timing?: Partial<AgentTiming>
+  /** Test transport; a release build always uses its signed helper. */
+  authenticate?: AgentAuthenticator
 }
 
 /** The link, plus what the tests read. */
@@ -81,7 +86,7 @@ function errnoCode(e: unknown): string {
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
 /** One request on its own connection: writes `line` (newline included), reads up to the first newline. */
-export function roundTrip(socketPath: string, line: Buffer, timeoutMs: number, maxResponse = MAX_RESPONSE): Promise<RoundTrip> {
+export function roundTrip(socketPath: string, line: Buffer, timeoutMs: number, maxResponse = MAX_RESPONSE, authenticate?: AgentAuthenticator): Promise<RoundTrip> {
   if (Buffer.byteLength(socketPath) >= SUN_PATH) return Promise.resolve({ ok: false, code: 'ENAMETOOLONG' })
   return new Promise(resolve => {
     const chunks: Buffer[] = []
@@ -98,8 +103,7 @@ export function roundTrip(socketPath: string, line: Buffer, timeoutMs: number, m
       resolve(r)
     }
     const timer = setTimeout(() => finish({ ok: false, code: 'ETIMEDOUT' }), Math.max(1, timeoutMs))
-    s.on('connect', () => { s.write(line) })
-    s.on('data', (chunk: Buffer) => {
+    const receive = (chunk: Buffer): void => {
       chunks.push(chunk)
       const i = chunk.indexOf(0x0a)
       if (i < 0) {
@@ -107,10 +111,23 @@ export function roundTrip(socketPath: string, line: Buffer, timeoutMs: number, m
         if (size > maxResponse) finish({ ok: false, code: 'EMSGSIZE' })
         return
       }
+      if (size + i > maxResponse) { finish({ ok: false, code: 'EMSGSIZE' }); return }
       const all = Buffer.concat([...chunks.slice(0, -1), chunk.subarray(0, i)])
       const text = all.toString('utf8')
       all.fill(0)
       finish({ ok: true, text })
+    }
+    const deadline = performance.now() + timeoutMs
+    s.once('connect', async () => {
+      try {
+        if (authenticate !== undefined) await authenticate(s, deadline - performance.now())
+        if (done || s.destroyed) return
+        s.on('data', receive)
+        s.resume()
+        s.write(line)
+      } catch {
+        finish({ ok: false, code: 'EAGENTTRUST' })
+      }
     })
     s.on('error', e => finish({ ok: false, code: errnoCode(e) }))
     s.on('close', () => finish({ ok: false, code: 'ECONNRESET' }))
@@ -120,7 +137,7 @@ export function roundTrip(socketPath: string, line: Buffer, timeoutMs: number, m
 type SocketState = 'listening' | 'absent' | 'unknown'
 
 /** A timeout or permission failure is insufficient to establish that an agent has stopped. */
-function probe(socketPath: string, timeoutMs: number): Promise<SocketState> {
+function probe(socketPath: string, timeoutMs: number, authenticate?: AgentAuthenticator): Promise<SocketState> {
   if (Buffer.byteLength(socketPath) >= SUN_PATH) return Promise.resolve('unknown')
   return new Promise(resolve => {
     let done = false
@@ -133,13 +150,21 @@ function probe(socketPath: string, timeoutMs: number): Promise<SocketState> {
       resolve(state)
     }
     const timer = setTimeout(() => finish('unknown'), timeoutMs)
-    s.on('connect', () => finish('listening'))
+    const deadline = performance.now() + timeoutMs
+    s.once('connect', async () => {
+      try {
+        if (authenticate !== undefined) await authenticate(s, deadline - performance.now())
+        finish('listening')
+      } catch {
+        finish('unknown')
+      }
+    })
     s.on('error', err => finish(NOT_LISTENING.has(errnoCode(err)) ? 'absent' : 'unknown'))
   })
 }
 
-export async function answers(socketPath: string, timeoutMs = 1_000): Promise<boolean> {
-  return (await probe(socketPath, timeoutMs)) === 'listening'
+export async function answers(socketPath: string, timeoutMs = 1_000, authenticate?: AgentAuthenticator): Promise<boolean> {
+  return (await probe(socketPath, timeoutMs, authenticate)) === 'listening'
 }
 
 /** The agent removes its pid file only after closing the vault. A crashed process can leave a stale pid behind. */
@@ -189,6 +214,10 @@ export const spawnDetached: AgentSpawner = (argv, env, logPath) => {
 const shellQuote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
 
 export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
+  const authenticate = opts.build === 'release'
+    ? releaseAgentAuthenticator(bundleOfMainExecutable(opts.execPath),
+        typeof __LOCKET_SIGNING_TEAM__ === 'string' ? __LOCKET_SIGNING_TEAM__ : null, opts.paths.home)
+    : opts.authenticate
   const timing: AgentTiming = { ...DEFAULT_TIMING, ...opts.timing }
   const spawner = opts.spawn ?? spawnDetached
   const listeners = new Set<(state: 'up' | 'down') => void>()
@@ -240,7 +269,7 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
     opts.log.event('agent_started', { pid, argc: d.argv.length })
     const deadline = Date.now() + timing.startWindowMs
     while (Date.now() < deadline) {
-      if (await answers(opts.paths.socket)) return true
+      if (await answers(opts.paths.socket, Math.max(1, deadline - Date.now()), authenticate)) return true
       await sleep(timing.retryMs)
     }
     return false
@@ -269,7 +298,7 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
         }
         if (remaining() === 0) return false
         const request = Buffer.from(JSON.stringify({ type: 'shutdown', v: PROTOCOL_VERSION }) + '\n')
-        const reply = await roundTrip(opts.paths.socket, request, remaining())
+        const reply = await roundTrip(opts.paths.socket, request, remaining(), MAX_RESPONSE, authenticate)
         if (reply.ok) {
           const response: unknown = JSON.parse(reply.text)
           if (!isObject(response) || response['type'] !== 'ok') return false
@@ -277,7 +306,7 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
           return false
         }
         while (remaining() > 0) {
-          const state = await probe(opts.paths.socket, remaining())
+          const state = await probe(opts.paths.socket, remaining(), authenticate)
           if (state === 'unknown') return false
           if (state === 'absent' && agentPidGone(opts.paths.pidFile)) {
             verified = true
@@ -302,15 +331,19 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
         return { ok: false, failure: { code: 'internal', message: 'the request is not JSON', hints: [] } }
       }
       try {
-        let r = await roundTrip(opts.paths.socket, line, timeoutMs)
+        let r = await roundTrip(opts.paths.socket, line, timeoutMs, MAX_RESPONSE, authenticate)
         if (!r.ok && NOT_LISTENING.has(r.code) && sendOpts.start !== false && !stoppingForUpdate) {
           // A restart can start quiescing the link while the agent is launching.
-          if (await ensureAgent() && !stoppingForUpdate) r = await roundTrip(opts.paths.socket, line, timeoutMs)
+          if (await ensureAgent() && !stoppingForUpdate) r = await roundTrip(opts.paths.socket, line, timeoutMs, MAX_RESPONSE, authenticate)
         }
         if (!r.ok) {
           if (NOT_LISTENING.has(r.code)) {
             setUp(false)
             return { ok: false, failure: downFailure() }
+          }
+          if (r.code === 'EAGENTTRUST') {
+            setUp(false)
+            return { ok: false, failure: { code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: ['locket doctor'] } }
           }
           const message = TIMEOUT.has(r.code)
             ? `the agent did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} s`

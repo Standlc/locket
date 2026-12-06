@@ -59,7 +59,7 @@ import type {
   AgentOrigin, CreateMissing, GrantView, HelperStatus, NeedsUnlock, NeedsUnlockReason, ProjectLabel, Request,
   RequestType, Response, StatusResponse, TokenView, WatchState, WindowSessionState,
 } from '../protocol.js'
-import { IDENTIFIED_REQUESTS, PROTOCOL_VERSION, SHUTTING_DOWN_MESSAGE } from '../protocol.js'
+import { AGENT_PREFACE, IDENTIFIED_REQUESTS, PROTOCOL_VERSION, SHUTTING_DOWN_MESSAGE } from '../protocol.js'
 import type {
   AgentDetection, AgentToken, ApprovalDuration, ApprovalPanel, AuditEntry, AuditOutcome, CallerContext, Entry,
   Environment, Grant, GrantChoice, MissingEntry, PeerIdentity, PeerIdentityProvider,
@@ -70,6 +70,7 @@ import {
   DEFAULT_SETTINGS, MAX_GRANT_MINUTES, MAX_TOKEN_MINUTES, MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX,
   SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
 } from '../types.js'
+import { PACKAGED } from '../native/signing.js'
 import { requestSchema } from '../schemas.js'
 import { ensureHome, pathsFor } from '../paths.js'
 import {
@@ -100,7 +101,7 @@ import { appendAudit } from './audit.js'
 import { ProjectDirectories } from './project-directories.js'
 import type { DenialReason, HelperAvailability, HelperOptions, HelperWatch, ReasonParts, WatchEvent } from '../native/helper.js'
 import {
-  HELPER_PROTOCOL, Helper, SE_AGREE_DEFAULT_TIMEOUT_S, TOKEN_DURATION_OPTIONS, buildReason, findHelper, tokenPreselect, truncateReason,
+  HELPER_PROTOCOL, Helper, SE_AGREE_DEFAULT_TIMEOUT_S, TOKEN_DURATION_OPTIONS, buildReason, findHelper, resolveHelper, tokenPreselect, truncateReason,
 } from '../native/helper.js'
 import { defaultPeerIdentityProvider, helperExitWatcher, unverifiedIdentity } from '../native/peer.js'
 import type { HelperExitWatcher } from '../native/peer.js'
@@ -141,6 +142,8 @@ export interface AgentOptions {
    * here belongs to the caller (the agent never closes it); the default one is closed with the agent.
    */
   peerIdentity?: PeerIdentityProvider<net.Socket> | null
+  /** Enable release recipient checks in a source test. Packaged daemons always enforce them. */
+  requireTrustedRecipients?: true
   /**
    * §8.2: session-root exit notifications. Default helperExitWatcher over the agent's own `watch`. null → none (the
    * lazy check of §9.5 still applies).
@@ -296,6 +299,8 @@ interface ReqState {
   sctx: ScopeContext | null
   /** The resolved identity (identified requests only), else null. */
   identity: PeerIdentity | null
+  /** Reattest the same socket after any time spent waiting for consent. */
+  recheckRecipient?: () => Promise<void>
   /** Agent detection on a verified identity, else null. */
   det: AgentDetection | null
   /** §8.3 grant-eligible: verified and no agent in the chain. */
@@ -487,6 +492,31 @@ function sameRef(a: ProcessRef, b: ProcessRef): boolean {
   return a.pid === b.pid && a.uniqueid === b.uniqueid && a.start === b.start
 }
 
+/** These operations deliver vault values or a usable bearer token through IPC or the clipboard. */
+function deliversCredentials(req: Request): boolean {
+  return req.type === 'run' || req.type === 'export' || req.type === 'token_request' || req.type === 'get'
+}
+
+function trustedRecipient(req: Request, id: PeerIdentity | null): id is VerifiedIdentity {
+  return id?.verified === true && (id.trustedCLI === true || (req.type === 'get' && id.nativeWindow === true))
+}
+
+function recipientDenied(id: PeerIdentity | null): SecretsError {
+  if (id?.verified === false) {
+    return new SecretsError('denied',
+      `Locket could not verify the process receiving credentials because ${unverifiedText(id.reason)}. Retry from a new terminal or reopen the signed app.`,
+      ['locket doctor'])
+  }
+  return new SecretsError('denied', 'Use the signed Locket app or its installed command to receive credentials.')
+}
+
+function samePeerImage(original: VerifiedIdentity, current: VerifiedIdentity): boolean {
+  const first = original.chain[0]
+  const next = current.chain[0]
+  return first !== undefined && next !== undefined && sameRef(first, next)
+    && original.peer.pidversion === current.peer.pidversion && original.peer.uid === current.peer.uid
+}
+
 function refKey(r: ProcessRef): string {
   return `${r.pid}:${r.uniqueid}:${r.start}`
 }
@@ -545,7 +575,12 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
 
   // ---- native helper: resolved once, here, never from a request ----
   const seAgreeTimeoutS = opts.seAgreeTimeoutS ?? SE_AGREE_DEFAULT_TIMEOUT_S
-  const helperPath = opts.helper === undefined ? findHelper() : opts.helper
+  // Once staged in the app, only its signed helper can establish peer identity.
+  const bundledHelper = PACKAGED ? resolveHelper({}) : null
+  const attestorPath = bundledHelper?.source === 'release' ? bundledHelper.path : null
+  const helperPath = PACKAGED
+    ? (nativePartsDisabled(process.env) ? null : attestorPath)
+    : (opts.helper === undefined ? findHelper() : opts.helper)
   let helper: Helper | null = null
   let helperVersion: string | null = null   // set once `version` answered with HELPER_PROTOCOL
   let probe: HelperProbe | null = null
@@ -588,8 +623,13 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   }
 
   // ---- peer identity and exit watches (§8) ----
+  const requireTrustedRecipients = PACKAGED || opts.requireTrustedRecipients === true
   const ownProvider = opts.peerIdentity === undefined
   const peerProvider: PeerIdentityProvider<net.Socket> | null = ownProvider ? defaultPeerIdentityProvider({ helper }) : (opts.peerIdentity ?? null)
+  // Disabling Touch ID and grants keeps their existing behavior. Packaged recipients
+  // still need the signed helper to verify the peer of the connected socket.
+  const recipientProvider = ownProvider && peerProvider === null && attestorPath !== null
+    ? defaultPeerIdentityProvider({ helper: new Helper(attestorPath) }) : peerProvider
   const helperExit: HelperExitWatcher | null = opts.exitWatcher === undefined ? helperExitWatcher(() => watch) : null
   const exitWatcher: ProcessExitWatcher | null = opts.exitWatcher === undefined ? helperExit : opts.exitWatcher
   /** One exit watch per distinct session root of a live token. */
@@ -604,11 +644,12 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
 
   /** Start reading a connection's identity (never rejects). */
   function startIdentify(req: Request, conn: unknown, markers: readonly string[]): Promise<PeerIdentity | null> {
-    if (peerProvider === null) return Promise.resolve(unverifiedIdentity('no_helper'))
+    const provider = requireTrustedRecipients && deliversCredentials(req) ? recipientProvider : peerProvider
+    if (provider === null) return Promise.resolve(unverifiedIdentity('no_helper'))
     const o: { markers: readonly string[]; callerPid?: number } = { markers: [...markers] }
     if ('caller' in req) o.callerPid = req.caller.pid
     try {
-      return peerProvider.identify(conn as net.Socket, o).then(
+      return provider.identify(conn as net.Socket, o).then(
         id => id,
         () => unverifiedIdentity('helper_failed'),
       )
@@ -946,6 +987,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     rootWatches.clear()
     helperExit?.close()
     if (ownProvider && peerProvider !== null) void peerProvider.close().catch(() => undefined)
+    if (recipientProvider !== peerProvider && recipientProvider !== null) void recipientProvider.close().catch(() => undefined)
     if (expiryTimer !== null) { clearTimeout(expiryTimer); expiryTimer = null }
     if (idleTimer !== null) { clearTimeout(idleTimer); idleTimer = null }
     resolveClosed()
@@ -1481,6 +1523,9 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     }
     if (r.type === 'error') {
       void log(`helper se-agree ${r.code}`)
+      if (req.type === 'run' && r.code === 'bad_request') {
+        throw new SecretsError('invalid_request', 'The complete run request could not be displayed for approval.', [r.message])
+      }
       probe = null   // availability may have changed (no_gui, se_unavailable): ask again next time
       return null
     }
@@ -1865,6 +1910,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       title: `Allow ${program} to use ${plural(st.names.length)}?`,
       reason120: buildReason({ op: 'run', project: project.name, env, count: st.names.length, command }),
     })
+    await st.recheckRecipient?.()
     checkClient(st)
     const values = decryptAll(v, project.id, res.chosen)
     const grant = maybeGrant(st, authz, 'run', project.id, env, req.only !== undefined ? res.chosen.map(e => ({ id: e.id, name: e.name })) : 'all')
@@ -1926,6 +1972,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       out.token = tokenOut
       return out
     }
+    await st.recheckRecipient?.()
     checkClient(st)
     if (!v.isUnlocked) throw new SecretsError('internal', 'a live token without the vault key')
     const values = decryptAll(v, project.id, res.chosen)
@@ -1961,6 +2008,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       title: `${req.purpose === 'copy' ? 'Copy' : 'Reveal'} ${entry.name}`,
       reason120: buildReason({ op: 'get', project: project.name, env, count: 1, name: entry.name, purpose: req.purpose }),
     })
+    await st.recheckRecipient?.()
     checkClient(st)
     const value = v.decrypt(project.id, entry)
     try {
@@ -1996,6 +2044,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       title: `Export ${plural(chosen.length)}`,
       reason120: buildReason({ op: 'export', project: project.name, env, count: chosen.length }),
     })
+    await st.recheckRecipient?.()
     checkClient(st)
     const entries = decryptAll(v, project.id, chosen)
     await record(st, 'export', 'prompt')
@@ -2525,6 +2574,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       )
     }
     const approved = checkTokenDecision(r.decision, parts.names)
+    await st.recheckRecipient?.()
     checkClient(st)                                                                  // step 6
     const t = now()
     const issued = tokens.issue(tokenFields({ projectId: project.id, env, requested: parts, approved, binding, agent: st.agent, now: t }))
@@ -2644,14 +2694,30 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
           const current = await reidentify()
           if (current === null) throw clientGone()
           const originalPeer = id.chain[0]
-          const currentPeer = current.verified ? current.chain[0] : undefined
-          if (!current.verified || current.nativeWindow !== true || originalPeer === undefined || currentPeer === undefined
-            || !sameRef(originalPeer, currentPeer) || id.peer.pidversion !== current.peer.pidversion || id.peer.uid !== current.peer.uid) {
+          if (!current.verified || current.nativeWindow !== true || !samePeerImage(id, current)) {
             if (originalPeer !== undefined) windowSessions.delete(windowSessionKey(originalPeer))
+            if (!current.verified && requireTrustedRecipients && deliversCredentials(req)) throw recipientDenied(current)
             throw new SecretsError('denied', 'The native app process changed while its request was queued.')
           }
           st.identity = current
         }
+      }
+      if (requireTrustedRecipients && deliversCredentials(req)) {
+        const captured = st.identity
+        if (!trustedRecipient(req, captured) || reidentify === null) {
+          throw recipientDenied(captured)
+        }
+        st.recheckRecipient = async () => {
+          const current = await reidentify()
+          if (!trustedRecipient(req, current)) throw recipientDenied(current)
+          if (!samePeerImage(captured, current)) {
+            throw new SecretsError('denied', 'Locket could not verify the process receiving the credentials.')
+          }
+          checkClient(st)
+        }
+        // A window was already reattested after queueing above.
+        if (!captured.nativeWindow) await st.recheckRecipient()
+        if (recipientProvider !== peerProvider) st.identity = unverifiedIdentity('no_helper')
       }
       syncLockState()
       try {
@@ -2857,6 +2923,8 @@ export async function startAgent(opts: AgentOptions): Promise<AgentHandle> {
     socket.setEncoding('utf8')
     socket.setTimeout(SOCKET_READ_TIMEOUT_MS, () => socket.destroy())
     socket.on('error', (e: Error) => log(`socket ${errnoCode(e)}`))
+    // Establish the daemon's kernel peer token before a packaged client sends its first request.
+    socket.write(Buffer.from([AGENT_PREFACE]))
     // The client waits for its answer with the socket open: an end or a close before that means it is gone.
     const client = new AbortController()
     socket.on('end', () => client.abort())

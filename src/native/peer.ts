@@ -61,6 +61,7 @@ export function inspectPeerAnswer(raw: unknown, sent: { markers: readonly string
   }
   if (a.peer.euid !== sent.uid) return { kind: 'invalid', why: 'the peer runs as another user' }
   return { kind: 'verified', identity: { verified: true, peer: { pid: a.peer.pid, pidversion: a.peer.pidversion, uid: a.peer.euid }, chain,
+    ...(a.trustedCLI === true ? { trustedCLI: true } : {}),
     ...(a.nativeWindow === true ? { nativeWindow: true } : {}) } }
 }
 

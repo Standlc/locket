@@ -298,7 +298,8 @@ enum PeerIdentity {
     /// from that reading while getenv still finds them. `onTrailing`, when given, gets every non-empty string after
     /// that end, up to the end of the area: such hidden variables, then the kernel's `apple` strings (lowercase
     /// `key=value`, some zeroed by libSystem at startup).
-    static func procArgs(_ pid: Int32, extent: Extent = .whole, onEnv: (ArraySlice<UInt8>) -> Void = { _ in },
+    static func procArgs(_ pid: Int32, extent: Extent = .whole, argvPrefix: Int? = nil,
+                         onEnv: (ArraySlice<UInt8>) -> Void = { _ in },
                          onTrailing: ((ArraySlice<UInt8>) -> Void)? = nil) -> (ProcArgs?, Int32) {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         // The size query first: the area is fixed at exec (argc, then the strings, 8-byte aligned).
@@ -316,7 +317,8 @@ enum PeerIdentity {
         guard size == want || (extent == .lenient && size < want) else { return (nil, areaNotRead) }
         var out = ProcArgs()
         out.argc = Int(buf.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
-        if out.argc < 1 || out.argc > maxArgs { out.complete = false }
+        let keepArgs = argvPrefix ?? maxArgs
+        if out.argc < 1 || (argvPrefix == nil && out.argc > maxArgs) { out.complete = false }
         var i = 4
         func nextString() -> ArraySlice<UInt8>? {
             guard i < size else { return nil }
@@ -331,8 +333,20 @@ enum PeerIdentity {
         while i < size && buf[i] == 0 { i += 1 }      // padding
         for k in 0..<max(out.argc, 0) {
             guard let a = nextString() else { out.complete = false; break }
-            if a.count > maxStringBytes { out.complete = false }
-            if k < maxArgs { out.argv.append(bounded(String(decoding: a, as: UTF8.self))) }
+            if k < keepArgs {
+                if argvPrefix != nil {
+                    // Only the startup arguments are identity evidence. Read those exactly (including long bundle
+                    // paths); tail arguments can contain arbitrary values and are never copied into Swift strings.
+                    guard a.count < Int(PATH_MAX), let arg = String(bytes: a, encoding: .utf8) else {
+                        out.complete = false
+                        continue
+                    }
+                    out.argv.append(arg)
+                } else {
+                    if a.count > maxStringBytes { out.complete = false }
+                    out.argv.append(bounded(String(decoding: a, as: UTF8.self)))
+                }
+            }
         }
         while i < size && buf[i] != 0 {
             guard let e = nextString() else { break }
@@ -481,7 +495,7 @@ enum PeerIdentity {
         return out
     }
 
-    static func answer(token t: Token?, chain: Chain, nativeWindow: Bool = false) -> JSONValue {
+    static func answer(token t: Token?, chain: Chain, nativeWindow: Bool = false, trustedCLI: Bool = false) -> JSONValue {
         let peer: JSONValue = t.map { t in
             .object([
                 ("pid", .int(Int(t.pid))),
@@ -501,11 +515,50 @@ enum PeerIdentity {
             (Key.complete, .bool(chain.complete)),
             (Key.reason, chain.reason.map { .string($0) } ?? .null),
             ("nativeWindow", .bool(nativeWindow)),
+            ("trustedCLI", .bool(trustedCLI)),
         ])
     }
 
     struct Request: Decodable {
         let markers: [String]
+    }
+
+    /// LOCAL_PEERTOKEN identifies the process that last used the peer endpoint. A signed window may also
+    /// write to inherited stderr. Require the actual connection to be open in its own non-stdio descriptor
+    /// and exclude any stdio alias. libproc exposes opaque, comparable handles for both ends of a Unix socket.
+    private static func windowOwnsConnection(_ peer: Token, fd: Int32) -> Bool {
+        func socketInfo(_ pid: Int32, _ descriptor: Int32) -> socket_info? {
+            var value = socket_fdinfo()
+            let size = Int32(MemoryLayout<socket_fdinfo>.size)
+            guard proc_pidfdinfo(pid, descriptor, PROC_PIDFDSOCKETINFO, &value, size) == size else { return nil }
+            return value.psi
+        }
+
+        guard let local = socketInfo(getpid(), fd), local.soi_family == AF_UNIX,
+              local.soi_type == SOCK_STREAM, local.soi_so != 0, local.soi_proto.pri_un.unsi_conn_so != 0
+        else { return false }
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        let estimate = Int(proc_pidinfo(peer.pid, PROC_PIDLISTFDS, 0, nil, 0))
+        let limit = 8192
+        guard estimate > 0, estimate <= limit * stride else { return false }
+        var descriptors = [proc_fdinfo](repeating: proc_fdinfo(), count: min(limit + 1, estimate / stride + 32))
+        let read = descriptors.withUnsafeMutableBytes {
+            Int(proc_pidinfo(peer.pid, PROC_PIDLISTFDS, 0, $0.baseAddress, Int32($0.count)))
+        }
+        guard read > 0, read % stride == 0, read / stride < descriptors.count else { return false }
+        var ownsEndpoint = false
+        for entry in descriptors.prefix(read / stride) where entry.proc_fdtype == PROX_FDTYPE_SOCKET {
+            guard let socket = socketInfo(peer.pid, entry.proc_fd) else {
+                if entry.proc_fd <= STDERR_FILENO { return false }
+                continue  // Another connection can close while the window is running.
+            }
+            if socket.soi_so == local.soi_proto.pri_un.unsi_conn_so {
+                guard entry.proc_fd > STDERR_FILENO, socket.soi_family == AF_UNIX, socket.soi_type == SOCK_STREAM,
+                      socket.soi_proto.pri_un.unsi_conn_so == local.soi_so else { return false }
+                ownsEndpoint = true
+            }
+        }
+        return ownsEndpoint
     }
 
     /// `peer`: `{"markers": [...]}` on stdin, the socket at fd 3, one answer line.
@@ -520,7 +573,15 @@ enum PeerIdentity {
         case .token(let t):
             do throws(ReadFailure) {
                 let walked = try chain(from: t.pid, expectPidversion: t.pidversion, markers: markers)
-                return answer(token: t, chain: walked, nativeWindow: walked.complete && WindowTrust.attests(t))
+                let nativeWindow = walked.complete && WindowTrust.attests(t)
+                    && (Installation.flavor != "release" || windowOwnsConnection(t, fd: fd))
+                let trustedCLI = walked.complete && NodePeer.attests(t, role: .cli)
+                if nativeWindow || trustedCLI {
+                    guard case .token(let current) = token(fd: fd), current.auditData == t.auditData else {
+                        return answer(token: nil, chain: Chain(entries: [], complete: false, reason: "peer_gone"))
+                    }
+                }
+                return answer(token: t, chain: walked, nativeWindow: nativeWindow, trustedCLI: trustedCLI)
             } catch {
                 switch error {
                 case .layout(let message): throw HelperError(.peerUnavailable, message, errno: 0)

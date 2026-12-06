@@ -39,6 +39,7 @@
 // Exports the expectations (expectedCode, EXPECTED_FUSES, …) for scripts/build-app.mjs and the tests.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -445,7 +446,9 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
   c.check(typeof cliPkg.githubReleaseUpdates === 'boolean' &&
     (githubReleaseUpdates === undefined || cliPkg.githubReleaseUpdates === githubReleaseUpdates),
     'Resources/cli/package.json: CLI release channel matches the build')
-  const compiled = compiledTeam(fs.readFileSync(path.join(cli, 'dist', 'native', 'signing.js'), 'utf8'))
+  const signingSource = fs.readFileSync(path.join(cli, 'dist', 'native', 'signing.js'), 'utf8')
+  const compiled = compiledTeam(signingSource)
+  c.check(/^export const PACKAGED = true;$/m.test(signingSource), 'the CLI is stamped as a packaged build')
   c.check(compiled !== undefined && compiled === team, `the CLI's TEAM is the app's Team ID (${team ?? 'none: ad hoc, so no bundled helper is trusted'})`, `signing.js has ${compiled}`)
 
   // The bundled helper, as it judges itself (debug-trust).
@@ -497,6 +500,7 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
   } finally {
     fs.rmSync(home, { recursive: true, force: true })
   }
+  if (team !== null) c.failed += await verifyLocalPeers(app)
   if (runAsNode) {
     const r = await runBounded(path.join(app, 'Contents', 'MacOS', 'Locket'), ['-e', 'console.log(1)', '--refused-switch'],
       { PATH: '/usr/bin:/bin', HOME: os.homedir(), ELECTRON_RUN_AS_NODE: '1' }, 60_000)
@@ -535,12 +539,83 @@ function runBounded(file, args, env, ms) {
   })
 }
 
+/** Real signed peer checks use an empty disposable vault. A run must reach the vault lookup, which follows
+ * recipient attestation. The window's first status request must appear in this daemon's log. */
+export async function verifyLocalPeers(app, withWindow = false) {
+  app = fs.realpathSync(app)
+  const c = new Checks()
+  const home = fs.realpathSync(fs.mkdtempSync('/tmp/lsp'))
+  const launcher = path.join(app, 'Contents', 'Resources', 'bin', 'locket')
+  const env = { PATH: '/usr/bin:/bin', HOME: home, LOCKET_HOME: home }
+  const run = args => spawnSync(launcher, args, { env, cwd: home, encoding: 'utf8', timeout: 30_000 })
+  const log = path.join(home, 'agent.log')
+  const logs = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : ''
+  let win
+  try {
+    const result = run(['run', '--env', 'test', '--only', 'LOCKET_SYNTHETIC_PROBE', '--', '/usr/bin/true'])
+    c.check(result.status !== 0 && /run error no_vault/.test(logs()),
+      'signed CLI authenticates the daemon and the daemon accepts its run recipient before finding the empty vault',
+      `exit ${result.status}: ${result.stderr?.trim() ?? result.error?.message ?? ''}`)
+    // The genuine daemon is signed for this installation but serves only its own vault home.
+    const otherHome = fs.mkdtempSync(path.join(home, 'other-'))
+    const socket = net.connect(path.join(home, 'agent.sock'))
+    socket.on('error', () => {})
+    try {
+      const [preface] = await once(socket, 'data', { signal: AbortSignal.timeout(5_000) })
+      if (!preface.equals(Buffer.from(' '))) throw new Error('unexpected daemon preface')
+      const helper = path.join(app, 'Contents', 'Helpers', 'locket-helper')
+      const child = spawn(helper, ['verify-agent'], { cwd: home, env, timeout: 5_000, killSignal: 'SIGKILL',
+        stdio: ['pipe', 'pipe', 'ignore', socket] })
+      let output = ''
+      child.stdout.on('data', chunk => { output += chunk })
+      child.stdin.on('error', () => {})
+      child.stdin.end(JSON.stringify({ home: otherHome }) + '\n')
+      const [code] = await once(child, 'close')
+      const response = JSON.parse(output)
+      c.check(code === 0 && response.type === 'error' && response.code === 'peer_unavailable',
+        'signed verifier refuses the connected daemon for a different existing vault directory')
+    } catch (error) {
+      c.fail('signed verifier checks the connected daemon against the expected vault directory', error.message)
+    } finally {
+      socket.destroy()
+      fs.rmdirSync(otherHome)
+    }
+    if (withWindow) {
+      const prefix = logs().length
+      // Only this new instance is stopped. The real user's vault and other instances stay outside this check.
+      win = spawn(path.join(app, 'Contents', 'MacOS', 'Locket'), ['--home', home], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] })
+      let diagnostic = ''
+      const record = chunk => { diagnostic = (diagnostic + chunk).slice(-2000) }
+      win.stdout.on('data', record)
+      win.stderr.on('data', record)
+      let error
+      win.once('error', e => { error = e })
+      for (let i = 0; i < 120 && win.exitCode === null && win.signalCode === null && !error && !/ status status\b/.test(logs().slice(prefix)); i++) {
+        await new Promise(resolve => setTimeout(resolve, 250))
+      }
+      c.check(/ status status\b/.test(logs().slice(prefix)),
+        'signed Electron release authenticates the real daemon and sends its initial status request', error?.message ?? diagnostic)
+    }
+  } finally {
+    if (win?.pid && win.exitCode === null && win.signalCode === null) {
+      const closed = new Promise(resolve => win.once('exit', resolve))
+      win.kill('SIGTERM')
+      await Promise.race([closed, new Promise(resolve => setTimeout(resolve, 3000))])
+      if (win.exitCode === null && win.signalCode === null) win.kill('SIGKILL')
+    }
+    run(['agent', 'stop'])
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+  return c.failed
+}
+
 /**
  * --live (manual): opens the app with a temporary home and a fake agent.sock that asks the bundle's own helper whether
  * the connecting process is the attested window; opens it again with NODE_COMPILE_CACHE set (open --env) and expects
  * no attestation and no cache written; then opens it with each refused switch and expects it gone at once.
  */
-async function live(app) {
+export async function verifyWindowPeer(app, checkLaunchGuards = true) {
+  app = fs.realpathSync(app)
   const c = new Checks()
   const helper = path.join(app, 'Contents', 'Helpers', 'locket-helper')
   const exe = path.join(app, 'Contents', 'MacOS', 'Locket')
@@ -548,19 +623,29 @@ async function live(app) {
   fs.chmodSync(home, 0o700)
   const sock = path.join(home, 'agent.sock')
   const attested = []
+  let receivedBytes = 0
   const server = net.createServer(socket => {
-    socket.pause()
+    socket.on('error', () => {})
+    socket.on('data', chunk => { receivedBytes += chunk.length })
+    // Wait for this connection to close before asserting that it carried no request.
+    const closed = new Promise(resolve => socket.once('close', resolve))
+    socket.setTimeout(8000, () => socket.destroy())
     const p = spawn(helper, ['peer'], { stdio: ['pipe', 'pipe', 'ignore', socket] })
     let out = ''
     p.stdout.on('data', d => { out += d })
-    p.on('close', () => {
+    p.on('close', async () => {
+      // Capture the connecting app before its own helper is passed the descriptor to verify the server.
+      socket.write(' ')
+      socket.resume()
+      await closed
       try { attested.push(JSON.parse(out.split('\n')[0]).nativeWindow === true) } catch { attested.push(false) }
-      socket.destroy()
     })
     p.stdin.end('{"markers":[]}\n')
   })
   await new Promise(r => server.listen(sock, r))
-  const appPids = () => spawnSync('/usr/bin/pgrep', ['-f', `^${exe.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean)
+  const literal = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const appPids = () => spawnSync('/usr/bin/pgrep', ['-f', `^${literal(exe)} --home ${literal(home)}( |$)`],
+    { encoding: 'utf8' }).stdout.split('\n').filter(Boolean)
   const quit = () => { for (const pid of appPids()) try { process.kill(Number(pid), 'SIGTERM') } catch {} }
   const sleep = ms => new Promise(r => setTimeout(r, ms))
   try {
@@ -568,6 +653,8 @@ async function live(app) {
     spawnSync('/usr/bin/open', ['-n', '-a', app, '--args', '--home', home])
     for (let i = 0; i < 100 && attested.length === 0; i++) await sleep(100)
     c.check(attested.length > 0 && attested.every(Boolean), 'launched normally: the helper attests the app (nativeWindow true)', JSON.stringify(attested))
+    c.check(receivedBytes === 0, 'the window sends no request bytes to an unverified daemon')
+    if (!checkLaunchGuards) return c.failed
     quit()
     await sleep(1000)
     attested.length = 0
@@ -617,6 +704,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     else { console.error(`verify-app: unknown option ${a}`); process.exit(2) }
   }
   let failed = await verifyApp(app, { runAsNode, noAddon, archives: given })
-  if (liveMode) failed += await live(app)
+  if (liveMode) {
+    failed += await verifyLocalPeers(app, true)
+    failed += await verifyWindowPeer(app)
+  }
   process.exit(failed === 0 ? 0 : 1)
 }

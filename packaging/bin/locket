@@ -5,22 +5,15 @@
 # BUNDLE is three levels above this script's own real path (/usr/bin/readlink -f follows every link), never taken from
 # the environment.
 #
-# No NODE_* variable reaches the bundled node: NODE_OPTIONS would load code into it before the CLI runs,
-# NODE_COMPILE_CACHE would have it run other bytecode in place of main.js under the exact argv, and the others change
-# what it runs or trusts. Each is moved to LOCKET_CHILD_<name>, its value untouched (newlines included), and
-# nothing else of node's is set. The CLI takes every LOCKET_CHILD_* out of its own environment at startup and
-# gives the values back under their own names only to the commands `locket run` starts (src/run/spawn.ts), so those
-# get the user's NODE_OPTIONS as with 0.4; the agent and the other helpers have an allow-listed environment. Stale
-# LOCKET_CHILD_* variables are removed first, so the CLI gets exactly what this script moved.
-#
-# The names come from env(1), one per line: a line of a multi-line value can look like `NODE_X=…`, so a name is moved
-# only when that variable is set, and every name is checked (ASCII letters, digits and _ only) before any eval. A
-# NODE_ name that is no shell identifier (NODE_A-B) cannot be read or unset here, and no node reads one.
+# Move runtime and library configuration into LOCKET_CHILD_* for the user's child command. The signed
+# helper independently sanitizes the environment and picks the fixed Node entry point for launch-cli.
+# env can include multiline values. Accept only valid identifiers, then check whether each is really set.
 set -eu
 self="$(/usr/bin/readlink -f "$0")"
 BUNDLE="$(/usr/bin/dirname "$(/usr/bin/dirname "$(/usr/bin/dirname "$(/usr/bin/dirname "$self")")")")"
 locket_names="$(/usr/bin/env | LC_ALL=C /usr/bin/sed -n -e 's/^\(LOCKET_CHILD_[A-Za-z0-9_]*\)=.*/\1/p' \
-  -e 's/^\(NODE_[A-Za-z0-9_]*\)=.*/\1/p')"
+  -e 's/^\(NODE_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(OPENSSL_[A-Za-z0-9_]*\)=.*/\1/p' \
+  -e 's/^\(DYLD_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(ICU_DATA\)=.*/\1/p')"
 for locket_name in $locket_names; do
   case $locket_name in
     *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_]*) ;;
@@ -30,7 +23,7 @@ done
 for locket_name in $locket_names; do
   case $locket_name in
     *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_]*) ;;
-    NODE_*)
+    NODE_*|OPENSSL_*|DYLD_*|ICU_DATA)
       eval "locket_set=\${$locket_name+x}"
       if [ -n "$locket_set" ]; then
         eval "LOCKET_CHILD_$locket_name=\$$locket_name; export LOCKET_CHILD_$locket_name"
@@ -39,4 +32,4 @@ for locket_name in $locket_names; do
       ;;
   esac
 done
-exec "$BUNDLE/Contents/Helpers/node" "$BUNDLE/Contents/Resources/cli/dist/cli/main.js" "$@"
+exec "$BUNDLE/Contents/Helpers/locket-helper" launch-cli "$@"

@@ -48,6 +48,13 @@ describe('validatePeerAnswer: accepted answers', () => {
     ;(wrongUser['peer'] as Json)['euid'] = UID + 1
     expect(validatePeerAnswer(wrongUser, SENT)).toMatchObject({ verified: false })
   })
+  it('accepts CLI attestation only from a valid, complete helper answer', () => {
+    expect(validatePeerAnswer(sample(), SENT)).not.toHaveProperty('trustedCLI')
+    expect(validatePeerAnswer({ ...sample(), trustedCLI: true }, SENT)).toMatchObject({ verified: true, trustedCLI: true })
+    expect(validatePeerAnswer({ ...sample(), trustedCLI: true, complete: false, reason: 'link_broken' }, SENT)).not.toHaveProperty('trustedCLI')
+    expect(invalid({ ...sample(), trustedCLI: 1 })).toBe('trustedCLI')
+  })
+
   it('the spike\'s sample answer (README "Proposed JSON", launchd without argv0/script keys)', () => {
     const id = validatePeerAnswer(sample(), SENT)
     if (!id.verified) throw new Error(id.detail)

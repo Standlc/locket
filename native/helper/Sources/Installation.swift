@@ -53,6 +53,7 @@ enum Installation: Equatable {
     // MARK: release layout (§3)
 
     static func node(_ bundle: String) -> String { bundle + "/Contents/Helpers/node" }
+    static func cliEntry(_ bundle: String) -> String { bundle + "/Contents/Resources/cli/dist/cli/main.js" }
     static func agentEntry(_ bundle: String) -> String { bundle + "/Contents/Resources/cli/dist/agent/main.js" }
     static func appExecutable(_ bundle: String) -> String { bundle + "/Contents/MacOS/Locket" }
 

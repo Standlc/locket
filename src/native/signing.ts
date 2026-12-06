@@ -1,12 +1,13 @@
 /**
  * TEAM: the Apple Team ID the release is signed with (docs/electron-app.md §5). Committed as null; scripts/build-app.mjs
- * replaces this one constant in the compiled dist/native/signing.js inside the app bundle it stages (never in the
- * repository's src/ or dist/), from the signing identity. null means no release trust: findHelper finds no bundled
+ * stamps the team and PACKAGED in the staged bundle's dist/native/signing.js using the signing identity. null means no release trust: findHelper finds no bundled
  * helper (fail closed), and the helper built without TEAM refuses the release launcher check.
  *
  * Also the code requirement text both sides use, and the `/usr/bin/codesign` command that checks one.
  */
 export const SIGNING_TEAM: string | null = null
+/** Stamped in every staged CLI, including ad hoc builds. Independent of user environment and install path. */
+export const PACKAGED = false
 
 /** A Team ID: 10 uppercase alphanumerics. */
 export const TEAM_ID_RE = /^[A-Z0-9]{10}$/

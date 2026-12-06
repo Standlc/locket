@@ -323,7 +323,7 @@ describe('the start rules', () => {
     expect(decide('test', '/nonexistent', [node, r.entry]).kind).toBe('refuse')
   })
 
-  it('release: the bundle\'s own Node and agent entry, never a saved command', () => {
+  it('release: only the verified helper can launch the bundled agent', () => {
     const bundle = path.join(dir, 'Locket.app')
     const exe = path.join(bundle, 'Contents', 'MacOS', 'Locket')
     const node = path.join(bundle, 'Contents', 'Helpers', 'node')
@@ -334,7 +334,11 @@ describe('the start rules', () => {
     }
     expect(decideRelease(exe)).toEqual({ kind: 'refuse', why: 'the bundle has no agent to start' })
     fs.chmodSync(node, 0o755)
-    expect(decide('release', exe, ['/usr/bin/evil'])).toEqual({ kind: 'run', argv: [node, entry] })
+    const helper = path.join(bundle, 'Contents', 'Helpers', 'locket-helper')
+    fs.writeFileSync(helper, '', { mode: 0o755 })
+    expect(decide('release', exe, ['/usr/bin/evil']).kind).toBe('refuse')
+    expect(decideRelease(exe, 'ABCDE12345', () => false).kind).toBe('refuse')
+    expect(decideRelease(exe, 'ABCDE12345', () => true)).toEqual({ kind: 'run', argv: [helper, 'launch-agent'] })
     expect(decideRelease(path.join(dir, 'Other.app', 'Contents', 'MacOS', 'Locket')).kind).toBe('refuse')
     expect(decideRelease(null).kind).toBe('refuse')
     const r = devRepo()

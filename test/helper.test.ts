@@ -243,6 +243,14 @@ describe('panelForWire: the approval panel', () => {
     expect(p.maxMinutes).toBe(MAX_GRANT_MINUTES)
   })
 
+  it('sends full authorized run details or refuses to present the approval', () => {
+    const command = 'deploy ' + 'x'.repeat(8000) + ' staging'
+    const names = ['NAME_' + 'X'.repeat(100)]
+    expect(panelForWire({ ...APPROVAL, command, names })).toMatchObject({ command, names })
+    expect(panelForWire({ ...APPROVAL, command: 'x'.repeat(16_385) })).toMatch(/full run command/)
+    expect(panelForWire({ ...APPROVAL, names: Array.from({ length: 257 }, (_, i) => 'VAR_' + i) })).toMatch(/full run secret list/)
+  })
+
   it('strings cleaned and clipped: control and bidi characters, lone surrogates, lengths; lists deduplicated', () => {
     const p = panelForWire({
       ...APPROVAL,
@@ -264,7 +272,7 @@ describe('panelForWire: the approval panel', () => {
     expect(Array.from(p.command).length).toBeLessThanOrEqual(4096)
     expect(p.command).toContain('�')
     expect(p.chain).toEqual([{ name: 'zsh�No AI agent was detected', pid: 10, agent: false, root: false }, { name: '?', pid: 11, agent: false, root: false }])
-    const many = panelForWire({ ...APPROVAL, names: Array.from({ length: 300 }, (_, i) => `N${i}`), chain: Array.from({ length: 40 }, (_, i) => ({ name: 'p', pid: i + 2, agent: false, root: false })) }) as ApprovalPanel
+    const many = panelForWire({ ...APPROVAL, op: 'export', names: Array.from({ length: 300 }, (_, i) => `N${i}`), chain: Array.from({ length: 40 }, (_, i) => ({ name: 'p', pid: i + 2, agent: false, root: false })) }) as ApprovalPanel
     expect(many.names).toHaveLength(256)
     expect(many.chain).toHaveLength(32)
   })
@@ -733,7 +741,7 @@ describe('Helper × fake helper: se-agree with the approval panel', () => {
   it('reason and panel are made acceptable before sending (the fake enforces the helper\'s limits)', async () => {
     const h = fake()
     const e = await enrolledFake(h)
-    const messy: ApprovalPanel = { ...APPROVAL, command: `npm test \uD800 ${'y'.repeat(20_000)}`, env: '', names: ['A', '', 'B'], missing: [''], title: 'x'.repeat(300) }
+    const messy: ApprovalPanel = { ...APPROVAL, op: 'export', command: `npm test \uD800 ${'y'.repeat(20_000)}`, env: '', names: ['A', '', 'B'], missing: [''], title: 'x'.repeat(300) }
     shared(await h.seAgree({ ...agreeRequest(e, messy), reason: `unlock 2 secrets from api [staging] for ${'z'.repeat(300)}` }))
     const req = (await logEntries()).find(l => l.sub === 'se-agree')!.request!
     const reason = req['reason'] as string
