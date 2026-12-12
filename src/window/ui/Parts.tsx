@@ -22,7 +22,7 @@ export function Tip({ content, children }: { content: ReactNode; children: React
 }
 
 const focusableSelector = 'button, input, select, textarea, summary, a[href], [tabindex]'
-export function tabbable(root: HTMLElement): HTMLElement[] {
+function tabbable(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(focusableSelector)).filter(el => {
     if (el.tabIndex < 0 || el.matches(':disabled, [data-radix-focus-guard]') || el.closest('[hidden], [inert], [aria-hidden="true"]')) return false
     for (let p: HTMLElement | null = el; p !== null; p = p.parentElement) {
@@ -60,11 +60,6 @@ function handleDisclosureTab(event: KeyboardEvent<HTMLDivElement>): void {
     event.stopPropagation()
     ;(event.shiftKey ? last : first)?.focus({ preventScroll: true })
   }
-}
-
-export function NoticeBar({ notice, onClose }: { notice: Notice | null; onClose: () => void }): React.JSX.Element | null {
-  if (notice?.tone !== 'error') return null
-  return <ErrorToast notice={notice} onClose={onClose} />
 }
 
 function ErrorToast({ notice, onClose }: { notice: Notice; onClose: () => void }): React.JSX.Element {
@@ -147,10 +142,8 @@ function UpdateToast({ version, onInstall, onDismissUpdate }: UpdateToastProps):
 export function AppNotice({ updateVersion, onInstall, onDismissUpdate }: Omit<UpdateToastProps, 'version'> & { updateVersion: string | null }): React.JSX.Element | null {
   const { notice, onDismiss, activeDialog } = useContext(FeedbackContext)
   if (activeDialog !== null) return null
-  if (updateVersion !== null && notice?.tone !== 'error') {
-    return <UpdateToast version={updateVersion} onInstall={onInstall} onDismissUpdate={onDismissUpdate} />
-  }
-  return <NoticeBar notice={notice} onClose={onDismiss} />
+  if (notice !== null) return <ErrorToast notice={notice} onClose={onDismiss} />
+  return updateVersion === null ? null : <UpdateToast version={updateVersion} onInstall={onInstall} onDismissUpdate={onDismissUpdate} />
 }
 
 function DialogFeedback(): React.JSX.Element | null {
@@ -159,7 +152,7 @@ function DialogFeedback(): React.JSX.Element | null {
   // Opening a dialog shouldn't repeat a stale error from another action.
   const initialNotice = useRef(notice)
   useEffect(() => registerDialog(id), [id, registerDialog])
-  if (activeDialog !== id || notice === initialNotice.current || notice?.tone !== 'error') return null
+  if (activeDialog !== id || notice === initialNotice.current || notice === null) return null
   const [message, ...details] = notice.text.split('\n')
   return <Alert variant="destructive" className="ui-pr-10 ui-break-words" data-testid="notice">
     <CircleAlert className="ui-size-4" aria-hidden="true" />
@@ -197,12 +190,12 @@ export function ApprovalOverlay(): React.JSX.Element {
   )
 }
 
-export function Dialog({ title, description, headerAside, children, onClose, wide, onCloseFocusTarget, staticLayout, hideTitle, showClose = true }: { title: string; description?: ReactNode; headerAside?: ReactNode; children: ReactNode; onClose: () => void; wide?: boolean; onCloseFocusTarget?: () => HTMLElement | null; staticLayout?: boolean; hideTitle?: boolean; showClose?: boolean }): React.JSX.Element {
+export function Dialog({ title, description, headerAside, children, onClose, wide, onCloseFocusTarget, showClose = true }: { title: string; description?: ReactNode; headerAside?: ReactNode; children: ReactNode; onClose: () => void; wide?: boolean; onCloseFocusTarget?: () => HTMLElement | null; showClose?: boolean }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const returnFocus = useReturnFocus()
   return (
     <DialogRoot open onOpenChange={open => { if (!open) onClose() }}>
-      <DialogContent ref={ref} showClose={showClose} data-static-layout={staticLayout || undefined} className={wide ? 'ui-max-w-[540px]' : undefined} {...(description === undefined ? { 'aria-describedby': undefined } : {})}
+      <DialogContent ref={ref} showClose={showClose} className={wide ? 'ui-max-w-[540px]' : undefined} {...(description === undefined ? { 'aria-describedby': undefined } : {})}
         onCloseAutoFocus={event => {
           const target = onCloseFocusTarget?.()
           if (target?.isConnected && !target.matches(':disabled')) {
@@ -218,7 +211,7 @@ export function Dialog({ title, description, headerAside, children, onClose, wid
             ?? all.find(el => !el.hasAttribute('data-dialog-close')) ?? ref.current
           first?.focus({ preventScroll: true })
         }}>
-        <DialogHeader className={hideTitle ? 'sr-only' : !showClose ? 'ui-pr-0' : undefined}>
+        <DialogHeader className={showClose ? undefined : 'ui-pr-0'}>
           {headerAside ? <div className="dialog-title-row"><DialogTitle>{title}</DialogTitle>{headerAside}</div> : <DialogTitle>{title}</DialogTitle>}
           {description !== undefined && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
@@ -256,25 +249,21 @@ export function Confirm({ title, body, action, danger, onCancel, onConfirm }: {
   )
 }
 
-export interface MenuItem { label: string; danger?: boolean; onSelect: () => void }
+interface MenuItem { label: string; danger?: boolean; onSelect: () => void }
 
 /** Radix owns the trigger, positioning, roving focus, selection, outside dismissal, and keyboard navigation. */
 export function Menu({ items, trigger, open, onOpenChange, tooltip }: {
   items: MenuItem[]
   trigger: ReactElement
-  open?: boolean
-  onOpenChange?: (open: boolean) => void
-  tooltip?: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  tooltip: string
 }): React.JSX.Element {
   const triggerRef = useRef<HTMLButtonElement>(null)
   const tabTarget = useRef<HTMLElement | null>(null)
-  const [localOpen, setLocalOpen] = useState(false)
-  const isOpen = open ?? localOpen
-  const changeOpen = (next: boolean): void => { setLocalOpen(next); onOpenChange?.(next) }
   return (
-    <DropdownMenu open={isOpen} onOpenChange={changeOpen} modal={false}>
-      {tooltip ? <Tip content={tooltip}><DropdownMenuTrigger asChild ref={triggerRef}>{trigger}</DropdownMenuTrigger></Tip>
-        : <DropdownMenuTrigger asChild ref={triggerRef}>{trigger}</DropdownMenuTrigger>}
+    <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
+      <Tip content={tooltip}><DropdownMenuTrigger asChild ref={triggerRef}>{trigger}</DropdownMenuTrigger></Tip>
       <DropdownMenuContent align="end" sideOffset={4} collisionPadding={8} loop className="ui-min-w-[144px]"
         onCloseAutoFocus={event => {
           if (tabTarget.current !== null) {
@@ -294,7 +283,7 @@ export function Menu({ items, trigger, open, onOpenChange, tooltip }: {
           const from = all.indexOf(triggerRef.current!)
           tabTarget.current = all[from + (event.shiftKey ? -1 : 1)]
             ?? (boundary ? (event.shiftKey ? all.at(-1) : all[0]) : triggerRef.current) ?? null
-          changeOpen(false)
+          onOpenChange(false)
         }}>
         {items.map((item, index) => <Fragment key={item.label}>
           {item.danger && index > 0 && <DropdownMenuSeparator />}

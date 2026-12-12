@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { run, splitRunArgv } from '../src/cli/main.js'
-import { clock, count, table, timeLeft, truncate, when } from '../src/cli/format.js'
+import { clock, count, table, truncate, when } from '../src/cli/format.js'
 import { COMMAND_SUMMARY, HELP_FIRST_LINE, NO_GUI_MESSAGE, SSH_LINE } from '../src/cli/commands/window.js'
 import { parseDuration, tokenLines } from '../src/cli/commands/request.js'
 import { TOKEN_NEEDS_UNLOCK } from '../src/cli/unlock.js'
@@ -48,22 +48,19 @@ const NEW: ProjectSpec = {
 // format.ts
 
 describe('format', () => {
-  it('table pads columns, keeps the header first and trims trailing spaces; gap is configurable', () => {
+  it('table pads columns, keeps the header first and trims trailing spaces', () => {
     expect(table([['A', '●', '·'], ['LONGER_NAME', '·', '●']], { header: ['NAME', 'prod', 'staging'] }).split('\n')).toEqual([
       'NAME         prod  staging',
       'A            ●     ·',
       'LONGER_NAME  ·     ●',
     ])
-    expect(table([['a'], ['bb', 'c']], { indent: 2 })).toBe('  a\n  bb  c')
-    expect(table([['a', 'b']], { gap: 4 })).toBe('a    b')
+    expect(table([['a'], ['bb', 'c']])).toBe('a\nbb  c')
     expect(table([])).toBe('')
   })
-  it('clock, when (MMM D HH:MM when not today), timeLeft, count, truncate', () => {
+  it('clock, when (MMM D HH:MM when not today), count, truncate', () => {
     expect(clock(new Date(2026, 0, 1, 9, 7).getTime())).toBe('09:07')
     expect(when(NOW + 60_000, NOW)).toBe('14:23')
     expect(when(new Date(2026, 10, 11, 8, 5).getTime(), NOW)).toBe('Nov 11 08:05')
-    expect(timeLeft(NOW + 47 * 60_000, NOW)).toBe('47m left')
-    expect(timeLeft(NOW, NOW)).toBe('expired')
     expect(count(1, 'secret')).toBe('1 secret')
     expect(count(2, 'entry', 'entries')).toBe('2 entries')
     expect(truncate('abcdef', 4)).toBe('abc…')
@@ -646,7 +643,7 @@ describe('run', () => {
     expect(req.env).toBeUndefined()
     expect(req.token).toBeUndefined()
     expect(f.spawned).toHaveLength(1)
-    expect(f.spawned[0]?.injected).toEqual([{ name: 'DB_URL', kind: 'value', value: 'postgres://s' }])
+    expect(f.spawned[0]?.injected).toEqual([{ name: 'DB_URL', value: 'postgres://s' }])
     expect(f.spawned[0]?.opts).toMatchObject({
       project: { id: 'p-api', name: 'api' }, env: 'staging', environment: { name: 'staging', inject_as: 'APP_ENV' },
       quiet: false, missing: [{ name: 'X', has: ['prod'] }], mask: true, agent: null, outcome: 'prompt',

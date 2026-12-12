@@ -9,13 +9,13 @@
  *   callers:     verified human, verified AI agent (Claude Code), marker-only agent (Cursor), unverified, window host
  *
  * The rule, as the expectations below spell it (written from §9.1, not computed by the agent's code):
- *   - always allowed: status, shutdown, list, describe_dir, grants_list, grant_revoke, lock, a migrate dry run;
+ *   - always allowed: status, shutdown, list, describe_dir, grants_list, grant_revoke, lock;
  *   - run: covered by a run grant only for a grant-eligible requester (verified, no agent in the chain); a fresh
  *     approval may create a run grant for such a requester only; a run with a token is covered by that token only;
  *   - get / export: never covered, never a grant;
  *   - entry writes creating nothing: covered by a write grant for an eligible requester; may create one;
  *   - entry writes creating a project or an environment: never covered; may create a write grant;
- *   - project / scope / environment / settings changes, copy_value, migrate apply: never covered, never a grant;
+ *   - project / environment / settings changes, copy_value: never covered, never a grant;
  *     the agent lists only from an eligible requester;
  *   - token_request: never covered, always the token panel (its prerequisites in order);
  *   - passphrase / protector ops: `current` is the authentication; setup: vault_exists.
@@ -23,7 +23,7 @@
  * helper (the token panel) and send their probes from SSH (gui false) so no approval panel stands in for needs_unlock.
  * Extra blocks follow §18's list for `run`: every caller of the world (second worktree, tmux, Claude from npm, each
  * unverified reason) × run grant all / [DB_URL] / [DB_URL] after a rename into it, write grant, every token state,
- * passphrase right / wrong, Touch ID approve / deny / timeout; and the migration on a format-1 vault.
+ * passphrase right / wrong, Touch ID approve / deny / timeout.
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
 import fs from 'node:fs/promises'

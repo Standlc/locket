@@ -31,8 +31,6 @@ final class Approval {
     var push: (_ event: [String: Any]) -> Void = { _ in }
     private(set) var busy = false
     private(set) var yields = 0
-    private(set) var activations = 0
-    private(set) var sent: [String] = []
 
     init(link: AgentLink, presenter: Presenter, shield: ClickShield, live: Bool) {
         self.link = link
@@ -51,8 +49,6 @@ final class Approval {
             end()
             busy = false
         }
-        let type = request["type"] as? String ?? "?"
-        sent.append(type)
         let first = await link.send(request, timeout: AgentLink.approvalTimeoutSeconds)
         guard case .success(let need) = first else {
             if case .failure(let f) = first { return .failure(f) }
@@ -106,7 +102,6 @@ final class Approval {
         shield.active = false
         push(["event": "approval", "state": "done"])
         if live && !NSApp.isActive {
-            activations += 1
             if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         }
     }
@@ -135,7 +130,7 @@ final class Approval {
         "env_add": "Add an environment to",
         "env_update": "Change an environment of", "env_rename": "Rename an environment of",
         "env_remove": "Remove an environment from", "env_default": "Set the default environment of",
-        "copy_value": "Copy a value in", "settings_update": "Change the settings", "migrate": "Migrate the vault",
+        "copy_value": "Copy a value in", "settings_update": "Change the settings",
     ]
 
     /// The sheet's header, from the needs_unlock fields (as the terminal header of §13 step 3).

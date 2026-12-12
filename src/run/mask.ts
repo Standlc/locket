@@ -37,14 +37,8 @@
  *     by its label (as end() does): only the trailing bytes that complete nothing yet go out as they are.
  */
 import { isUtf8 } from 'node:buffer'
-import type { EntryKind } from '../types.js'
+import type { InjectedValue } from '../types.js'
 import { MASK_LINE_MIN_BYTES, MASK_IDLE_FLUSH_MAX_BYTES, MIN_MASK_BYTES } from '../types.js'
-
-export interface MaskSecret {
-  name: string
-  kind: EntryKind
-  value: Buffer
-}
 
 export interface MaskPattern {
   /** What to find (a copy of the value or of one of its encodings). Zeroed by the caller when the run ends. */
@@ -254,8 +248,7 @@ function wholeVariants(v: Buffer): Buffer[] {
 }
 
 /** Every candidate pattern of one entry, before the length filter and deduplication. */
-function candidates(secret: MaskSecret): Buffer[] {
-  const v = secret.value
+function candidates(v: Buffer): Buffer[] {
   if (v.length < MIN_MASK_BYTES) return []
   const out = wholeVariants(v)
   if (v.includes(0x0a)) out.push(...lineVariants(v))
@@ -266,10 +259,10 @@ function candidates(secret: MaskSecret): Buffer[] {
  * The patterns for a run's injected entries (module header). Fresh copies, sorted by bytes; one pattern per distinct
  * byte string, labelled with the first name in sort order among the entries that yield it.
  */
-export function maskPatterns(secrets: MaskSecret[]): MaskPattern[] {
+export function maskPatterns(secrets: InjectedValue[]): MaskPattern[] {
   const all: { bytes: Buffer; name: string }[] = []
   for (const s of secrets) {
-    for (const bytes of candidates(s)) {
+    for (const bytes of candidates(s.value)) {
       if (bytes.length >= MIN_MASK_BYTES) all.push({ bytes, name: s.name })
       else bytes.fill(0)
     }

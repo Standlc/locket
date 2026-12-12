@@ -160,7 +160,7 @@ export const ADMIN_WORDS: Readonly<Record<string, string>> = {
   env_add: 'Add an environment to',
   env_update: 'Change an environment of', env_rename: 'Rename an environment of',
   env_remove: 'Remove an environment from', env_default: 'Set the default environment of',
-  copy_value: 'Copy a value in', settings_update: 'Change the settings', migrate: 'Migrate the vault',
+  copy_value: 'Copy a value in', settings_update: 'Change the settings',
 }
 
 const plural = (n: number): string => (n === 1 ? '' : 's')

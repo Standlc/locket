@@ -11,9 +11,8 @@ import type {
   WindowResponse,
   WindowSessionState,
 } from '../../protocol.js'
-import type { EntryKind, ScopeRule, WindowSelection } from '../../types.js'
+import type { ScopeRule, WindowSelection } from '../../types.js'
 import type { Bridge } from './bridge.js'
-import { sameRule } from './format.js'
 import { parseImportFile } from '../../import-file.js'
 import { SecretsError } from '../../types.js'
 import { Sidebar } from './Sidebar.js'
@@ -47,18 +46,11 @@ export interface AppProps {
   now?: () => number
 }
 
-/** What a value save names: an existing project, or the draft created together with its first secret. */
-export interface SaveTarget {
-  projectId: string | null
-  env: string
-  createEnv: boolean
-}
-
 export interface Actions {
   reveal(projectId: string, env: string, name: string): Promise<{ value: string; hidesInSeconds: number } | null>
   copy(projectId: string, env: string, name: string): Promise<boolean | null>
   copyName(name: string): Promise<boolean>
-  saveValue(t: SaveTarget, entry: { name: string; kind: EntryKind; replace: boolean; value: string }): Promise<boolean>
+  saveValue(entry: { projectId: string | null; env: string; name: string; value: string }): Promise<boolean>
   editEntry(entry: Omit<Extract<BridgeCall, { call: 'edit_entry' }>, 'call'>): Promise<boolean>
   revealEditValue(projectId: string, env: string, name: string): Promise<string | null>
   chooseImportFile(projectId: string): Promise<{ name: string; entries: ImportEntry[] } | null>
@@ -69,7 +61,7 @@ export interface Actions {
 
 function errorNotice(r: Extract<BridgeReply, { ok: false }>): Notice | null {
   if ('cancelled' in r) return null
-  return { tone: 'error', text: r.error.message, hints: r.error.hints ?? [] }
+  return { text: r.error.message, hints: r.error.hints ?? [] }
 }
 
 function useLatest<T>(v: T): { readonly current: T } {
@@ -160,7 +152,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       setPendingSel(null)
       const sel = pendingSel
       if (sel.kind === 'create') {
-        const existing = projects.find(p => p.scopes.some(r => sameRule(r, sel.scope)))
+        const existing = projects.find(p => p.scopes.some(r => r.identity === sel.scope.identity))
         if (existing !== undefined) {
           setView({ kind: 'project', id: existing.id })
         } else {
@@ -328,21 +320,19 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       }
       return reply.ok
     },
-    async saveValue(t, entry) {
-      const project = t.projectId !== null
-        ? { id: t.projectId }
+    async saveValue({ projectId, env, name, value }) {
+      const project = projectId !== null
+        ? { id: projectId }
         : draft !== null ? { create: { name: draft.name, scopes: [draft.scope] } } : null
       if (project === null) return false
-      const call: BridgeCall = { call: 'set_value', project, env: t.env, name: entry.name, kind: entry.kind, replace: entry.replace, value: entry.value }
-      if (t.createEnv) call.createEnv = true
-      const r = await act(call)
+      const r = await act({ call: 'set_value', project, env, name, kind: 'value', replace: false, value })
       if (r === null || !r.ok) return false
       const res = r.response
       absorb(res)
       if (res?.type === 'project') {
         const id = res.project.id
-        setTabs(cur => ({ ...cur, [id]: t.env }))
-        if (t.projectId === null) {
+        setTabs(cur => ({ ...cur, [id]: env }))
+        if (projectId === null) {
           setDraft(null)
           select({ kind: 'project', id })
         }
@@ -382,7 +372,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       try {
         return { name: r.importFile.name, entries: parseImportFile(r.importFile.text, r.importFile.name) }
       } catch (error) {
-        setNotice({ tone: 'error', text: error instanceof SecretsError ? error.message : 'This file could not be imported.', hints: [] })
+        setNotice({ text: error instanceof SecretsError ? error.message : 'This file could not be imported.', hints: [] })
         return null
       } finally {
         r.importFile.text = ''

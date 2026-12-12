@@ -61,8 +61,6 @@ export interface RunOptions {
   project: ProjectLabel
   env: string
   environment: Environment
-  /** The directory the run was resolved from. The child inherits this process's cwd. */
-  cwd: string
   quiet?: boolean
   missing?: MissingEntry[]
   /** Masking on (default). `--no-mask` → false: both streams inherited. */

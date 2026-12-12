@@ -1,8 +1,7 @@
 /**
  * Vault format 2 (ARCHITECTURE §3): round trips, every invariant of §3 rejected, the settings limits of invariant 8,
  * AAD binding (a ciphertext moved to another entry, environment or project → tampered), the MAC over projects and
- * settings, re-encryption on environment rename and copy, backups and the migration's format-1 backup, and the
- * protectors (unchanged from v1).
+ * settings, re-encryption on environment rename and copy, backups and protectors.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs/promises'
@@ -16,7 +15,7 @@ import {
   writeVaultFile,
 } from '../src/vault/index.js'
 import {
-  IDENTITY_AAD, IDENTITY_AAD_V2, SCRYPT_TEST, computeMac, decryptValue, decryptWithAad, deriveSubkeys, ecdhSharedSecret,
+  IDENTITY_AAD_V2, SCRYPT_TEST, computeMac, decryptWithAad, deriveSubkeys, ecdhSharedSecret,
   entryAad, generateP256KeyPair, seWrap, verifyMac,
 } from '../src/crypto/index.js'
 import { requestSchema, settingsSchema } from '../src/schemas.js'
@@ -144,7 +143,7 @@ describe('Vault.create', () => {
     const sub = deriveSubkeys(key, vault.file.id)
     const priv = decryptWithAad(sub.enc, vault.file.identity.private_key, Buffer.from(IDENTITY_AAD_V2))
     expect(priv).toHaveLength(32)
-    expectSecretsError(() => decryptValue(sub.enc, vault.file.identity.private_key, IDENTITY_AAD), 'tampered')
+    expectSecretsError(() => decryptWithAad(sub.enc, vault.file.identity.private_key, Buffer.from('__identity__\0\0v1')), 'tampered')
     const pkcs8 = Buffer.concat([Buffer.from('302e020100300506032b656e04220420', 'hex'), priv])
     const spki = createPublicKey(createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' })).export({ type: 'spki', format: 'der' })
     expect(spki.subarray(-32).toString('base64')).toBe(vault.file.identity.public_key)
@@ -162,11 +161,9 @@ describe('Vault.create', () => {
 
 describe('readVaultFile', () => {
   it('ENOENT → no_vault with the pinned message and hint', async () => {
-    for (const read of [readVaultFile]) {
-      const err = await expectSecretsErrorAsync(read(vaultPath), 'no_vault')
-      expect(err.message).toBe('no vault; run `locket setup`')
-      expect(err.hints).toEqual(['locket setup'])
-    }
+    const err = await expectSecretsErrorAsync(readVaultFile(vaultPath), 'no_vault')
+    expect(err.message).toBe('no vault; run `locket setup`')
+    expect(err.hints).toEqual(['locket setup'])
   })
 
   it('garbage, non-vault JSON, extra keys and bad field types → io "not a vault file"', async () => {

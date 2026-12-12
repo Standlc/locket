@@ -87,23 +87,18 @@ function dedupeNames(names: string[]): string[] {
  */
 export function nameCandidates(rule: ScopeRule): string[] {
   const raw: string[] = []
-  switch (rule.kind) {
-    case 'repo': {
-      if (rule.identity.startsWith('dir:')) {
-        const common = rule.identity.slice('dir:'.length)
-        const repoDir = common.endsWith('/.git') ? common.slice(0, -'/.git'.length) : common.replace(/\.git$/i, '')
-        const { base, parent } = lastTwo(repoDir.length === 0 ? '/' : repoDir)
-        raw.push(base)
-        if (parent !== '') raw.push(`${parent}/${base}`)
-      } else {
-        const segs = rule.identity.split('/').filter(s => s.length > 0)
-        const c = segs[segs.length - 1] ?? rule.identity
-        raw.push(c)
-        if (segs.length >= 2) raw.push(`${segs[segs.length - 2]}/${c}`)
-        raw.push(rule.identity)
-      }
-      break
-    }
+  if (rule.identity.startsWith('dir:')) {
+    const common = rule.identity.slice('dir:'.length)
+    const repoDir = common.endsWith('/.git') ? common.slice(0, -'/.git'.length) : common.replace(/\.git$/i, '')
+    const { base, parent } = lastTwo(repoDir.length === 0 ? '/' : repoDir)
+    raw.push(base)
+    if (parent !== '') raw.push(`${parent}/${base}`)
+  } else {
+    const segs = rule.identity.split('/').filter(s => s.length > 0)
+    const c = segs[segs.length - 1] ?? rule.identity
+    raw.push(c)
+    if (segs.length >= 2) raw.push(`${segs[segs.length - 2]}/${c}`)
+    raw.push(rule.identity)
   }
   return dedupeNames(raw.map(sanitizeName))
 }
@@ -253,7 +248,7 @@ export function createSuggestion(projects: readonly ProjectLike[], ctx: ScopeCon
 export function resolvedView(projects: readonly ProjectLike[], ctx: ScopeContext): Resolved {
   const r = resolveProject(projects, ctx)
   switch (r.kind) {
-    case 'project': return { kind: 'project', projectId: r.project.id, rule: r.rule, create: createSuggestion(projects, ctx) }
+    case 'project': return { kind: 'project', projectId: r.project.id, rule: r.rule, create: null }
     case 'none': return { kind: 'none', create: createSuggestion(projects, ctx) }
     case 'ambiguous': return { kind: 'ambiguous', projectIds: r.projects.map(p => p.id) }
   }
@@ -271,10 +266,6 @@ function valueSummary(value: Entry['value']): Pick<EntrySummary, 'masking' | 'em
   const length = plaintextLength(value)
   if (length === 0) return { masking: 'too_short', empty: true }
   return { masking: length === null || length < MIN_MASK_BYTES ? 'too_short' : 'masked' }
-}
-
-export function entryMasking(entry: Pick<Entry, 'kind' | 'value'>): EntrySummary['masking'] {
-  return valueSummary(entry.value).masking
 }
 
 /** Metadata of one project for `list` and `project` responses: entries sorted by environment (project order), then name. */

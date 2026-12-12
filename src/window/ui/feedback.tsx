@@ -1,7 +1,6 @@
 import { createContext, useCallback, useState, type ReactNode } from 'react'
 
 export interface Notice {
-  tone: 'error' | 'warn' | 'info'
   text: string
   /** Pasteable commands (SecretsError hints): `cmd  # note`. */
   hints: string[]

@@ -2,23 +2,14 @@
 import type { GrantView, TokenView } from '../../protocol.js'
 import type { ScopeRule } from '../../types.js'
 
-/** The string form of a repository association. */
-export function ruleText(r: ScopeRule): string {
-  return `repo:${r.identity}`
-}
-
 /** Show local repository folders without internal identity prefixes or the Git metadata suffix. */
-export function repositoryLabel(identity: string): string {
+function repositoryLabel(identity: string): string {
   return identity.startsWith('dir:') ? identity.slice(4).replace(/\/\.git$/, '') : identity
 }
 
 /** The project’s fixed repository association, displayed in the header and navigation. */
 export function scopeSummary(scopes: readonly ScopeRule[]): string {
   return scopes.map(scope => repositoryLabel(scope.identity)).join(', ')
-}
-
-export function sameRule(a: ScopeRule, b: ScopeRule): boolean {
-  return ruleText(a) === ruleText(b)
 }
 
 export function plural(n: number, one: string, many = `${one}s`): string {
@@ -32,7 +23,7 @@ function two(n: number): string {
 }
 
 /** `HH:MM` today, else `MMM D HH:MM` (as the CLI prints times). */
-export function when(ms: number, now: number): string {
+function when(ms: number, now: number): string {
   const d = new Date(ms)
   const t = new Date(now)
   const hm = `${two(d.getHours())}:${two(d.getMinutes())}`

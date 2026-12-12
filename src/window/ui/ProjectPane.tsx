@@ -165,7 +165,7 @@ export function ProjectPane(props: {
           </button>
         ))}
       </div>
-        <Button ref={addEnvButton} type="button" variant="ghost" size="sm" className="tab-plus" aria-label="Add an environment" aria-haspopup="dialog" disabled={busy || nameProblem !== null}
+        <Button ref={addEnvButton} type="button" variant="ghost" className="tab-plus" aria-label="Add an environment" aria-haspopup="dialog" disabled={busy || nameProblem !== null}
           onClick={event => { event.currentTarget.focus(); pendingEnvFocus.current = null; setEnvDraft(''); setAddingEnv(true) }} data-testid="add-env"><Plus aria-hidden="true" /><span>Environment</span></Button>
       </div>
 
@@ -234,7 +234,7 @@ export function ProjectPane(props: {
             initialEnv={current} environments={envNames} entries={project.entries} busy={busy} blocked={nameProblem}
             onCancel={() => setAdding(false)}
             onSave={async (env, name, value) => {
-              const ok = await actions.saveValue({ projectId: project.id, env, createEnv: false }, { name, kind: 'value', value, replace: false })
+              const ok = await actions.saveValue({ projectId: project.id, env, name, value })
               if (ok) setAdding(false)
             }}
           />
@@ -311,8 +311,8 @@ function AddSecret(props: {
         </div>
       </fieldset>
       <div className="row-actions end">
-        <Button type="button" variant="ghost-muted" size="sm" disabled={props.busy} onClick={props.onCancel} data-testid="add-cancel">Cancel</Button>
-        <Button type="submit" size="sm" disabled={props.busy || !hasEnvironment || problem !== null || props.blocked !== null || valueProblem !== null} data-testid="add-enter-value">Save secret</Button>
+        <Button type="button" variant="ghost-muted" disabled={props.busy} onClick={props.onCancel} data-testid="add-cancel">Cancel</Button>
+        <Button type="submit" disabled={props.busy || !hasEnvironment || problem !== null || props.blocked !== null || valueProblem !== null} data-testid="add-enter-value">Save secret</Button>
       </div>
     </form>
   )

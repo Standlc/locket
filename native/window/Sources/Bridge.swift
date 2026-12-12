@@ -131,11 +131,11 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    func outcomeReply(_ o: Approval.Outcome, extra: [String: Any] = [:]) -> [String: Any] {
+    func outcomeReply(_ o: Approval.Outcome) -> [String: Any] {
         switch o {
         case .cancelled: return Self.cancelledReply
         case .failure(let f): return Self.errorReply(f.code, f.message, f.hints)
-        case .response(let res): return pageReply(.success(res), extra: extra)
+        case .response(let res): return pageReply(.success(res))
         }
     }
 

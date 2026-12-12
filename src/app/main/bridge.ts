@@ -356,11 +356,11 @@ export class Bridge implements BridgeApi {
     }
   }
 
-  private outcomeReply(o: Outcome, extra: Reply = {}): Reply {
+  private outcomeReply(o: Outcome): Reply {
     switch (o.kind) {
       case 'cancelled': return cancelledReply()
       case 'failure': return failureReply(o.failure)
-      case 'response': return this.pageReply({ ok: true, response: o.response }, extra)
+      case 'response': return this.pageReply({ ok: true, response: o.response })
     }
   }
 

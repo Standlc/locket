@@ -51,10 +51,10 @@ const lines = (): string[] => stripAnsi(stderr.join('')).split('\n').filter(l =>
 
 /** `node -e script args…`: inside the script, process.argv[1] is the first extra arg. */
 const nodeCmd = (script: string, ...args: string[]): string[] => [node, '-e', script, ...args]
-const value = (name: string, v: string): InjectedValue => ({ name, kind: 'value', value: Buffer.from(v) })
+const value = (name: string, v: string): InjectedValue => ({ name, value: Buffer.from(v) })
 /** Defaults: quiet, and both fds reported as terminals with no agent, so nothing is masked unless a test says so. */
 const opts = (over: Partial<RunOptions> = {}): RunOptions => ({
-  project: api, env: 'dev', environment: dev, cwd: tmp, quiet: true, stdio: { isatty: () => true }, ...over,
+  project: api, env: 'dev', environment: dev, quiet: true, stdio: { isatty: () => true }, ...over,
 })
 const isZeroed = (b: Buffer): boolean => b.every(x => x === 0)
 
@@ -226,7 +226,7 @@ describe('runWithSecrets: SIGINT in a real parent process', () => {
   const PARENT = `
     import { runWithSecrets } from ${JSON.stringify(SPAWN_URL)}
     const [child, ...rest] = process.argv.slice(2)
-    const code = await runWithSecrets([process.execPath, child, ...rest], [], { project: { id: 'p', name: 'api' }, env: 'dev', environment: { name: 'dev' }, cwd: process.cwd(), quiet: true })
+    const code = await runWithSecrets([process.execPath, child, ...rest], [], { project: { id: 'p', name: 'api' }, env: 'dev', environment: { name: 'dev' }, quiet: true })
     process.exit(code)
   `
   const CHILD = `

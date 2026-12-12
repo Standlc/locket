@@ -7,7 +7,7 @@
  * Checks before any prompt (ARCHITECTURE §13), from the `list` metadata:
  * - `add` in a git repo without a project of its own (`resolved.create`) sends `create.project: true` and no project
  *   ref, checks the environment against a new project's environments, and prints `created project NAME for this repo
- *   (RULE)` plus the warnings after success (the catch-all one when the catch-all used to load here). A missing
+ *   (REPOSITORY)` after success. A missing
  *   environment: on a TTY `"E" doesn't exist in PROJECT yet. Create it? [y/N]` (y → `create.env`), else the
  *   `unknown_env` error (exit 2).
  * - `add` refuses an existing entry, `edit` a missing one, before the value is read.

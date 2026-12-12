@@ -108,13 +108,6 @@ export type Request =
   | { type: 'window_session_end'; v: typeof PROTOCOL_VERSION; caller: CallerContext }
   /** Creates the vault (format 2, no projects); then, with a usable helper and caller.gui, enrols Touch ID. */
   | { type: 'setup'; v: typeof PROTOCOL_VERSION; caller: CallerContext; passphrase: string }
-  /**
-   * Format 1 → 2. `dryRun: true`: no authorization, responds the plan (metadata only). `dryRun: false`: fresh
-   * approval, `planDigest` must equal the digest of the plan recomputed now (else invalid_request), then backup,
-   * convert, save; every grant and token is revoked. `copyCatchAll` (default true: what 0.3 runs saw) copies the
-   * catch-all's names into every other project that lacks them. On a format-2 vault: `error invalid_request`
-   * "already format 2".
-   */
   /** Every project with its environments and entry metadata, plus how caller.cwd resolves. No authorization. */
   | ({ type: 'list' } & Base)
   /**

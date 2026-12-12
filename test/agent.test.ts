@@ -2,8 +2,8 @@
  * The agent core and socket server (ARCHITECTURE §4, §8-§11) without the native helper unless stated: identity capture
  * (exactly for IDENTIFIED_REQUESTS and `status` with `whoami`, before the mutex wait, never for `list`), the request
  * handling of §10 with its pinned messages, auto-creation (§5.3), grants by entry id, vault key lifetime and idle exit
- * (§9.6, with fake timers), describe_dir, get with deliver 'clipboard', settings_update and the agent lists, the
- * migration (§4), tampering and rollback, the socket server's lifecycle. Every home is checked after each test: no
+ * (§9.6, with fake timers), describe_dir, get with deliver 'clipboard', settings_update and the agent lists,
+ * tampering and rollback, the socket server's lifecycle. Every home is checked after each test: no
  * value, passphrase or token string in the agent log, the audit or the fake helper's log.
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'

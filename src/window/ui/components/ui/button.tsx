@@ -1,5 +1,4 @@
 import * as React from "react"
-import { Slot } from "@radix-ui/react-slot"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn, controlBase, controlFocus } from "@/lib/utils"
@@ -20,20 +19,15 @@ const buttonVariants = cva(
           `${outlineBase} ui-text-destructive hover:ui-bg-destructive/10 focus-visible:ui-border-destructive focus-visible:ui-ring-destructive/20`,
         "destructive-ghost":
           "ui-text-destructive hover:ui-bg-destructive/10 focus-visible:ui-border-destructive focus-visible:ui-ring-destructive/20",
-        "destructive-secondary":
-          "ui-bg-destructive/10 ui-text-destructive hover:ui-bg-destructive/20 focus-visible:ui-border-destructive focus-visible:ui-ring-destructive/20",
         outline:
           `${outlineBase} hover:ui-bg-[hsl(var(--ui-control-tint))] hover:ui-text-accent-foreground`,
         secondary:
           "ui-bg-[hsl(var(--ui-control-tint))] ui-text-secondary-foreground hover:ui-bg-foreground/10",
         ghost: ghostHover,
         "ghost-muted": `ui-text-muted-foreground ${ghostHover}`,
-        link: "ui-text-primary ui-underline-offset-4 hover:ui-underline",
       },
       size: {
         default: "",
-        sm: "",
-        lg: "",
         icon: "ui-w-6 ui-px-0",
       },
     },
@@ -46,22 +40,17 @@ const buttonVariants = cva(
 
 export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
-  asChild?: boolean
-}
+    VariantProps<typeof buttonVariants> {}
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
-    const Comp = asChild ? Slot : "button"
-    return (
-      <Comp
-        data-slot="button"
-        className={cn(buttonVariants({ variant, size, className }))}
-        ref={ref}
-        {...props}
-      />
-    )
-  }
+  ({ className, variant, size, ...props }, ref) => (
+    <button
+      data-slot="button"
+      className={cn(buttonVariants({ variant, size, className }))}
+      ref={ref}
+      {...props}
+    />
+  )
 )
 Button.displayName = "Button"
 

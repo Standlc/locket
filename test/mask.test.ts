@@ -1,8 +1,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { PassThrough } from 'node:stream'
-import { Masker, maskAll, maskPatterns, type MaskPattern, type MaskSecret } from '../src/run/mask.js'
+import { Masker, maskAll, maskPatterns, type MaskPattern } from '../src/run/mask.js'
 import { relayMasked } from '../src/run/spawn.js'
-import { MASK_LINE_MIN_BYTES, MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, MIN_MASK_BYTES } from '../src/types.js'
+import { type InjectedValue, MASK_LINE_MIN_BYTES, MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, MIN_MASK_BYTES } from '../src/types.js'
 
 // ---------------------------------------------------------------------------
 // Reference encoders, written independently of src/run/mask.ts (string based, from the platform's own encoders).
@@ -85,7 +85,7 @@ function streamed(patterns: MaskPattern[], chunks: Buffer[]): Buffer {
   return Buffer.concat(out)
 }
 
-const value = (name: string, v: string | Buffer): MaskSecret => ({ name, kind: 'value', value: Buffer.from(v) })
+const value = (name: string, v: string | Buffer): InjectedValue => ({ name, value: Buffer.from(v) })
 const masked = (patterns: MaskPattern[], s: string | Buffer): string => maskAll(patterns, Buffer.from(s)).toString('utf8')
 
 // ---------------------------------------------------------------------------
@@ -107,7 +107,7 @@ const PEM = [
 const SA_JSON = '{\n  "type": "service_account",\n  "private_key_id": "0123456789abcdef0123456789abcdef01234567",\n  "client_email": "ci@example-project.iam.gserviceaccount.com"\n}\n'
 const BINARY = Buffer.from(Array.from({ length: 48 }, (_, i) => (i * 167 + 13) & 0xff))   // not UTF-8 (0x80+ bytes in bad places)
 
-const SECRETS: MaskSecret[] = [
+const SECRETS: InjectedValue[] = [
   value('DB_URL', DB_URL), value('API_KEY', API_KEY), value('API_PREFIX', API_PREFIX), value('UNICODE', UNICODE),
   value('SHORT', SHORT), value('PEM', PEM), value('SA_JSON', SA_JSON), value('BLOB', BINARY),
 ]

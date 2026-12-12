@@ -1,10 +1,10 @@
 /**
  * projects.ts (ARCHITECTURE §5): name candidates and collisions, resolution specificity and ties, selectProject's
- * errors byte for byte, createSuggestion, broad rules and shadowing warnings, masking and summaries.
+ * errors byte for byte, project creation suggestions, masking and summaries.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
-  compareProjectNames, createSuggestion, deriveProjectName, entryMasking, findProject,
+  compareProjectNames, createSuggestion, deriveProjectName, findProject,
   firstFreeSuffix, isValidProjectName, nameCandidates, projectRuleFor, projectSummary, repoRule,
   resolveProject, resolvedView, ruleOwner, sameProjectName, selectProject,
 } from '../src/projects.js'
@@ -263,12 +263,19 @@ describe('summaries', () => {
     return e
   }
 
-  it('entryMasking from the ciphertext length: too_short under 8 bytes, masked from 8; legacy tags are ignored', () => {
-    expect(entryMasking(entry('prod', 'A', 3, 'file'))).toBe('too_short')
-    expect(entryMasking(entry('prod', 'A', 0))).toBe('too_short')
-    expect(entryMasking(entry('prod', 'A', 7))).toBe('too_short')
-    expect(entryMasking(entry('prod', 'A', 8))).toBe('masked')
-    expect(entryMasking({ kind: 'value', value: { nonce: 'AAAA', ct: 'AAAA', updated_at: ISO } })).toBe('too_short')
+  it('derives masking from the ciphertext length for current and legacy entries', () => {
+    const malformed = entry('prod', 'MALFORMED', 8)
+    malformed.value.ct = 'AAAA'
+    const project: Project = {
+      ...proj('api', repo(API.identity)), created_at: ISO, environments: [{ name: 'prod' }],
+      entries: [entry('prod', 'LEGACY', 3, 'file'), entry('prod', 'EMPTY', 0),
+        entry('prod', 'SHORT', 7), entry('prod', 'MASKED', 8), malformed],
+    }
+    const { entries } = projectSummary(project, ctx('/tmp'))
+    expect(entries.map(e => [e.name, e.masking])).toEqual([
+      ['EMPTY', 'too_short'], ['LEGACY', 'too_short'], ['MALFORMED', 'too_short'], ['MASKED', 'masked'], ['SHORT', 'too_short'],
+    ])
+    expect(entries[0]?.empty).toBe(true)
   })
 
   it('projectSummary: entries by environment (project order) then name, metadata only, matchesCaller', () => {

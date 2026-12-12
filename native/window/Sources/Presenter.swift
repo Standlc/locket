@@ -121,9 +121,7 @@ final class CannedPresenter: Presenter {
     var importFile: String?
     var beforeImportChoice: (() -> Void)?
     private(set) var importDirectories: [String?] = []
-    private(set) var calls: [String] = []
     private(set) var asks: [PassphraseAsk] = []
-    private(set) var grantItems: [String] = []
     private var passphraseIndex = 0
 
     private func snap(_ view: NSView, _ name: String) {
@@ -134,10 +132,8 @@ final class CannedPresenter: Presenter {
     }
 
     func askPassphrase(_ ask: PassphraseAsk) async -> PassphraseAnswer? {
-        calls.append("passphrase")
         asks.append(ask)
         let s = PassphraseSheet(ask)
-        grantItems = s.durations.itemTitles
         let answer = passphrases[min(passphraseIndex, passphrases.count - 1)]
         passphraseIndex += 1
         guard let answer else { return nil }
@@ -156,7 +152,6 @@ final class CannedPresenter: Presenter {
     }
 
     func askNewPassphrase() async -> String? {
-        calls.append("setup")
         let s = SetupSheet()
         guard let p = newPassphrase else { return nil }
         s.first.stringValue = p
@@ -168,12 +163,10 @@ final class CannedPresenter: Presenter {
     }
 
     func chooseFolder() async -> String? {
-        calls.append("folder")
-        return folder
+        folder
     }
 
     func chooseImportFile(directory: String?) async -> String? {
-        calls.append("import_file")
         importDirectories.append(directory)
         beforeImportChoice?()
         return importFile

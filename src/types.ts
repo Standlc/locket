@@ -250,7 +250,6 @@ export interface MissingEntry {
 /** A decrypted value on its way to a child process. */
 export interface InjectedValue {
   name: string
-  kind: EntryKind
   value: Buffer
 }
 

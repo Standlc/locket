@@ -130,14 +130,14 @@ export interface EnvChoice {
  * The environment of a command (ARCHITECTURE §6 and §13): `explicit` must exist in the target, else, for a write that
  * may create it (`create`) on a TTY, `"E" doesn't exist in PROJECT yet. Create it? [y/N]` (y → createEnv, n →
  * `cancelled`); without a TTY (or for other commands) the `unknown_env` error. Without `explicit`: the default, else
- * `no_env` with the one-off hint (`onceHint`, or the run form for `command`). For a project that does not exist yet
+ * `no_env` with the one-off hint from `onceHint` when supplied. For a project that does not exist yet
  * the `locket env ls` hint is dropped (it would list another project).
  */
 export async function chooseEnv(
   deps: CliDeps, t: Target, explicit: string | undefined,
-  opts: { create?: boolean; onceHint?: (env: string) => string; command?: string[] } = {},
+  opts: { create?: boolean; onceHint?: (env: string) => string } = {},
 ): Promise<EnvChoice> {
-  const sel = { projectFlag: t.flag, ...(opts.onceHint !== undefined ? { onceHint: opts.onceHint } : {}), ...(opts.command !== undefined ? { command: opts.command } : {}) }
+  const sel = { projectFlag: t.flag, onceHint: opts.onceHint }
   if (explicit !== undefined && !t.holder.environments.some(e => e.name === explicit)) {
     if (opts.create === true && isValidEnvName(explicit) && deps.hasTty()) {
       if (await deps.confirm(`${JSON.stringify(explicit)} doesn't exist in ${t.name} yet. Create it?`, false)) return { env: explicit, createEnv: true }

@@ -23,7 +23,7 @@ export const SHEET_PAGES = ['sheet', 'token', 'run']
 export class BuildError extends Error {}
 
 /** Every <script> must load `script` and be empty; no inline handlers, no <style>, no other URL. */
-export function checkHtml(html, script, name) {
+function checkHtml(html, script, name) {
   for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
     if (!new RegExp(`\\bsrc="${script.replace('.', '\\.')}"`).test(m[1]) || m[2].trim() !== '') throw new BuildError(`${name} has an inline script`)
   }
@@ -50,7 +50,7 @@ function noEval(file) {
 }
 
 /** esbuild options for one page script. */
-export function pageScriptOptions({ entry, outfile, target, mode }) {
+function pageScriptOptions({ entry, outfile, target, mode }) {
   return {
     logLevel: 'warning', legalComments: 'none', charset: 'utf8', target,
     entryPoints: [entry],
@@ -89,7 +89,7 @@ export async function buildCss({ out, browsers, sheets }) {
 }
 
 /** Bundle each standalone sheet's renderer. */
-export async function buildSheetScript({ out, target, mode }) {
+async function buildSheetScript({ out, target, mode }) {
   for (const name of SHEET_PAGES) {
     const outfile = path.join(out, name + '.js')
     const r = await esbuild.build(pageScriptOptions({ entry: path.join(SHEETS, name + '.tsx'), outfile, target, mode }))
@@ -121,5 +121,4 @@ export async function buildUi({ out, target, browsers, sheets = false, mode = 'r
       fs.writeFileSync(path.join(out, name + '.html'), html)
     }
   }
-  return { files: fs.readdirSync(out).sort() }
 }

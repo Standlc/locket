@@ -63,8 +63,6 @@ export interface Prompter {
 export interface SendOptions {
   /** Default: ttyPrompter() for this request (the /dev/tty prompts). */
   prompter?: Prompter
-  /** Passed by `run -q`; changes nothing here: the header and the remembered line are always printed. */
-  quiet?: boolean
   /** false: send() does not print the remembered line and the warnings; the command calls reportOutcome(). */
   report?: boolean
   /** Extra (tests): terminal for the default prompter. Default: /dev/tty, one open per prompt. */

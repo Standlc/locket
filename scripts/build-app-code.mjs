@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as esbuild from 'esbuild'
-import { buildUi, buildSheetScript, buildCss, BuildError, ROOT, SHEETS, SHEET_PAGES } from './lib/build-ui.mjs'
+import { buildUi, buildCss, BuildError, ROOT, SHEETS, SHEET_PAGES } from './lib/build-ui.mjs'
 
 const APP = path.join(ROOT, 'src', 'app')
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
@@ -175,9 +175,6 @@ export async function watchAppCode({ mode, out, onMain, onReload, onError = e =>
   await Promise.all([main.watch(), pre.watch(), sheets.watch()])
   return { async dispose() { await Promise.all([main.dispose(), pre.dispose(), sheets.dispose()]) } }
 }
-
-// Kept for scripts that rebuild only the sheet script.
-export { buildSheetScript }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2)

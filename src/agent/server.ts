@@ -1585,7 +1585,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     name: string
     /** ` --project NAME` when the request named its project. */
     flag: string
-    warnings: string[]
   }
 
   function newHolder(name: string): EnvironmentHolder {
@@ -1601,7 +1600,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const sctx = sctxOf(st)
     if (req.project !== undefined) {
       const project = findProject(file.projects, req.project)
-      return { project, create: null, holder: project, name: project.name, flag: projectFlag(project.name), warnings: [] }
+      return { project, create: null, holder: project, name: project.name, flag: projectFlag(project.name) }
     }
     const cp = req.create?.project
     if (cp !== undefined && cp !== true) {
@@ -1613,14 +1612,14 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
         throw new SecretsError('exists', `project ${clash.name} already exists`, ['locket project ls'])
       }
       const scopes = checkNewScopes(cp.scopes, file, sctx)
-      return { project: null, create: { name, scopes }, holder: newHolder(name), name, flag: projectFlag(name), warnings: [] }
+      return { project: null, create: { name, scopes }, holder: newHolder(name), name, flag: projectFlag(name) }
     }
     if (cp === true && sctx.repo !== null) {
       const r = resolveProject(file.projects, sctx)
       if (r.kind === 'none') {
         const rule = repoRule(sctx.repo)
         const name = deriveProjectName(rule, file.projects.map(x => x.name))
-        return { project: null, create: { name, scopes: [rule] }, holder: newHolder(name), name, flag: '', warnings: [] }
+        return { project: null, create: { name, scopes: [rule] }, holder: newHolder(name), name, flag: '' }
       }
       if (req.auth !== undefined && r.kind === 'project') {
         // The approval named a creation that no longer applies (§5.3).
@@ -1628,32 +1627,29 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       }
     }
     const project = selectProject(file.projects, sctx)
-    return { project, create: null, holder: project, name: project.name, flag: '', warnings: [] }
+    return { project, create: null, holder: project, name: project.name, flag: '' }
   }
 
-  /** New projects have one fixed repository association. Legacy rules remain readable in existing vaults. */
+  /** New projects have one fixed repository association. */
   function checkNewScopes(scopes: ScopeRule[], file: VaultFile, sctx: ScopeContext): ScopeRule[] {
     if (!Array.isArray(scopes) || scopes.length !== 1 || scopes[0]?.kind !== 'repo') {
       throw new SecretsError('invalid_request', 'a project must be associated with exactly one repository')
     }
-    const out: ScopeRule[] = []
-    for (const r of scopes) {
-      // A repository saved before its origin was added may use its local common directory. Both aliases
-      // identify the same caller repository, so adding its current remote identity cannot create a duplicate.
-      const owner = ruleOwner(file.projects, r) ?? (matchesScope(r, sctx)
-        ? file.projects.find(p => p.scopes.some(existing => matchesScope(existing, sctx))) ?? null
-        : null)
-      if (owner !== null) throw new SecretsError('exists', `this repository already belongs to project ${owner.name}`, ['locket project ls'])
-      out.push(r)
-    }
-    return out
+    const rule = scopes[0]
+    // A repository saved before its origin was added may use its local common directory. Both aliases
+    // identify the same caller repository, so adding its current remote identity cannot create a duplicate.
+    const owner = ruleOwner(file.projects, rule) ?? (matchesScope(rule, sctx)
+      ? file.projects.find(p => p.scopes.some(existing => matchesScope(existing, sctx))) ?? null
+      : null)
+    if (owner !== null) throw new SecretsError('exists', `this repository already belongs to project ${owner.name}`, ['locket project ls'])
+    return [rule]
   }
 
   function creationDetail(t: WriteTarget, createdEnv: string | null): string[] {
     const parts: string[] = []
     if (t.create !== null) parts.push(`creates project ${t.create.name} (${t.create.scopes.map(ruleText).join(', ')})`)
     if (createdEnv !== null) parts.push(`creates environment ${createdEnv}`)
-    return [...parts, ...t.warnings]
+    return parts
   }
 
   /** The environment of an entry write: an existing one (§6), or a missing explicit one with `create.env`. */
@@ -2096,7 +2092,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
         type: 'project', project: summaryOf(v, project.id, st), created: { project: t.create !== null, env: createEnv },
       }
       if (grant !== undefined) out.grant = grantView(grant, label(project))
-      if (t.warnings.length > 0) out.warnings = [...t.warnings]
       return out
     } finally {
       zero(value)
@@ -2149,7 +2144,6 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
         imported: { created, updated },
       }
       if (grant !== undefined) out.grant = grantView(grant, label(project))
-      if (t.warnings.length > 0) out.warnings = [...t.warnings]
       return out
     } finally {
       for (const item of plan) zero(item.value)
@@ -2315,8 +2309,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     let createdId = ''
     const v = await adminWrite(req, st, { project: { id: null, name: req.name }, env: null, names: [], detail, title: `Change ${req.name}` },
       vv => { createdId = vv.addProject(req.name, scopes).id })
-    const out: Extract<Response, { type: 'project' }> = { type: 'project', project: summaryOf(v, createdId, st) }
-    return out
+    return { type: 'project', project: summaryOf(v, createdId, st) }
   }
 
   async function opProjectRename(req: Req<'project_rename'>, st: ReqState): Promise<Response> {
@@ -2384,11 +2377,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     v.addEnvironment(project.id, injectAs !== undefined ? { name: req.name, inject_as: injectAs } : { name: req.name })
     await persist(v)
     await record(st, 'env_add', 'prompt', { detail })
-    const out: Extract<Response, { type: 'project' }> = {
-      type: 'project', project: summaryOf(v, project.id, st), created: { project: t.create !== null, env: true },
-    }
-    if (t.warnings.length > 0) out.warnings = [...t.warnings]
-    return out
+    return { type: 'project', project: summaryOf(v, project.id, st), created: { project: t.create !== null, env: true } }
   }
 
   async function opEnvUpdate(req: Req<'env_update'>, st: ReqState): Promise<Response> {

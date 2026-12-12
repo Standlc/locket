@@ -21,7 +21,6 @@ import { ignoreInspectorSignal, requirePackagedNodeArgs, watchInspector } from '
 import { PACKAGED } from '../native/signing.js'
 import { nativePartsDisabled } from '../bundle.js'
 import fs from 'node:fs'
-import fsp from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { Command, CommanderError } from 'commander'
@@ -97,7 +96,6 @@ export interface CliDeps {
   agentCommand: () => string[]
   /** The vault file's plaintext header without the agent (agent status, doctor, log): format and protectors. */
   readVaultFile: (p: string) => Promise<VaultFile>
-  readdir: (p: string) => Promise<string[]>
 }
 
 /** Thrown by `deps.exit` so `run()` can return the code. */
@@ -167,7 +165,6 @@ function defaultDeps(tail: string[] | null): CliDeps {
     launchWindow,
     agentCommand,
     readVaultFile,
-    readdir: p => fsp.readdir(p),
   }
 }
 

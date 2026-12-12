@@ -3,14 +3,10 @@
 export interface TableOptions {
   /** Column titles, printed as the first row. */
   header?: string[]
-  /** Spaces before every line. */
-  indent?: number
-  /** Spaces between columns (default 2). */
-  gap?: number
 }
 
 /**
- * Pad every column to its widest cell (header included), join cells with `gap` spaces (2), strip trailing spaces,
+ * Pad every column to its widest cell (header included), join cells with two spaces, strip trailing spaces,
  * and join lines with "\n" (no trailing newline). Cell widths are counted in code points, so ● · and other BMP
  * symbols line up; ANSI colour sequences do not count.
  */
@@ -20,8 +16,6 @@ export function table(rows: string[][], opts: TableOptions = {}): string {
   const columns = Math.max(...all.map(r => r.length))
   const widths: number[] = []
   for (let c = 0; c < columns; c++) widths.push(Math.max(0, ...all.map(r => width(r[c] ?? ''))))
-  const indent = ' '.repeat(Math.max(0, opts.indent ?? 0))
-  const gap = ' '.repeat(Math.max(1, opts.gap ?? 2))
   return all
     .map(r => {
       const cells: string[] = []
@@ -29,7 +23,7 @@ export function table(rows: string[][], opts: TableOptions = {}): string {
         const cell = r[c] ?? ''
         cells.push(c === columns - 1 ? cell : cell + ' '.repeat((widths[c] ?? 0) - width(cell)))
       }
-      return (indent + cells.join(gap)).replace(/\s+$/, '')
+      return cells.join('  ').trimEnd()
     })
     .join('\n')
 }
@@ -66,17 +60,6 @@ export function when(epochMs: number, now: number): string {
   const d = new Date(epochMs)
   if (sameDay(d, new Date(now))) return clock(epochMs)
   return `${MONTHS[d.getMonth()]} ${d.getDate()} ${clock(epochMs)}`
-}
-
-/** "47m left" / "11h 2m left" / "expired". Minutes are rounded up so "1m left" is the smallest live value. */
-export function timeLeft(expiresAt: number, now: number): string {
-  const ms = expiresAt - now
-  if (ms <= 0) return 'expired'
-  const minutes = Math.ceil(ms / 60_000)
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  if (h === 0) return `${m}m left`
-  return m === 0 ? `${h}h left` : `${h}h ${m}m left`
 }
 
 /** "1 secret" / "3 secrets". */

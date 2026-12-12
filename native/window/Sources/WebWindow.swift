@@ -5,13 +5,10 @@ import WebKit
 /// cancels `contextmenu`; this is the backstop.
 @MainActor
 final class HardenedWebView: WKWebView {
-    private(set) var menusStripped = 0
-
     static func strip(_ menu: NSMenu) { menu.removeAllItems() }
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         Self.strip(menu)
-        menusStripped += 1
         super.willOpenMenu(menu, with: event)
     }
 }
@@ -21,12 +18,11 @@ final class HardenedWebView: WKWebView {
 @MainActor
 final class ClickShield: NSView {
     var active = false
-    private(set) var swallowed = 0
 
     override func hitTest(_ point: NSPoint) -> NSView? { active ? self : nil }
-    override func mouseDown(with event: NSEvent) { swallowed += 1 }
-    override func rightMouseDown(with event: NSEvent) { swallowed += 1 }
-    override func otherMouseDown(with event: NSEvent) { swallowed += 1 }
+    override func mouseDown(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
+    override func otherMouseDown(with event: NSEvent) {}
     override func scrollWheel(with event: NSEvent) {}
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
 }
@@ -218,16 +214,6 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDel
 
     func js(_ body: String, _ args: [String: Any] = [:]) async throws -> Any? {
         try await webView.callAsyncJavaScript(body, arguments: args, in: nil, contentWorld: .page)
-    }
-
-    /// Polls a JS boolean expression (React renders asynchronously).
-    func waitFor(_ expression: String, _ args: [String: Any] = [:], timeout: TimeInterval = 5) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if let v = try? await js("return !!(\(expression))", args) as? Bool, v { return true }
-            try? await Task.sleep(nanoseconds: 50_000_000)
-        }
-        return false
     }
 
     /// WKWebView.takeSnapshot works on a window that was never ordered on screen.
