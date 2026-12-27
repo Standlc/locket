@@ -300,6 +300,17 @@ seconds after its last request while nothing is live. A tmux session last attach
 - **Approve prompts you expect.** The packaged Swift helper verifies the bundled daemon and signed app before
   showing a panel. Other software running as you can still present a lookalike prompt. Writable checkout files
   and native debugger access also affect which code you can trust.
+- **Rollback is caught only while the daemon runs.** The daemon refuses an older copy of the vault file, but it
+  remembers the newest one only in memory. The daemon exits on its own after 30 minutes without a request while no
+  grant, token or app edit session is live, or after two seconds if it was started over SSH.
+  `locket settings --idle-minutes` changes the 30 minutes. The daemon also exits on `locket agent stop`, when the app
+  installs an update, and when you log out or restart the Mac. After it exits, software running as you can put back
+  an older copy, such as one from `backups/`, and Locket accepts it without a warning. Deleted secrets, old values and
+  older settings come back. So does an old passphrase or Touch ID key if the copy predates the change. Such software
+  need not wait: it can stop the daemon at any time without approval, with `locket agent stop` or a signal. A running
+  daemon also has nothing to compare against until it first unlocks the vault. So this check catches a file replaced
+  while a daemon that has unlocked the vault is running. It does not stop software running as you from rolling the
+  vault back.
 - **Vault metadata is visible on disk.** Anyone able to read the vault file can see names, value lengths, and
   project metadata. Secret values are encrypted. Revealing a value displays it on screen, where it may be captured.
 

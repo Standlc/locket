@@ -41,10 +41,14 @@
  * watcher (one watch per distinct root). The idle timer never closes the agent while any authorization is live.
  *
  * Request handling (§10, §11): strictly serialized (FIFO mutex). Before each request the vault file is stat'ed and
- * re-read when it changed; K re-verified; a lower revision → tampered; any tampered → zero K, revoke everything. A
- * failed save or an op that throws after authorization reverts to the file on disk. A client that goes away aborts
- * its request (queued: skipped, except lock/grant_revoke/shutdown; a panel: killed; checked again before K is
- * adopted, before decrypting or writing, before a grant or token is created).
+ * re-read when it changed; K re-verified; a lower revision → tampered (the highest revision verified with K is kept
+ * in memory only: a rollback before the first unlock or across an agent restart is not detected, README "Limits");
+ * any tampered → zero K, revoke everything. A failed save or an op that throws after authorization reverts to the
+ * file on disk. A client that goes away aborts its request (queued: skipped, except lock/grant_revoke/shutdown; a
+ * panel: killed; checked again before K is adopted, before decrypting or writing, before a grant or token is created).
+ *
+ * A new passphrase (setup, passphrase_change) needs MIN_PASSPHRASE_CHARS code points of its NFC form; a passphrase
+ * that unlocks is never measured.
  *
  * Nothing logs, throws, audits or answers a value, a passphrase or a token string (except the `token` response that
  * issues it, once). The agent log has one line per request (`ts type outcome [code]`).
@@ -67,8 +71,8 @@ import type {
   TokenPanel, VaultFile,
 } from '../types.js'
 import {
-  DEFAULT_SETTINGS, MAX_GRANT_MINUTES, MAX_TOKEN_MINUTES, MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX,
-  SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV,
+  DEFAULT_SETTINGS, MAX_GRANT_MINUTES, MAX_TOKEN_MINUTES, MAX_VALUE_BYTES, MIN_PASSPHRASE_CHARS, NAME_RE,
+  RESERVED_NAME_PREFIX, SEEDED_ENVIRONMENTS, SecretsError, TOKEN_ENV, passphraseChars,
 } from '../types.js'
 import { PACKAGED } from '../native/signing.js'
 import { requestSchema } from '../schemas.js'
@@ -1672,9 +1676,22 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
 
   // ---- operations ----
 
+  /**
+   * A new passphrase protector (setup, passphrase_change), before any key work: at least MIN_PASSPHRASE_CHARS code
+   * points of its NFC form, the CLI's own count (the app's grapheme count is stricter). Never applied to a passphrase
+   * that unlocks (`auth`, `current`): a vault made before this check keeps opening with a shorter one. What is hashed
+   * is unchanged: the string as the client sent it (both clients send NFC).
+   */
+  function checkNewPassphrase(passphrase: string, what: 'passphrase' | 'new passphrase'): void {
+    if (passphrase.length === 0) throw new SecretsError('invalid_request', `${what} must not be empty`)
+    if (passphraseChars(passphrase) < MIN_PASSPHRASE_CHARS) {
+      throw new SecretsError('invalid_request', `${what} must be at least ${MIN_PASSPHRASE_CHARS} characters`)
+    }
+  }
+
   async function opSetup(req: Req<'setup'>, st: ReqState): Promise<Response> {
     if (vaultExists) throw vaultExistsError()
-    if (req.passphrase.length === 0) throw new SecretsError('invalid_request', 'passphrase must not be empty')
+    checkNewPassphrase(req.passphrase, 'passphrase')
     const pw = Buffer.from(req.passphrase, 'utf8')
     let created: { vault: Vault; key: Buffer }
     try {
@@ -1815,7 +1832,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
 
   async function opPassphraseChange(req: Req<'passphrase_change'>, st: ReqState): Promise<Response> {
     const v = requireVault()
-    if (req.next.length === 0) throw new SecretsError('invalid_request', 'new passphrase must not be empty')
+    checkNewPassphrase(req.next, 'new passphrase')
     const k = await currentKey(req.current)
     const next = Buffer.from(req.next, 'utf8')
     try {

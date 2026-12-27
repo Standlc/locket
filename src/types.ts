@@ -38,6 +38,17 @@ export const RESERVED_ENV_NAMES: readonly string[] = ['all']
 export const PROJECT_NAME_RE = /^(?=.{1,100}$)[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$/
 
 export const MAX_VALUE_BYTES = 1024 * 1024
+/**
+ * A new passphrase (setup, passphrase change) has at least this many characters. The agent enforces it; the CLI checks
+ * it first with the same count (passphraseChars); the app's sheets count grapheme clusters (MIN_NEW_PASSPHRASE in
+ * app/sheets/model.ts), which is never more than the code points, so whatever a client accepts the agent accepts.
+ * Unlocking with an existing passphrase never applies it.
+ */
+export const MIN_PASSPHRASE_CHARS = 8
+/** The length of a passphrase as the minimum counts it: code points of its NFC form (not UTF-16 units, not bytes). */
+export function passphraseChars(passphrase: string): number {
+  return Array.from(passphrase.normalize('NFC')).length
+}
 /** Upper bound for a user grant, in minutes (12 hours). The approval panel's Custom… is 1..this. */
 export const MAX_GRANT_MINUTES = 720
 /** `until-lock` grants also end after this long (a missed lock notification must not leave them forever). */

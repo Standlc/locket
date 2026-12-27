@@ -240,6 +240,20 @@ describe('setup', () => {
     ].join('\n'))
   })
 
+  it('a passphrase under 8 characters (code points after NFC, the agent\'s count) is asked again and never sent', async () => {
+    const status = { ...STATUS, vaultExists: false, vaultFormat: null }
+    const respond = (): Response => ({ type: 'setup', touch_id: 'unavailable', detail: 'helper disabled' })
+    const short = fake({ status, respond, vaultFile, secret: 'cafe\u0301abc' })   // 8 code points typed, 7 after NFC
+    expect(await short.run(['setup'])).toBe(2)
+    expect(short.prompts).toEqual(['New passphrase', 'New passphrase', 'New passphrase'])
+    expect(stderr().match(/passphrase must be at least 8 characters/g)).toHaveLength(3)
+    expect(short.requests).toEqual([])
+    resetOutput()
+    const ok = fake({ status, respond, vaultFile, secret: 'cafe\u0301abcd' })
+    expect(await ok.run(['setup'])).toBe(0)
+    expect((ok.requests[0] as Extract<Request, { type: 'setup' }>).passphrase).toBe('caf\u00e9abcd')
+  })
+
   it('enrolled: the passphrase is for recovery and SSH only', async () => {
     const f = fake({ status: { ...STATUS, vaultExists: false }, respond: () => ({ type: 'setup', touch_id: 'enrolled' }), vaultFile })
     expect(await f.run(['setup'])).toBe(0)
