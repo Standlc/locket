@@ -361,9 +361,16 @@ Developer ID Application identity and `LOCKET_NOTARY_PROFILE` to the notarytool 
 then run `npm run build:app -- --arch arm64` from a clean checkout for Apple silicon.
 Use `--arch both` for a release that also ships an Intel build.
 
+The build checks the Electron download against the checksum in the `electron` package that
+`package-lock.json` pins. It also hashes the copy it packages and compares that hash with the pin.
+A download that does not match stops the build, even from a mirror set with `ELECTRON_MIRROR`.
+The build stops before building anything if `ELECTRON_CUSTOM_VERSION`, `ELECTRON_CUSTOM_DIR`,
+`ELECTRON_CUSTOM_FILENAME` or `ELECTRON_NIGHTLY_MIRROR` is set. This includes their `npm_config_`
+and `npm_package_config_` forms, which npm sets from `.npmrc` and `package.json`.
+
 The build creates a temporary Python environment for the DMG installer tools and installs their
-pinned dependencies. It verifies the app inside both the DMG and the update ZIP, then records
-the archive checksums in `.tmp-dist/app-release/<arch>/build-info.json`.
+pinned dependencies. It verifies the app inside both the DMG and the update ZIP. It then records
+the archive checksums and the update feed in `.tmp-dist/app-release/<arch>/build-info.json`.
 
 Use a stable release tag matching `package.json`, such as `v1.2.3` or `1.2.3`. Attach the DMG and
 update ZIP for each architecture you built from `.tmp-dist/app-release/` and publish the
@@ -378,7 +385,9 @@ Electron’s update service uses the `-darwin-` and architecture markers to sele
 Keep the generated archive names when uploading. [Electron update asset naming](https://github.com/electron/update.electronjs.org#macos-assets)
 
 For distributions that supply a Squirrel.Mac feed, pass `--update-feed URL` when building the app.
-That build checks the configured feed for its updates.
+That build checks the configured feed for its updates. Setting `LOCKET_UPDATE_FEED` in the build's
+environment does the same, so unset it for a GitHub release. The build prints the feed it uses
+and records it in `build-info.json`.
 
 ## License
 
