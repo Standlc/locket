@@ -469,6 +469,13 @@ describe('runWithSecrets: stderr output', () => {
     expect(line).toContain("'two words'")
   })
 
+  it('prints the command as given, control characters included (the caller\'s own argv; README)', async () => {
+    const c = [node, '-e', 'process.exit(0)', 'a\x1b[2Jb']
+    await runWithSecrets(c, [value('A', 'x')], opts({ quiet: false }))
+    expect(lines()[0]).toBe(`→ 1 secret from api [dev] into ${shellJoin(c)}`)
+    expect(lines()[0]).toContain('a\x1b[2Jb')
+  })
+
   it('warns about each missing entry before the banner, omitting (has:) when empty', async () => {
     await runWithSecrets(cmd, [value('A', 'x')], opts({
       quiet: false, env: 'staging', environment: { name: 'staging' },

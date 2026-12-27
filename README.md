@@ -309,7 +309,14 @@ Locket stores its data in `~/Library/Application Support/locket/` (`LOCKET_HOME`
 (0600), `backups/` (the last five versions), `audit.jsonl` (every request: time,
 operation, project, environment, command, names, outcome, process chain, agent; never values), `agent.log` (one line
 per request, never bodies), the daemon's `agent.sock`, and the window's `window.json`. `locket log` reads the audit
-log without starting the daemon.
+log without starting the daemon. The file keeps each command exactly as it ran. `locket log`, `grants ls`,
+`project ls`, `ls`, `doctor`, `agent status`, the approval header in the terminal, and error messages and notes show
+control and invisible formatting characters as `�`. Joiners and soft hyphens count as invisible, so some emoji and
+some words in scripts such as Persian show a `�` there. A tab shows as a space. A newline or carriage return inside a
+name, command or path shows as `↵`, and in `ls` notes as a space. Error messages keep their newlines, so a newline in
+a name or path that one quotes can start a new line. A no-project or ambiguous-project error shows a newline in the
+folder and repositories it lists as `↵`. The `locket run` banner prints the command as you gave it. An error about an
+unknown option or command quotes it as you typed it.
 
 ## From a checkout
 
