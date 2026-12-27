@@ -318,15 +318,18 @@ On macOS with the Xcode Command Line Tools and Node.js 22.12 or later, run these
     npm ci
     npm run dev
 
-This builds and opens the Electron dev app at `.tmp-dist/electron-dev/Locket Dev.app`, with Vite
-serving the UI on `http://127.0.0.1:5173/dev.html`. React and CSS changes in `src/window/ui/` appear
-in the window immediately. Preload or approval-sheet changes reload the window, and changes to
-`src/app/main/` restart the app. Use `npm run dev -- --watch-agent --watch-helper` to pick up daemon
-and Swift helper changes as well. A daemon restart locks the dev vault. Press Ctrl-C to stop the session.
+This runs the Electron binary from `node_modules`. Vite serves the UI on `http://127.0.0.1:5173/dev.html`
+or the next free port. The first run builds the native helper and activation addon. Later runs reuse them
+until their sources change. No signing certificate or custom Electron bundle is needed.
 
-`npm run dev` signs the app, helper, and activation addon ad hoc by default, so local builds need no Keychain
-signing approval. The dev helper verifies the app by its code hash. To test Team ID verification and library
-validation, set `CODESIGN_IDENTITY` to your signing certificate name.
+- React Fast Refresh and CSS updates handle edits in `src/window/ui/`.
+- Approval sheets pick up changes the next time they open, including changes to shared controls.
+- Editing the main window's preload reloads the page. Editing the main process restarts Electron.
+- Add `--watch-agent` or `--watch-helper` after `npm run dev --` to watch the daemon or Swift helper.
+  Restarting the daemon locks the dev vault. Press Ctrl-C to stop the session.
+
+Use test secrets in development. The dev helper trusts the local checkout and checks that the window
+and agent use the same separate vault. Packaged apps still require signature verification.
 
 Set up the dev vault once in the window. It persists at `.tmp-dist/locket-dev/` and is shared by
 `npm run dev:cli`. In a second terminal in this checkout, try the CLI against that vault.
