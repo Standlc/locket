@@ -39,6 +39,14 @@ describe('the token form', () => {
     }
   })
 
+  it('the title region holds the project and the environment', () => {
+    const title = rendered({ ...model, noAgent: 'No AI agent was detected.' }).querySelector('[data-review="title"]')
+    expect(title?.querySelector('h1')?.textContent).toBe('claude (4242) asks for a token')
+    expect(title?.querySelector('strong')?.textContent).toBe('api')
+    expect(title?.querySelector('[data-slot="badge"]')?.textContent).toBe('Environment prod')
+    expect(title?.textContent).toContain('No AI agent was detected.')
+  })
+
   it('the duration region holds the requested duration and, for a custom one, its amount and unit', () => {
     const duration = rendered(model).querySelector<HTMLElement>('[data-review="duration"]')
     expect(duration?.querySelector<HTMLSelectElement>('#panel-duration')?.value).toBe('custom')

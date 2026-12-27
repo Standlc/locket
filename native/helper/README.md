@@ -162,21 +162,24 @@ are checkboxes, all ticked (a scrolling list beyond 8); Allow is disabled when n
 also the close button) and Approve / Allow (Return).
 
 The app's React forms (src/app/sheets/review.ts) also keep Approve / Allow disabled until these parts have been on
-screen: in the run window the title, the requesting processes, the working directory, the command box and the warning
-about the requester; in the token window the heading (title, project, environment, no-agent line), the line with the
-count of secrets and the duration, with the custom amount and unit while they are shown. A part counts once all of it
-has been in the visible part of the window, at once or across scrolling; the run window's drag strip, the footer and
-the line asking to scroll are not visible parts. A part whose height changes, such as the duration when the custom row
-appears or goes, must be on screen again. A form taller than the window (clamped to the display) scrolls under Deny
-and Approve / Allow, which stay at the bottom, with a line naming the first part not yet shown (except at the end of
-the page, where it would cover the last lines). While the token window's Request details is open, the footer scrolls
-with the form and that line is not shown. The run command's box is at most 192 px tall; a longer command gets a line
-saying how many lines continue, and must be scrolled to its end once. Nothing else is gated: the lists of secret names
-and of missing names scroll on their own, and the run window's title and the token window's count line say how many
-secrets are asked for. Until the parts have been shown nothing focuses Approve / Allow, so Return does not approve.
-Once they have, the command box takes the focus if its command has not been scrolled to its end, so the arrow keys
-scroll it. After the user's first key, click or scroll, nothing moves the focus; the user moves to Approve / Allow
-with Tab or the pointer. A request that fits is unchanged: Approve / Allow is enabled and focused.
+screen: in the run window the title, the requesting processes, the working directory, the command box, the line naming
+the project and environment, and the warning about the requester; in the token window the heading (title, project,
+environment, no-agent line), the line with the count of secrets and the duration, with the custom amount and unit
+while they are shown. A part counts once all of it has been in the visible part of the window, at once or across
+scrolling; the run window's drag strip, the footer and the line asking to scroll are not visible parts. A part whose
+height changes, such as the duration when the custom row appears or goes, must be on screen again. The parts wrap
+inside the window, which never scrolls sideways; if some text or a control in one still lay past the left or right
+edge, that part would not count, and a line would ask to widen the window. A form taller than the window (clamped to
+the display) scrolls under Deny and Approve / Allow, which stay at the bottom, with a line naming the first part not
+yet shown (except at the end of the page, where it would cover the last lines). While the token window's Request
+details is open, the footer scrolls with the form and that line is not shown. The run command's box is at most 192 px
+tall; a longer command gets a line saying how many lines continue, and must be scrolled to its end once. Nothing else
+is gated: the lists of secret names and of missing names scroll on their own, and the run window's title and the token
+window's count line say how many secrets are asked for. Until the parts have been shown nothing focuses
+Approve / Allow, so Return does not approve. Once they have, the command box takes the focus if its command has not
+been scrolled to its end, so the arrow keys scroll it. After the user's first key, click or scroll, nothing moves the
+focus; the user moves to Approve / Allow with Tab or the pointer. A request that fits is unchanged: Approve / Allow is
+enabled and focused.
 
 The answer on approval is `{type:'shared', shared_secret, decision}` with `decision` (types.ts PanelDecision):
 `{kind:'approval', choice:{type:'once'} | {type:'minutes', minutes} | {type:'until-lock'}}`, or `{kind:'token',

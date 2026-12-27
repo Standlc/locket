@@ -321,11 +321,14 @@ details[open] > .settings-summary::after { transform: rotate(-90deg); }
 /* Consent windows (sheets/review.ts): a form taller than the window scrolls under Deny and Approve / Allow. Not while
    the request details are open: a sticky box taller than the window could never show its top. The cue to scroll lies
    over the content just above the footer, so it never changes the form's height. It stays laid out while hidden, so
-   its stretch can be left out of what counts as shown; it never shows at the end of the page. useReview (consent-form)
-   also reads the run window's drag strip (.run-approval::before) from its computed style and leaves it out too. */
+   its stretch can be left out of what counts as shown; at the end of the page it never asks to scroll. data-shown
+   shows it, at once: it has no transition, not even the short one Reduce Motion gives every element below. useReview
+   (consent-form) reads that attribute, and the run window's drag strip (.run-approval::before) from its computed style,
+   which it leaves out too. */
 .consent-footer { position: sticky; bottom: 0; z-index: 1; background: hsl(var(--ui-popover)); }
 .consent-footer:has(> details[open]) { position: static; }
-.consent-cue { position: absolute; left: 0; right: 0; bottom: 100%; padding: 4px 0; background: hsl(var(--ui-popover)); box-shadow: 0 -1px 0 var(--line); }
+.consent-cue { visibility: hidden; transition: none; position: absolute; left: 0; right: 0; bottom: 100%; padding: 4px 0; background: hsl(var(--ui-popover)); box-shadow: 0 -1px 0 var(--line); }
+.consent-cue[data-shown] { visibility: visible; }
 .consent-footer:has(> details[open]) > .consent-cue { display: none; }
 .empty-state { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 40px 24px; gap: 12px; }
 .empty-state h2 { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }

@@ -4,14 +4,17 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { measurePart, measureReview, windowCue } from './review.js'
+import { allShown, measurePart, measureReview } from './review.js'
 import type { FocusTarget, Review, ReviewLayout, ScrollMetrics, ScrollPart } from './review.js'
 
-/** The title, project and environment: a region that must have been on screen before approving (review.ts). */
+/**
+ * The title, project and environment: a region that must have been on screen before approving (review.ts). Its one
+ * column is as wide as the window lets it be, not as wide as its longest word, so a long name wraps inside the window.
+ */
 export function ConsentHeading({ title, project, env, children }: {
   title: string; project?: string; env?: string; children?: ReactNode
 }) {
-  return <header className="ui-grid ui-gap-1.5" data-review="title">
+  return <header className="ui-grid ui-grid-cols-1 ui-gap-1.5" data-review="title">
     <h1 className="sheet-title ui-text-base ui-font-semibold ui-leading-5 ui-tracking-tight">{title}</h1>
     {(project || env) && <ConsentScope label="Run with secrets" project={project} env={env} />}
     {children}
@@ -67,7 +70,8 @@ export function ConsentDuration({ value, onChange, options, units, limit }: {
  * `cue` names the first part of the request not yet on screen (review.ts windowCue). It lies over the content just
  * above the footer instead of taking space: the main process sizes the window to the form, which starts in a smaller
  * window, and a line that came and went with that first size would make the window jump. It is always laid out, and
- * hidden while there is nothing to say, so useReview can leave out the stretch it would cover before it shows.
+ * hidden while there is nothing to say, so useReview can leave out the stretch it would cover before it shows. Its
+ * data-shown attribute alone decides whether it shows, for app.css and for useReview alike.
  */
 export function ConsentFooter({ approve, valid, cue, approveRef, className, onDeny, children }: {
   approve: string; valid: boolean; cue: string | null; approveRef: Ref<HTMLButtonElement>; className?: string
@@ -75,7 +79,7 @@ export function ConsentFooter({ approve, valid, cue, approveRef, className, onDe
 }) {
   return <footer className={cn('consent-footer ui-flex ui-flex-wrap ui-items-center ui-gap-3 ui-pt-3', className,
     children ? 'ui-border-0 ui-border-t ui-border-solid ui-border-border' : '-ui-mt-3')}>
-    <p id="window-cue" className={cn('consent-cue muted', !cue && 'ui-invisible')} data-cue="window"
+    <p id="window-cue" className="consent-cue muted" data-cue="window" data-shown={cue ? '' : undefined}
       aria-hidden={cue ? undefined : true}>{cue ?? '\u00a0'}</p>
     {children && <details className="session-details ui-min-w-0 ui-flex-1 open:ui-basis-full">
       <summary>Request details</summary>
@@ -115,7 +119,35 @@ export function useBoxPart(box: RefObject<HTMLElement | null>): ScrollPart | nul
   return part
 }
 
-/** Where the window, its drag strip (the form's sticky ::before), the footer, the cue and each region lie now. */
+/**
+ * How far right a region's content reaches: to the edge of its box, or past it when text or a control in it does not
+ * wrap. scrollWidth tells when to look, but not how far: it also counts ideographic spaces, which hang past the end of
+ * a wrapped line and hide nothing, so blank text is left out here. A region that scrolls sideways itself keeps its
+ * content inside its box.
+ */
+function contentRight(el: HTMLElement, box: DOMRect): number {
+  if (el.scrollWidth <= el.clientWidth || ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)) return box.right
+  let right = box.right
+  for (const control of el.querySelectorAll('input, select')) right = Math.max(right, control.getBoundingClientRect().right)
+  const range = document.createRange()
+  const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  while (texts.nextNode()) {
+    const text = texts.currentNode as Text
+    if (text.parentElement?.closest('.sr-only')) continue // Clipped to one pixel: not on screen anyway.
+    for (const word of text.data.matchAll(/\S+/g)) {
+      range.setStart(text, word.index)
+      range.setEnd(text, word.index + word[0].length)
+      right = Math.max(right, range.getBoundingClientRect().right)
+    }
+  }
+  return right
+}
+
+/**
+ * Where the window, its drag strip (the form's sticky ::before), the footer, the cue and each region lie now. Whether
+ * the cue shows is read from the attribute that decides it, never from its computed visibility: that can still be the
+ * old one after a render, while a transition runs (with Reduce Motion on, app.css makes every change a short one).
+ */
 function layoutOf(root: HTMLElement, form: HTMLElement): ReviewLayout {
   const strip = getComputedStyle(form, '::before')
   const footer = form.querySelector('.consent-footer')
@@ -123,20 +155,26 @@ function layoutOf(root: HTMLElement, form: HTMLElement): ReviewLayout {
   const cueBox = cue?.getBoundingClientRect()
   return {
     page: { ...metrics(root), padEnd: 0 },
+    width: root.clientWidth,
     strip: strip.position === 'sticky' ? (parseFloat(strip.top) || 0) + (parseFloat(strip.height) || 0) : 0,
     footer: footer === null ? null : footer.getBoundingClientRect().top,
-    cue: cue && cueBox && cueBox.height > 0 ? { top: cueBox.top, visible: getComputedStyle(cue).visibility === 'visible' } : null,
+    cue: cue && cueBox && cueBox.height > 0 ? { top: cueBox.top, visible: cue.dataset['shown'] !== undefined } : null,
     regions: Array.from(form.querySelectorAll<HTMLElement>('[data-review]'), el => {
       const box = el.getBoundingClientRect()
-      return { name: el.dataset['review'] ?? '', top: box.top, bottom: box.bottom }
+      return { name: el.dataset['review'] ?? '', top: box.top, bottom: box.bottom, left: box.left, right: contentRight(el, box) }
     }),
   }
 }
 
+/** How often the page is measured while a region has not all been on screen, whatever else happens. */
+const REMEASURE_MS = 250
+
 /**
  * Follow what of the form's regions (its data-review elements) has been on screen (review.ts measureReview). It
- * measures on every scroll, on resizes of the window, the page and each region, and again whenever the cue comes or
- * goes, before that is painted. Null until the first measurement.
+ * measures on every scroll, on resizes of the window, the page and each region, and after every render of the form
+ * (such as one that shows or hides the cue) before that is painted. While a region is still unseen it also measures
+ * every REMEASURE_MS, so no change that none of these report can leave a page that is all on screen waiting for ever.
+ * Null until the first measurement.
  */
 export function useReview(form: RefObject<HTMLFormElement | null>): Review | null {
   const [review, setReview] = useState<Review | null>(null)
@@ -151,7 +189,6 @@ export function useReview(form: RefObject<HTMLFormElement | null>): Review | nul
       setReview(previous => measureReview(previous, layout))
     }
     measure.current = update
-    update()
     const resize = new ResizeObserver(update)
     for (const target of [root, el, ...el.querySelectorAll('[data-review]')]) resize.observe(target)
     window.addEventListener('scroll', update, { passive: true })
@@ -163,8 +200,14 @@ export function useReview(form: RefObject<HTMLFormElement | null>): Review | nul
       window.removeEventListener('resize', update)
     }
   }, [form])
-  const cue = windowCue(review) !== null
-  useLayoutEffect(() => { measure.current() }, [cue])
+  // A measurement that changes nothing keeps the same review (measureReview), so this does not render again.
+  useLayoutEffect(() => { measure.current() })
+  const waiting = !allShown(review)
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setInterval(() => measure.current(), REMEASURE_MS)
+    return () => clearInterval(timer)
+  }, [waiting])
   return review
 }
 

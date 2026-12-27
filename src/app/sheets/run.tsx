@@ -12,7 +12,7 @@ declare global {
  * Approve run stays disabled until each region marked data-review has been on screen and the command has been scrolled
  * to its end (review.ts).
  */
-function RunForm({ model, host }: { model: RunPresentation; host: RunPanelHost }) {
+export function RunForm({ model, host }: { model: RunPresentation; host: RunPanelHost }) {
   const form = useRef<HTMLFormElement>(null)
   const commandBox = useRef<HTMLPreElement>(null)
   const approve = useRef<HTMLButtonElement>(null)
@@ -21,6 +21,7 @@ function RunForm({ model, host }: { model: RunPresentation; host: RunPanelHost }
   const commandPart = model.command ? command : null
   const reviewed = allShown(review) && (!model.command || seen(command))
   const cue = commandCue(commandPart)
+  const scope = [model.project && 'project', model.env && 'environment'].filter(Boolean).join(' and ')
   useInitialFocus(initialFocus({ approvable: reviewed, review, command: commandPart }), approve, commandBox)
   return <form ref={form} className="sheet run-approval ui-break-words" onSubmit={e => {
     e.preventDefault()
@@ -29,15 +30,15 @@ function RunForm({ model, host }: { model: RunPresentation; host: RunPanelHost }
     <div className="form ui-px-[22px] ui-pt-2">
       <ConsentHeading title={model.title} />
       {model.chain && <p className="muted" data-review="requesting processes">Requesting processes <span className="mono">{model.chain}</span></p>}
-      {(model.command || model.cwd) && <section className="ui-grid ui-gap-2">
+      {(model.command || model.cwd) && <section className="ui-grid ui-grid-cols-1 ui-gap-2">
         {model.cwd && <p className="muted" data-review="working directory"><span className="sr-only">Working directory </span><code className="ui-bg-transparent ui-p-0">{model.cwd}</code></p>}
         {model.command && <pre ref={commandBox} aria-label="Command" data-review="command" tabIndex={command?.overflows ? 0 : undefined}
           aria-describedby={cue ? 'command-cue' : undefined}
           className="command mono ui-max-h-48 ui-overflow-y-auto ui-min-w-0 ui-px-3 ui-py-2.5 ui-font-medium">{model.command}</pre>}
         {cue && <p id="command-cue" className="muted ui-text-[11px]" data-cue="command">{cue}</p>}
       </section>}
-      {(model.project || model.env || model.names.length > 0) && <section className="ui-grid ui-gap-2">
-        <p id="requested-secrets" className="muted">
+      {(model.project || model.env || model.names.length > 0) && <section className="ui-grid ui-grid-cols-1 ui-gap-2">
+        <p id="requested-secrets" className="muted" data-review={scope || undefined}>
           Requested secrets{model.project && <> from <strong className="ui-text-foreground">{model.project}</strong></>}{model.env && ` (${model.env})`}
         </p>
         {model.names.length > 0 && <ul aria-labelledby="requested-secrets" className="secrets-table entries ui-min-w-0 ui-max-h-40 ui-overflow-y-auto">
@@ -51,7 +52,7 @@ function RunForm({ model, host }: { model: RunPresentation; host: RunPanelHost }
         </ul>
       </div>}
       {model.detail && <p>{model.detail}</p>}
-      {(model.unverified || model.agent) && <div className="note warn ui-grid ui-gap-1" role="note" data-review="warning">
+      {(model.unverified || model.agent) && <div className="note warn ui-grid ui-grid-cols-1 ui-gap-1" role="note" data-review="warning">
         {model.unverified && <p>{model.unverified}</p>}
         {model.agent && <p>{model.agent}</p>}
       </div>}

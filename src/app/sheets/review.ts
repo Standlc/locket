@@ -5,15 +5,19 @@
  * A requester chooses the run window's command (up to 16,384 characters) and, through process names and folders, much
  * of what both windows show. Approve / Allow stays disabled until these parts have been on screen:
  * - Regions of the window (marked data-review in the pages). In the run window: the title, the requesting processes,
- *   the working directory, the command box and the warning about the requester. In the token window: the heading
- *   (title, project, environment and the line saying no agent was detected), the line with the count of secrets and
- *   the duration (with the custom amount and unit while they are shown).
+ *   the working directory, the command box, the line naming the project and environment, and the warning about the
+ *   requester. In the token window: the heading (title, project, environment and the line saying no agent was
+ *   detected), the line with the count of secrets and the duration (with the custom amount and unit while they are
+ *   shown).
  *   A region counts once all of it has been inside the visible band, at once or across scrolling. The band is the
  *   window less the run window's drag strip at the top and, at the bottom, the footer with Deny and Approve / Allow and
  *   the line asking to scroll. The window is clamped to the display (consent-panel.ts), so a taller form scrolls under
  *   the sticky footer. The line asking to scroll names the first region not yet shown. It never shows at the end of the
  *   page, where it would cover the last lines. Every region lies above the footer in the page, so scrolling can bring
  *   every part of it into the band.
+ *   The window never scrolls sideways. The pages wrap every region inside it, so a long name cannot push the rest of a
+ *   line past the edge. Should part of a region's content still lie past the left or right edge, nothing of that region
+ *   counts, and the line above the footer asks to widen the window instead (also at the end of the page).
  * - The command inside its box, which is at most 192 px tall. A longer command gets a line under the box saying how
  *   many lines continue, and must be scrolled to its end once. When every region has been shown, and the user has not
  *   yet pressed a key, clicked or scrolled, the box takes keyboard focus so the arrow keys scroll it.
@@ -82,9 +86,12 @@ export interface Span {
   bottom: number
 }
 
-/** A region to review where it lies in the window now. `name` says what it is, in the line asking to scroll. */
+/** A region to review where it lies in the window now. `name` says what it is, in the line asking to scroll. `left` and
+ *  `right` are how far its content reaches, which is past its own box when something in it does not wrap. */
 export interface RegionLayout extends Span {
   name: string
+  left: number
+  right: number
 }
 
 /** What of one region has been inside the band, in the region's own coordinates. */
@@ -92,6 +99,8 @@ export interface RegionCoverage {
   name: string
   /** The region's height when this was gathered. */
   height: number
+  /** Part of its content lies past the left or right edge of the window: none of it counts as shown. */
+  cut: boolean
   /** Sorted stretches that have been on screen, more than SLACK_PX apart. */
   shown: readonly Span[]
 }
@@ -100,12 +109,14 @@ export interface RegionCoverage {
 export interface ReviewLayout {
   /** The window's scroller: the page scrolls when the form is taller than the window. */
   page: ScrollMetrics
+  /** The window's width. */
+  width: number
   /** How far down from the top of the window the drag strip covers the page; 0 when there is none. */
   strip: number
   /** The top of the footer, which covers the bottom of the window while it sticks there; null when there is none. */
   footer: number | null
-  /** The line asking to scroll, which lies over the page just above the footer: its top, and whether it is visible
-   *  now. Null while it has no box. */
+  /** The line asking to scroll, which lies over the page just above the footer: its top, and whether the page as last
+   *  rendered shows it. Null while it has no box. */
   cue: { top: number; visible: boolean } | null
   /** The regions to review, in page order. */
   regions: readonly RegionLayout[]
@@ -120,18 +131,23 @@ export interface Review {
   regions: readonly RegionCoverage[]
 }
 
+function cutOff(region: RegionLayout, width: number): boolean {
+  return region.left < -SLACK_PX || region.right > width + SLACK_PX
+}
+
 /** The line asking to scroll can show only while the page continues below the window. At the end it never shows, so
- *  it never covers the last lines of the page. */
-function cueMayShow(page: ScrollPart): boolean {
-  return page.overflows && page.hidden > 0
+ *  it never covers the last lines of the page. The line asking to widen the window shows wherever the page is. */
+function cueMayShow(page: ScrollPart, cut: boolean): boolean {
+  return cut || (page.overflows && page.hidden > 0)
 }
 
 /** The part of the window where the page can be read. The cue's stretch is left out whenever the cue is visible or may
  *  become visible after this measurement, so nothing it covers counts as shown. */
 function band(layout: ReviewLayout, page: ScrollPart): Span {
+  const cut = layout.regions.some(region => cutOff(region, layout.width))
   let bottom = layout.page.clientHeight
   if (layout.footer !== null) bottom = Math.min(bottom, layout.footer)
-  if (layout.cue !== null && (layout.cue.visible || cueMayShow(page))) bottom = Math.min(bottom, layout.cue.top)
+  if (layout.cue !== null && (layout.cue.visible || cueMayShow(page, cut))) bottom = Math.min(bottom, layout.cue.top)
   return { top: layout.strip, bottom }
 }
 
@@ -151,15 +167,18 @@ function addSpan(spans: readonly Span[], add: Span): Span[] {
   return out.sort((a, b) => a.top - b.top)
 }
 
-function cover(previous: RegionCoverage | undefined, region: RegionLayout, view: Span): RegionCoverage {
+function cover(previous: RegionCoverage | undefined, region: RegionLayout, view: Span, width: number): RegionCoverage {
   const height = region.bottom - region.top
-  // A region whose height changed was laid out again: what it showed before says nothing about it now.
-  const kept = previous !== undefined && previous.name === region.name && previous.height === height ? previous : null
+  const cut = cutOff(region, width)
+  // A region whose height changed, or that was or is now cut off at the side, was laid out again: what it showed before
+  // says nothing about it now.
+  const kept = previous !== undefined && previous.name === region.name && previous.height === height &&
+    previous.cut === cut ? previous : null
   const top = Math.max(view.top, region.top) - region.top
   const bottom = Math.min(view.bottom, region.bottom) - region.top
-  if (bottom <= top) return kept ?? { name: region.name, height, shown: [] }
+  if (cut || bottom <= top) return kept ?? { name: region.name, height, cut, shown: [] }
   const shown = addSpan(kept?.shown ?? [], { top, bottom })
-  return kept !== null && sameSpans(kept.shown, shown) ? kept : { name: region.name, height, shown }
+  return kept !== null && sameSpans(kept.shown, shown) ? kept : { name: region.name, height, cut, shown }
 }
 
 /** The review after a measurement; the same object when nothing changed, so a scroll that changes nothing renders
@@ -171,7 +190,7 @@ export function measureReview(previous: Review | null, layout: ReviewLayout): Re
   // a taller window showed may never have been on screen, so a shorter window starts over.
   const kept = previous !== null && viewport >= previous.viewport ? previous.regions : []
   const view = band(layout, page)
-  const regions = layout.regions.map((region, i) => cover(kept[i], region, view))
+  const regions = layout.regions.map((region, i) => cover(kept[i], region, view, layout.width))
   if (previous !== null && previous.page === page && previous.viewport === viewport &&
       previous.regions.length === regions.length && regions.every((r, i) => r === previous.regions[i])) return previous
   return { page, viewport, regions }
@@ -179,8 +198,8 @@ export function measureReview(previous: Review | null, layout: ReviewLayout): Re
 
 /** All of this region has been on screen. A region without height has nothing to show. */
 export function regionShown(region: RegionCoverage): boolean {
-  return region.height <= SLACK_PX ||
-    region.shown.some(s => s.top <= SLACK_PX && s.bottom >= region.height - SLACK_PX)
+  return !region.cut && (region.height <= SLACK_PX ||
+    region.shown.some(s => s.top <= SLACK_PX && s.bottom >= region.height - SLACK_PX))
 }
 
 /** Every region has been on screen. False before the first measurement. */
@@ -188,9 +207,13 @@ export function allShown(review: Review | null): boolean {
   return review !== null && review.regions.every(regionShown)
 }
 
-/** The line above the actions while a region has not all been on screen, naming the first such region. */
+/** The line above the actions while a region has not all been on screen, naming the first such region. One cut off at
+ *  the side comes first: scrolling cannot show it. */
 export function windowCue(review: Review | null): string | null {
-  if (review === null || !cueMayShow(review.page)) return null
+  if (review === null) return null
+  const cut = review.regions.find(region => region.cut)
+  if (cut !== undefined) return `Widen the window to see the ${cut.name} in full.`
+  if (!cueMayShow(review.page, false)) return null
   const unseen = review.regions.find(region => !regionShown(region))
   return unseen === undefined ? null : `Scroll to see the ${unseen.name} in full.`
 }

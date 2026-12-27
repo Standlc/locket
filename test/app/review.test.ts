@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { allShown, commandCue, initialFocus, measurePart, measureReview, regionShown, seen, windowCue } from '../../src/app/sheets/review.js'
-import type { RegionLayout, Review, ReviewLayout, ScrollMetrics, ScrollPart } from '../../src/app/sheets/review.js'
+import type { Review, ReviewLayout, ScrollMetrics, ScrollPart } from '../../src/app/sheets/review.js'
 
 const box = (scrollHeight: number, scrollTop = 0): ScrollMetrics =>
   ({ scrollTop, scrollHeight, clientHeight: 192, padEnd: 10, lineHeight: 18 })
@@ -67,24 +67,26 @@ describe('the command box', () => {
   })
 })
 
-/** A form laid out down the page (page coordinates), seen through a window scrolled to `scrollTop`. */
+/** A form laid out down the page (page coordinates), seen through a 400 px wide window scrolled to `scrollTop`. A
+ *  region's content lies between 22 and 378 px across unless `left` or `right` says otherwise. */
 interface Form {
   height: number
-  regions: RegionLayout[]
+  regions: { name: string; top: number; bottom: number; left?: number; right?: number }[]
   strip?: number
   footer?: number
   cue?: number
 }
 
 /** The layout the page would measure. The footer sticks to the bottom of the window while the page continues below. */
-function at(form: Form, viewport: number, scrollTop: number, cueVisible = false): ReviewLayout {
+function at(form: Form, viewport: number, scrollTop: number, cueVisible = false, width = 400): ReviewLayout {
   const footer = Math.min(viewport, form.height - scrollTop) - (form.footer ?? 54)
   return {
     page: { scrollTop, scrollHeight: form.height, clientHeight: viewport, padEnd: 0, lineHeight: 18 },
+    width,
     strip: form.strip ?? 28,
     footer,
     cue: { top: footer - (form.cue ?? 26), visible: cueVisible },
-    regions: form.regions.map(r => ({ name: r.name, top: r.top - scrollTop, bottom: r.bottom - scrollTop })),
+    regions: form.regions.map(r => ({ left: 22, right: 378, ...r, top: r.top - scrollTop, bottom: r.bottom - scrollTop })),
   }
 }
 
@@ -187,7 +189,7 @@ describe('the regions to review', () => {
     // The command box grows to 78 px while it lies above the band (scroll 300 shows 328-520 of the page).
     const grown: Form = { height: 700, regions: short.regions.map(r => r.name === 'command' ? { ...r, bottom: 210 } : r) }
     const after = measureReview(before, at(grown, 300, 300))
-    expect(after.regions[3]).toEqual({ name: 'command', height: 78, shown: [] })
+    expect(after.regions[3]).toEqual({ name: 'command', height: 78, cut: false, shown: [] })
     expect(after.regions[0]).toBe(before.regions[0])
     expect(allShown(after)).toBe(false)
   })
@@ -210,6 +212,48 @@ describe('the regions to review', () => {
     const top = scrolled(tall, 520, 0)
     expect(measureReview(top, at(tall, 520, 0))).toBe(top)
     expect(measureReview(top, at(tall, 520, 1))).not.toBe(top)
+  })
+
+  describe('content past the side of the window', () => {
+    // "to use 40 secrets?" pushed to the right of a 400 px window by the title's one unbroken line.
+    const wide: Form = { ...short, regions: short.regions.map(r => r.name === 'title' ? { ...r, right: 601 } : r) }
+
+    it('does not count, and the line asks to widen the window, where scrolling cannot help', () => {
+      const review = scrolled(wide, 300, 0)
+      expect(review.regions[0]).toEqual({ name: 'title', height: 20, cut: true, shown: [] })
+      expect(allShown(review)).toBe(false)
+      expect(windowCue(review)).toBe('Widen the window to see the title in full.')
+      expect(initialFocus({ approvable: false, review, command: after(box(326)) })).toBeNull()
+      expect(measureReview(review, at(wide, 300, 0))).toBe(review)
+      const left: Form = { ...short, regions: short.regions.map(r => r.name === 'command' ? { ...r, left: -40 } : r) }
+      expect(windowCue(scrolled(left, 300, 0))).toBe('Widen the window to see the command in full.')
+    })
+
+    it('counts again once the window is wide enough, and starts over when it no longer is', () => {
+      const cut = scrolled(wide, 300, 0)
+      // The line asking to widen is still on screen from the previous render: it hides nothing of this short form.
+      const widened = measureReview(cut, at(wide, 300, 0, true, 620))
+      expect(widened.regions[0]).toEqual({ name: 'title', height: 20, cut: false, shown: [{ top: 0, bottom: 20 }] })
+      expect(allShown(measureReview(widened, at(wide, 300, 0, false, 620)))).toBe(true)
+      expect(measureReview(widened, at(wide, 300, 0)).regions[0]).toEqual({ name: 'title', height: 20, cut: true, shown: [] })
+    })
+
+    it('up to SLACK_PX past the edge is rounding, and a region may use the margin beside it', () => {
+      const edge = (left: number, right: number): boolean =>
+        allShown(scrolled({ ...short, regions: [{ name: 'title', top: 36, bottom: 56, left, right }] }, 300, 0))
+      expect(edge(22, 400)).toBe(true)
+      expect(edge(-2, 402)).toBe(true)
+      expect(edge(22, 402.5)).toBe(false)
+      expect(edge(-2.5, 378)).toBe(false)
+    })
+
+    it('the line asking to widen shows at the end of the page too, so what it covers there does not count', () => {
+      // At the end of the 600 px page in a 400 px window, the band ends at the line's top: 320, so 520 in the page.
+      const cut: Form = { ...low, regions: low.regions.map(r => r.name === 'title' ? { ...r, right: 601 } : r) }
+      const end = scrolled(cut, 400, 0, 200)
+      expect(end.regions[1]?.shown).toEqual([{ top: 0, bottom: 20 }])
+      expect(windowCue(end)).toBe('Widen the window to see the title in full.')
+    })
   })
 
   it('nothing counts before the first measurement', () => {
@@ -270,7 +314,7 @@ describe('the token window', () => {
     expect(allShown(before)).toBe(true)
     // The custom row appears below the select. The band at scroll 41 ends at 393, so 434 in the page.
     const custom = measureReview(before, at(token, 476, preset.height - 476))
-    expect(custom.regions[2]).toEqual({ name: 'duration', height: 60, shown: [{ top: 0, bottom: 18 }] })
+    expect(custom.regions[2]).toEqual({ name: 'duration', height: 60, cut: false, shown: [{ top: 0, bottom: 18 }] })
     expect(allShown(custom)).toBe(false)
     expect(windowCue(custom)).toBe('Scroll to see the duration in full.')
     expect(allShown(measureReview(custom, at(token, 476, TOKEN_END)))).toBe(true)
