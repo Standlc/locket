@@ -267,7 +267,11 @@ on revoke, and when their project or environment is removed.
 | `locket settings` · `agent status \| stop` · `doctor` | settings, the daemon, diagnostics |
 
 A directory loads its repository's project, including from nested folders and any worktree. If more than one
-project matches the repository, select one with `--project NAME`.
+project matches the repository, select one with `--project NAME`. Like Git, Locket ignores a repository whose folder,
+`.git` or Git directory belongs to another user account. Locket also ignores it when a worktree's shared Git directory
+belongs to another account, or when its `config` or `commondir` file belongs to anyone but you or root. Git's
+`safe.directory` setting does not change this. Such a repository's folder, and every folder inside it that is not in
+a repository of your own, loads no project. Use `--project NAME` there.
 To pass the environment name to a program alongside its secrets, create the environment with
 `locket env add staging --inject-as APP_ENV`. Runs in that environment receive `APP_ENV=staging`.
 
