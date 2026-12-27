@@ -151,9 +151,20 @@ export interface AgentOptions {
   exitWatcher?: ProcessExitWatcher | null
   /**
    * Extra (tests): writes the pasteboard for `get` with deliver 'clipboard'. Default: clipboard.ts copyToClipboard
-   * with the agent's helper (concealed, transient, this Mac only; pbcopy as the fallback).
+   * with clipboardHelperPath's helper (concealed, transient, this Mac only; pbcopy as the fallback).
    */
   copyToClipboard?: (value: Buffer, clearAfterSeconds: number) => Promise<unknown>
+}
+
+/**
+ * The helper that writes the pasteboard for `get` with deliver 'clipboard' (the window's Copy). Packaged: the bundle's
+ * signed helper (`bundled`, the same one that attests peers), even when LOCKET_HELPER=none left the agent without a
+ * helper (`agent` null). Whoever starts the agent can set that variable; it turns off Touch ID and grants, and must not
+ * also turn the concealed, transient, this-Mac-only write into the pbcopy fallback, which carries none of those
+ * markers. Development: the agent's own helper.
+ */
+export function clipboardHelperPath(packaged: boolean, bundled: string | null, agent: string | null): string | null {
+  return packaged ? bundled : agent
 }
 
 export interface AgentHandle {
@@ -634,8 +645,9 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   const exitWatcher: ProcessExitWatcher | null = opts.exitWatcher === undefined ? helperExit : opts.exitWatcher
   /** One exit watch per distinct session root of a live token. */
   const rootWatches = new Map<string, { ref: ProcessRef; stop: () => void }>()
+  const copyHelperPath = clipboardHelperPath(PACKAGED, attestorPath, helperPath)
   const copier = opts.copyToClipboard
-    ?? ((value: Buffer, seconds: number) => copyToClipboard(value, seconds, { gui: true, helper: helperPath, helperOptions: opts.helperOptions ?? {} }))
+    ?? ((value: Buffer, seconds: number) => copyToClipboard(value, seconds, { gui: true, helper: copyHelperPath, helperOptions: opts.helperOptions ?? {} }))
 
   function peerWhy(): string {
     if (helper === null) return noHelperWhy === 'helper not installed' ? 'the native helper is not installed' : 'the native helper is disabled (LOCKET_HELPER=none)'
