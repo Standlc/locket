@@ -24,6 +24,7 @@
  *   until fresh authentication. One value write, import or picker at a time, and none while an approval waits.
  * - Events go out only while a trusted page that said `ready` is loaded, to its main frame only. A page that says
  *   `ready` while an approval waits gets `approval: waiting` again (the old document had the first one).
+ * - The `ready` reply carries `vault`, the home's path, when it is not the account's default one (main.ts).
  */
 import { randomUUID } from 'node:crypto'
 import os from 'node:os'
@@ -51,6 +52,8 @@ export interface BridgeDeps {
   build: BuildKind
   /** `http://127.0.0.1:PORT` when the page comes from Vite (dev and test builds only), else null. */
   devOrigin: string | null
+  /** The vault when it is not the account's default one (home.ts shownVault): `ready` tells the page, which shows it. */
+  vault?: string | null
   presenter: Presenter
   approvalUi: ApprovalUi
   agent: AgentLink
@@ -290,7 +293,7 @@ export class Bridge implements BridgeApi {
         if (this.update !== null) this.push({ event: 'update', version: this.update.version })
         // A page loaded while an approval waits (a reload, a renderer crash) blocks again until it ends.
         if (this.approval.busy) this.push({ event: 'approval', state: 'waiting' })
-        return okReply({ selection: this.resolvedSelection() })
+        return okReply({ selection: this.resolvedSelection(), ...(this.deps.vault ? { vault: this.deps.vault } : {}) })
       case 'install_update':
         return this.installUpdate(own(b, 'version'))
       case 'window_session':

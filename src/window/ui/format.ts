@@ -1,15 +1,19 @@
 /** Display helpers for the window UI. Pure: the clock is a parameter. */
 import type { GrantView, TokenView } from '../../protocol.js'
 import type { ScopeRule } from '../../types.js'
+import { shownText } from '../../app/contracts.js'
 
 /** Show local repository folders without internal identity prefixes or the Git metadata suffix. */
 function repositoryLabel(identity: string): string {
   return identity.startsWith('dir:') ? identity.slice(4).replace(/\/\.git$/, '') : identity
 }
 
-/** The project’s fixed repository association, displayed in the header and navigation. */
+/**
+ * The project’s fixed repository association, displayed in the header and navigation, saved or draft. A draft's scope
+ * comes from any process of this user (window.sock), so the text is cleaned as contracts.ts shownText cleans it.
+ */
 export function scopeSummary(scopes: readonly ScopeRule[]): string {
-  return scopes.map(scope => repositoryLabel(scope.identity)).join(', ')
+  return scopes.map(scope => shownText(repositoryLabel(scope.identity))).join(', ')
 }
 
 export function plural(n: number, one: string, many = `${one}s`): string {

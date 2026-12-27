@@ -688,6 +688,11 @@ describe('selection, events and shutdown', () => {
     expect(t.state.remembered).toEqual([API, null])
   })
 
+  it('ready names a vault other than the default one, for the page to show; the default vault is not named', async () => {
+    expect(await make({ vault: '/private/tmp/v' }).load()).toEqual({ ok: true, selection: { kind: 'last' }, vault: '/private/tmp/v' })
+    expect(await make({ vault: null }).load()).toEqual({ ok: true, selection: { kind: 'last' } })
+  })
+
   it('sends events only to a trusted main frame after ready', async () => {
     const t = make()
     t.agent.emit('up')

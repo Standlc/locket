@@ -1,9 +1,13 @@
 /**
- * The main area for one project, existing or draft: header (name and settings), the
+ * The main area for one project, existing or draft: header (name, repository scope and settings), the
  * environment tabs, the entries and `+ Add secret`. Adding an environment saves it immediately. A CLI-suggested
- * project can be created explicitly, with its first environment, or with its first secret.
+ * project can be created explicitly, with its first environment, or with its first secret. Its scope came with the
+ * suggestion (any process of this user can send one over window.sock), so a draft shows it before anything is saved:
+ * the saved project's badge beside the name, the whole scope in the empty environment's text, and again in the
+ * Add-secret and new-environment forms that create the project. App.tsx remounts the pane when the scope changes,
+ * and holds every selection from the host while one of those forms is open (onDraftForm).
  */
-import { useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { EntrySummary, ImportEntry, ProjectSummary } from '../../protocol.js'
 import type { Environment, ScopeRule } from '../../types.js'
 import { ENV_NAME_RE, NAME_RE, PROJECT_NAME_RE, RESERVED_ENV_NAMES, RESERVED_NAME_PREFIX } from '../../types.js'
@@ -54,6 +58,20 @@ export function projectNameProblem(name: string, projects: readonly { name: stri
   return null
 }
 
+/** In a draft's forms: saving creates the project, for this scope (format.ts scopeSummary, shown whole). */
+export function DraftTarget({ id, name, scope, what }: { id?: string; name: string; scope: string; what: 'secret' | 'environment' }): React.JSX.Element {
+  return <p className="field-hint" id={id} data-testid="draft-target">Creates the project {name} for <code className="ui-break-all">{scope}</code> with this {what}.</p>
+}
+
+/** The project's repository scope (format.ts scopeSummary), truncated, whole on hover or keyboard focus. */
+function ScopeBadge({ scope }: { scope: string }): React.JSX.Element {
+  return <Tip content={<span className="ui-break-all">{scope}</span>}>
+    <Badge variant="secondary" className="project-scope-badge ui-rounded-full" tabIndex={0} aria-label={`Project scope: ${scope}`} data-testid="project-scope">
+      <span>{scope}</span>
+    </Badge>
+  </Tip>
+}
+
 export function ProjectPane(props: {
   project: PaneProject
   projects: ProjectSummary[]
@@ -64,6 +82,9 @@ export function ProjectPane(props: {
   onRenameDraft: (name: string) => void
   onDiscardDraft: () => void
   onCreated: (id: string, env?: string) => void
+  /** Called with true when a draft's Add-secret or new-environment form opens, and with false when it closes or the
+   *  pane unmounts. */
+  onDraftForm: (open: boolean) => void
 }): React.JSX.Element {
   const { project, busy, actions } = props
   const isDraftProject = project.id === null
@@ -85,6 +106,14 @@ export function ProjectPane(props: {
   const addEnvButton = useRef<HTMLButtonElement>(null)
   const nameProblem = isDraftProject ? projectNameProblem(project.name, props.projects) : null
   const envProblem = envDraft.length > 0 ? envNameProblem(envDraft.trim(), allTabs) : null
+  const draftForm = isDraftProject && (adding || addingEnv)
+  const { onDraftForm } = props
+  // A layout effect: App knows of the form in the commit that shows it, before any later event delivers a selection.
+  useLayoutEffect(() => {
+    if (!draftForm) return
+    onDraftForm(true)
+    return () => onDraftForm(false)
+  }, [draftForm, onDraftForm])
 
   const inTab = project.entries.filter(e => e.env === current)
 
@@ -114,20 +143,19 @@ export function ProjectPane(props: {
         {isDraftProject && <div className="eyebrow">New project</div>}
         {isDraftProject ? (
           <div className="draft-head">
-            <Input className={`title-input${nameProblem ? ' invalid' : ''}`} aria-label="Project name" value={project.name}
-              aria-invalid={nameProblem !== null} aria-describedby={nameProblem !== null ? `${tabId}-project-error` : undefined}
-              onChange={e => props.onRenameDraft(e.target.value.trim())} {...plainInput} data-testid="draft-name" />
+            <div className="project-title">
+              <Input className={`title-input${nameProblem ? ' invalid' : ''}`} aria-label="Project name" value={project.name}
+                aria-invalid={nameProblem !== null} aria-describedby={nameProblem !== null ? `${tabId}-project-error` : undefined}
+                onChange={e => props.onRenameDraft(e.target.value.trim())} {...plainInput} data-testid="draft-name" />
+              <ScopeBadge scope={scope} />
+            </div>
             {nameProblem !== null && <div className="field-error" id={`${tabId}-project-error`}>{nameProblem}</div>}
           </div>
         ) : (
           <div className="title-row">
             <div className="project-title">
               <h1 data-testid="project-name">{project.name}</h1>
-              <Tip content={<span className="ui-break-all">{scope}</span>}>
-                <Badge variant="secondary" className="project-scope-badge ui-rounded-full" tabIndex={0} aria-label={`Project scope: ${scope}`} data-testid="project-scope">
-                  <span>{scope}</span>
-                </Badge>
-              </Tip>
+              <ScopeBadge scope={scope} />
               <Tip content="Project settings">
                 <Button type="button" variant="ghost" size="icon" className="ui-shrink-0 ui-text-muted-foreground" onClick={event => { event.currentTarget.focus(); setSettings(true) }} disabled={busy} aria-label="Project settings" aria-haspopup="dialog"
                   data-testid="project-settings"><Settings2 aria-hidden="true" /></Button>
@@ -188,7 +216,7 @@ export function ProjectPane(props: {
                   onChange={event => setEnvDraft(event.target.value)} {...plainInput} data-testid="new-env-input" />
               </label>
               {envProblem !== null && <div className="field-error" id={`${tabId}-env-error`}>{envProblem}</div>}
-              {isDraftProject && <p className="field-hint" id={`${tabId}-env-hint`}>Creates {project.name} and this environment.</p>}
+              {isDraftProject && <DraftTarget id={`${tabId}-env-hint`} name={project.name} scope={scope} what="environment" />}
             </div>
             <div className="modal-actions">
               <Button type="button" variant="ghost-muted" disabled={busy} onClick={() => { setAddingEnv(false); setEnvDraft('') }}>Cancel</Button>
@@ -210,7 +238,7 @@ export function ProjectPane(props: {
         ) : (
           <div className="empty-tab" data-testid="empty-tab">
             <h2>Empty environment</h2>
-            {isDraftProject && <p>This project hasn’t been saved yet. Add a secret to create it.</p>}
+            {isDraftProject && <p data-testid="draft-scope">This project for <code>{scope}</code> hasn’t been saved yet. Add a secret to create it.</p>}
             <div className="row-actions">
               {!isDraftProject && <Button type="button" variant="outline" disabled={busy} aria-haspopup="dialog"
                 onClick={startImport}><Upload aria-hidden="true" />Import</Button>}
@@ -232,6 +260,7 @@ export function ProjectPane(props: {
           <Dialog title="Add a secret" showClose={false} onClose={() => { if (!busy) setAdding(false) }}>
           <AddSecret
             initialEnv={current} environments={envNames} entries={project.entries} busy={busy} blocked={nameProblem}
+            draft={isDraftProject ? { name: project.name, scope } : null}
             onCancel={() => setAdding(false)}
             onSave={async (env, name, value) => {
               const ok = await actions.saveValue({ projectId: project.id, env, name, value })
@@ -254,13 +283,15 @@ export function ProjectPane(props: {
   )
 }
 
-function AddSecret(props: {
+export function AddSecret(props: {
   initialEnv: string
   environments: string[]
   entries: EntrySummary[]
   busy: boolean
   /** The draft project's name problem: nothing can be saved until it is fixed. */
   blocked: string | null
+  /** For a draft: the project that saving creates, and its scope (format.ts scopeSummary). */
+  draft: { name: string; scope: string } | null
   onCancel: () => void
   onSave: (env: string, name: string, value: string) => Promise<void>
 }): React.JSX.Element {
@@ -272,6 +303,7 @@ function AddSecret(props: {
   const errorId = useId()
   const envErrorId = useId()
   const envId = useId()
+  const targetId = useId()
   const hasEnvironment = props.environments.includes(env)
   const problem = entryNameProblem(name) ?? (props.entries.some(e => e.env === env && e.name === name) ? `${name} already exists in ${env}; use Edit to change it` : null)
   const save = (): void => {
@@ -279,6 +311,7 @@ function AddSecret(props: {
   }
   return (
     <form className="form add-form" data-testid="add-form" onSubmit={e => { e.preventDefault(); save() }}>
+      {props.draft !== null && <DraftTarget id={targetId} name={props.draft.name} scope={props.draft.scope} what="secret" />}
       <div className="field">
         <label className="muted" htmlFor={envId}>Environment</label>
         <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={props.busy}>
@@ -312,7 +345,8 @@ function AddSecret(props: {
       </fieldset>
       <div className="row-actions end">
         <Button type="button" variant="ghost-muted" disabled={props.busy} onClick={props.onCancel} data-testid="add-cancel">Cancel</Button>
-        <Button type="submit" disabled={props.busy || !hasEnvironment || problem !== null || props.blocked !== null || valueProblem !== null} data-testid="add-enter-value">Save secret</Button>
+        <Button type="submit" disabled={props.busy || !hasEnvironment || problem !== null || props.blocked !== null || valueProblem !== null}
+          aria-describedby={props.draft !== null ? targetId : undefined} data-testid="add-enter-value">Save secret</Button>
       </div>
     </form>
   )

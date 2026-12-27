@@ -10,6 +10,7 @@
  *   sheet is destroyed and the reference dropped: the passphrase is handed to the caller and kept nowhere here. A sheet
  *   closed any other way (⌘W, the main window closing, a renderer crash, its renderer ended for a subframe by
  *   hardening.ts) is a cancel: it is never loaded again, so no ask is left pending.
+ * - A vault other than the account's default one (SheetsOptions.vault) is named in every sheet (SheetAsk.vault).
  * - The sheet's height follows its content (read from an isolated world, clamped to 120–640 px); a live sheet is shown
  *   once its form rendered. Test builds (always offscreen) keep it hidden, for Playwright to drive as a page.
  * - chooseFolder / chooseImportFile: dialog.showOpenDialog on the main window with Presenter.swift's options. Test
@@ -48,6 +49,8 @@ export interface SheetsOptions {
   appPath: string
   build: BuildKind
   offscreen: boolean
+  /** The vault when it is not the account's default one (home.ts shownVault): each sheet names it. */
+  vault: string | null
   log: Logger
   /** Test builds only. */
   testHooks: TestHooks | null
@@ -68,12 +71,12 @@ export class Sheets implements Presenter {
   }
 
   async askPassphrase(ask: PassphraseAsk): Promise<PassphraseAnswer | null> {
-    const a = await this.open({ kind: 'passphrase', ask })
+    const a = await this.open({ kind: 'passphrase', ask, ...this.vault() })
     return a?.kind === 'passphrase' ? { passphrase: a.passphrase, grant: a.grant } : null
   }
 
   async askNewPassphrase(): Promise<string | null> {
-    const a = await this.open({ kind: 'setup' })
+    const a = await this.open({ kind: 'setup', ...this.vault() })
     return a?.kind === 'setup' ? a.passphrase : null
   }
 
@@ -109,6 +112,10 @@ export class Sheets implements Presenter {
       ...(start === null ? {} : { defaultPath: start }),
     })
     return r.canceled ? null : dialogPath(r.filePaths[0] ?? null)
+  }
+
+  private vault(): { vault?: string } {
+    return this.o.vault === null ? {} : { vault: this.o.vault }
   }
 
   /** Cancels the open sheet (the main window is closing). */

@@ -1,7 +1,7 @@
 /**
  * The contracts between the Electron main-process modules, the preloads and the page (docs/electron-app.md §7).
- * Types and constants only: nothing here imports `electron` at run time, so every module that depends only on this
- * file can be unit-tested under vitest. A module that needs Electron objects takes them as parameters (type-only
+ * Types, constants and small pure functions: nothing here imports `electron` at run time, so every module that depends
+ * only on this file can be unit-tested under vitest. A module that needs Electron objects takes them as parameters (type-only
  * `import type … from 'electron'`); only main.ts, window.ts, scheme.ts, sheets.ts, menu.ts, install.ts and updates.ts
  * import `electron` at run time.
  */
@@ -73,6 +73,31 @@ export function parseDevUrl(raw: string): { url: string; origin: string } | null
 }
 
 // ---------------------------------------------------------------------------
+// The vault on screen. A vault other than the account's default one (home.ts shownVault) is named wherever the
+// window is: its title, a badge in the page (the `ready` reply's `vault`), and the unlock and setup screens and sheets.
+
+/**
+ * A path or other text from outside the app, as the window shows it (home.ts shownVault, the page's format.ts
+ * scopeSummary). Each control, invisible format (bidi controls and zero-width characters among them), line separator
+ * and paragraph separator character, and each blank-looking Hangul filler (U+115F, U+1160, U+3164, U+FFA0), becomes
+ * U+FFFD. So no bidi control can reorder the text, and none of these characters can hide in it. Other look-alikes pass
+ * through: combining marks, blank symbols such as U+2800 and letters of other scripts. Two texts can still look alike.
+ */
+export function shownText(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0]/gu, '\uFFFD')
+}
+
+/** How the window names a vault other than the account's default one: its real path. */
+export function separateVault(vault: string): string {
+  return `Separate vault: ${vault}`
+}
+
+/** The main window's title. The page cannot change it (window.ts drops page-title-updated). */
+export function windowTitle(dev: boolean, vault: string | null): string {
+  return [dev ? 'Locket — Development' : 'Locket', ...(vault === null ? [] : [separateVault(vault)])].join(' — ')
+}
+
+// ---------------------------------------------------------------------------
 // IPC channels. The page never sees ipcRenderer: the preloads expose only the functions below (contextBridge).
 
 export const IPC = {
@@ -137,8 +162,8 @@ export interface Presenter {
   chooseImportFile(directory: string | null): Promise<string | null>
 }
 
-/** What the sheet page receives (sheet preload `ask()`). */
-export type SheetAsk = { kind: 'passphrase'; ask: PassphraseAsk } | { kind: 'setup' }
+/** What the sheet page receives (sheet preload `ask()`). `vault`: a vault other than the default one (separateVault). */
+export type SheetAsk = ({ kind: 'passphrase'; ask: PassphraseAsk } | { kind: 'setup' }) & { vault?: string }
 /** What the sheet page sends back once (sheet preload `submit()`); cancel is `{kind: 'cancel'}`. */
 export type SheetAnswer =
   | { kind: 'passphrase'; passphrase: string; grant: GrantPick | null }
