@@ -26,7 +26,7 @@ import type { TokenView } from '../../protocol.js'
 import type { TokenDuration } from '../../types.js'
 import { DEFAULT_TOKEN_MINUTES, MAX_TOKEN_MINUTES } from '../../types.js'
 import { ui } from '../../ui.js'
-import { count, when } from '../format.js'
+import { count, displaySafe, when } from '../format.js'
 import { base, placeText, usage } from './shared.js'
 import { namesCollector } from './run.js'
 
@@ -66,7 +66,7 @@ export function tokenLines(token: string, view: TokenView): string {
 
 /** `until HH:MM` / `until MMM D HH:MM` / `until NAME (PID) exits`. */
 export function tokenUntil(view: TokenView, now: number): string {
-  if (view.until === 'session' || view.expires_at === null) return `until ${view.root.name} (${view.root.pid}) exits`
+  if (view.until === 'session' || view.expires_at === null) return `until ${displaySafe(view.root.name)} (${view.root.pid}) exits`
   return `until ${when(view.expires_at, now)}`
 }
 

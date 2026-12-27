@@ -37,8 +37,8 @@ import { Bridge } from './bridge.js'
 import { windowEnvironmentRefusals } from './environment.js'
 import { HOST_RESOLVER, HOST_RESOLVER_RULES, prepareSession, proxyConfig, WEBRTC_POLICY } from './hardening.js'
 import { defaultHome, HomeError, isDefaultHome, isUpdateHome, prepareAppData, prepareHome, socketPathFits } from './home.js'
-import { devControls, startHost } from './host.js'
-import type { DevControls, HostServer } from './host.js'
+import { startHost } from './host.js'
+import type { HostServer } from './host.js'
 import { createLogger } from './log.js'
 import { installMenu, showUpdateCheckResult } from './menu.js'
 import { otherInstancesRunning } from './other-instances.js'
@@ -180,13 +180,9 @@ function start(): void {
     }
     main.win.once('closed', () => sheets.closeAll())
 
-    let dev: DevControls | null = null
-    if (__LOCKET_BUILD__ !== 'release' && devUrl !== null) {
-      dev = devControls({ url: devUrl.url, quit: () => app.quit(), reload: () => { if (!main.win.isDestroyed()) main.load() } })
-    }
     try {
       host = await startHost({
-        paths, bridge, state, log, dev, isDefaultHome: isDefault,
+        paths, bridge, state, log, isDefaultHome: isDefault,
         bringForward: activate => main.bringForward('show', activate),
       })
     } catch (e) {

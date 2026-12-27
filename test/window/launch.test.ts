@@ -49,7 +49,7 @@ function releaseInstall(at: string, app = WINDOW_APP): [string, string] {
 function checkout(repo: string, dev = true): string {
   const module = touch(path.join(repo, 'src', 'window', 'launch.ts'))
   if (dev) {
-    touch(path.join(repo, '.tmp-dist', 'electron-dev', 'Locket Dev.app', 'Contents', 'MacOS', 'Electron'))
+    touch(path.join(repo, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron'))
     fs.mkdirSync(path.join(repo, '.tmp-dist', 'electron-dev', 'build'), { recursive: true })
   }
   return pathToFileURL(module).href
@@ -90,13 +90,13 @@ describe('findWindow: resolution', () => {
     expect(findWindow(ON, from)).toBeNull()
   })
 
-  it('in a checkout: the dev app, launched with its build directory, while both are inside .tmp-dist/electron-dev', () => {
+  it('in a checkout: the dev app, launched with its build directory, while both are inside the checkout', () => {
     const repo = tmp()
     const from = checkout(repo)
-    const app = path.join(repo, '.tmp-dist', 'electron-dev', 'Locket Dev.app')
+    const app = path.join(repo, 'node_modules', 'electron', 'dist', 'Electron.app')
     const build = path.join(repo, '.tmp-dist', 'electron-dev', 'build')
     expect(findWindow(ON, from)).toEqual({ path: app, dev: true, bundleId: WINDOW_DEV_BUNDLE_ID, args: [build] })
-    expect(WINDOW_DEV_BUNDLE_ID).toBe('com.locket.app.dev')
+    expect(WINDOW_DEV_BUNDLE_ID).toBe('com.github.Electron')
 
     fs.rmSync(build, { recursive: true })
     expect(resolveWindow(ON, from)).toEqual({ ok: false, why: `no ${path.join('.tmp-dist', 'electron-dev', 'build')} in this checkout (npm run dev builds it)` })
@@ -106,7 +106,7 @@ describe('findWindow: resolution', () => {
     fs.rmSync(build)
     fs.mkdirSync(build)
 
-    const elsewhere = path.join(tmp(), 'Locket Dev.app')
+    const elsewhere = path.join(tmp(), 'Electron.app')
     fs.mkdirSync(elsewhere)
     fs.rmSync(app, { recursive: true })
     fs.symlinkSync(elsewhere, app)
@@ -121,7 +121,7 @@ describe('findWindow: resolution', () => {
     const from = checkout(repo, false)
     fs.mkdirSync(path.join(repo, 'native', 'window', 'bin', WINDOW_APP), { recursive: true })
     fs.mkdirSync(path.join(repo, 'node_modules', '@locket', `darwin-${process.arch}`, 'app', WINDOW_APP), { recursive: true })
-    expect(resolveWindow(ON, from)).toEqual({ ok: false, why: `no ${path.join('.tmp-dist', 'electron-dev', 'Locket Dev.app')} in this checkout (npm run dev makes it)` })
+    expect(resolveWindow(ON, from)).toEqual({ ok: false, why: `no ${path.join('node_modules', 'electron', 'dist', 'Electron.app')} in this checkout (run npm ci and npm run dev)` })
   })
 
   it('a module that does not exist resolves to nothing', () => {
@@ -158,7 +158,7 @@ function fakeHost(home: string, reply: (m: WindowShow) => unknown = () => ({ typ
 }
 
 const BUNDLE = '/Applications/Fake/Locket.app'
-const DEV_APP = '/repo/.tmp-dist/electron-dev/Locket Dev.app'
+const DEV_APP = '/repo/node_modules/electron/dist/Electron.app'
 const DEV_BUILD = '/repo/.tmp-dist/electron-dev/build'
 const LAUNCH = (home: string): WindowLaunch => ({
   home,
@@ -270,9 +270,9 @@ describe('launchWindow', () => {
 
   it('fails with io before any open when there is no window or the agent cannot start', async () => {
     const h1 = tmp()
-    const d1 = deps({ resolve: () => ({ ok: false, why: 'no .tmp-dist/electron-dev/Locket Dev.app in this checkout (npm run dev makes it)' }) })
+    const d1 = deps({ resolve: () => ({ ok: false, why: 'no node_modules/electron/dist/Electron.app in this checkout (run npm ci and npm run dev)' }) })
     expect((await ioError(launchWindowWith(LAUNCH(h1), d1))).message)
-      .toBe('the Locket window did not start (no .tmp-dist/electron-dev/Locket Dev.app in this checkout (npm run dev makes it))')
+      .toBe('the Locket window did not start (no node_modules/electron/dist/Electron.app in this checkout (run npm ci and npm run dev))')
     expect(d1.opened).toEqual([])
 
     const h2 = tmp()

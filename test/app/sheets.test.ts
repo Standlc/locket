@@ -1,7 +1,8 @@
 /** Validate approval replies at the main-process boundary. */
 import { describe, expect, it } from 'vitest'
 import type { PassphraseAsk } from '../../src/app/contracts.js'
-import { checkAnswer } from '../../src/app/sheets/model.js'
+import { MIN_NEW_PASSPHRASE, checkAnswer, graphemes } from '../../src/app/sheets/model.js'
+import { MIN_PASSPHRASE_CHARS, passphraseChars } from '../../src/types.js'
 import { validRunAnswer } from '../../src/app/sheets/run-model.js'
 import { validAnswer as validTokenAnswer } from '../../src/app/sheets/token-model.js'
 
@@ -9,6 +10,13 @@ const ASK: PassphraseAsk = {
   title: 'Change X in api [prod]', lines: [], canGrant: true, grantLabel: 'Remember for api [prod] (writes):', untilLock: true,
   maxMinutes: 720, attemptsLeft: 3, wrong: false,
 }
+
+it('the sheets ask for at least the agent\'s minimum: the same number, and graphemes never exceed code points', () => {
+  expect(MIN_NEW_PASSPHRASE).toBe(MIN_PASSPHRASE_CHARS)
+  for (const s of ['correct horse', 'cafe\u0301 au lait', '\u{1F469}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466} family', '\u{1F1EB}\u{1F1F7}\u{1F1EB}\u{1F1F7}\u{1F1EB}\u{1F1F7}\u{1F1EB}\u{1F1F7}', 'e\u0301\u0301\u0301x']) {
+    expect(graphemes(s.normalize('NFC'))).toBeLessThanOrEqual(passphraseChars(s))
+  }
+})
 
 it('accepts only one invocation when approving a run', () => {
   const answer = { duration: 'once', amount: '30', unit: 'minutes' }

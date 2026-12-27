@@ -10,6 +10,9 @@
 //   --allow-dirty     build a working tree that differs from HEAD (see "Source"); recorded as dirty.
 //   --no-addon        build without the activation addon (§7.4 falls back to a click); verify-app must then be run
 //                     with --no-addon too. Without it, a missing addon fails the build.
+//   --update-feed URL the Squirrel.Mac feed the app checks instead of the GitHub release feed (default:
+//                     $LOCKET_UPDATE_FEED); the bundled CLI then shows no update notice. Whether set or not, the
+//                     effective feed is printed, loudly when overridden, and recorded in build-info.json.
 //   LOCKET_NOTARY_PROFILE   the notarytool keychain profile (xcrun notarytool store-credentials); never in the
 //                     repository. Without it, or ad hoc, notarization is skipped, loudly.
 //
@@ -27,8 +30,9 @@
 //    (@electron/packager, fuses, notarize; verify-app's asar and fuses) all come from it, never from the repository's
 //    node_modules, which may hold anything (a local patch, a package's install script).
 //  - The commit, the dirty flag and the changed paths go into the log and into
-//    .tmp-dist/app-release/<arch>/build-info.json, with the lockfile's SHA-256, the identity, TEAM, the app's CDHash
-//    and the archives' SHA-256.
+//    .tmp-dist/app-release/<arch>/build-info.json, with the lockfile's SHA-256, the Electron zip's SHA-256 (the pin
+//    step 4 checks it against), the update feed (`updateFeed`: its URL, and `overridden` with where from), the
+//    identity, TEAM, the app's CDHash and the archives' SHA-256.
 //
 // Steps, per arch, from the staged copy (SRC), everything else under .tmp-dist/ (app-build/<arch> staging,
 // app-build/helper, cache, app-release/<arch> output); nothing is written to native/helper/bin or src/:
@@ -39,8 +43,19 @@
 //     in (that directory's SigningTeam.swift).
 //  3. The pinned Node, downloaded once into .tmp-dist/cache, checked against the release's SHASUMS256.txt and the
 //     checksums pinned below; only bin/node is extracted.
-//  4. @electron/packager (asar, no prune, no signing) and a check that Info.plist carries ElectronAsarIntegrity (and
-//     without Electron's ATS exception and privacy usage strings); packaging/Info.plist adds LSEnvironment
+//  4. The Electron zip, pinned by the SHA-256 that SRC's node_modules/electron/checksums.json lists: that package is
+//     installed from the lockfile, checked against its integrity, and must be ELECTRON_VERSION, else the build fails
+//     before step 2. SRC's @electron/get downloads the zip, or takes it from its cache, and checks it against the pin.
+//     Without the pin it would fetch SHASUMS256.txt from wherever the zip comes from, which only detects a damaged
+//     download. The build then copies the zip into staging, hashes the copy itself and compares it with the pin, and
+//     @electron/packager unpacks that copy (electronZipDir) and downloads nothing. ELECTRON_MIRROR (in any form
+//     @electron/get reads) and ELECTRON_GET_USE_PROXY are printed when set: they only move the download. A setting for
+//     another version, URL path, file name or nightly mirror (ELECTRON_CUSTOM_VERSION, ELECTRON_CUSTOM_DIR,
+//     ELECTRON_CUSTOM_FILENAME, ELECTRON_NIGHTLY_MIRROR, and their npm_config_ and npm_package_config_ forms, which npm
+//     sets from .npmrc and package.json) fails the build before anything else: a release never needs one, and
+//     @electron/get checks no checksum for a version before 1.3.2. Then @electron/packager (asar, no prune, no
+//     signing) and a check that Info.plist carries ElectronAsarIntegrity (and without Electron's ATS exception and
+//     privacy usage strings); packaging/Info.plist adds LSEnvironment
 //     NODE_DISABLE_COMPILE_CACHE=1 (node in the main process never loads a compile cache; Electron's MallocNanoZone=0
 //     kept); then Contents/Helpers/{locket-helper,node}, Contents/Resources/cli (dist, package.json,
 //     production node_modules from `npm ci --omit=dev --ignore-scripts`; no native module, no link),
@@ -122,7 +137,10 @@ function sha256(file) {
 
 export function parseArgs(argv, env = process.env) {
   const host = process.arch === 'arm64' ? 'arm64' : 'x64'
-  const o = { archs: [host], identity: env['CODESIGN_IDENTITY'] ?? null, allowAdHoc: false, allowDirty: false, noAddon: false, updateFeed: env['LOCKET_UPDATE_FEED'] ?? '' }
+  const o = {
+    archs: [host], identity: env['CODESIGN_IDENTITY'] ?? null, allowAdHoc: false, allowDirty: false, noAddon: false,
+    updateFeed: env['LOCKET_UPDATE_FEED'] ?? '', updateFeedFrom: 'LOCKET_UPDATE_FEED',
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--arch') {
@@ -141,10 +159,13 @@ export function parseArgs(argv, env = process.env) {
       o.noAddon = true
     } else if (a === '--update-feed') {
       o.updateFeed = argv[++i] ?? ''
+      o.updateFeedFrom = '--update-feed'
     } else {
       throw new Fail(`unknown option ${a}`)
     }
   }
+  // Where a compiled-in feed came from; null for none (the GitHub release feed).
+  if (o.updateFeed === '') o.updateFeedFrom = null
   if (o.identity === null || o.identity === '') {
     if (!o.allowAdHoc) throw new Fail('no signing identity: pass --identity "Developer ID Application: …" (or set CODESIGN_IDENTITY), or --allow-ad-hoc for a local test build')
     o.identity = '-'
@@ -181,6 +202,91 @@ export function withTeam(source, team) {
   }
   return source.replace(SIGNING_LINE, `export const SIGNING_TEAM = ${JSON.stringify(team)};`)
     .replace(PACKAGE_LINE, 'export const PACKAGED = true;')
+}
+
+/** The repository whose releases the default feed serves (src/updates.ts REPOSITORY; the tests hold them equal). */
+export const RELEASE_REPOSITORY = 'Standlc/locket'
+
+/**
+ * build-info.json's `updateFeed` for one arch: the feed the app checks (src/app/main/updates.ts: the compiled-in feed,
+ * else src/updates.ts githubUpdateFeed for the running version and arch), and whether, and by what, it was overridden.
+ */
+export function updateFeedInfo(o, version, arch) {
+  if (o.updateFeed !== '') return { url: o.updateFeed, overridden: true, from: o.updateFeedFrom }
+  return { url: `https://update.electronjs.org/${RELEASE_REPOSITORY}/darwin-${arch}/${encodeURIComponent(version)}`, overridden: false }
+}
+
+/** The build's line about the update feed: loud when the feed is not the GitHub release feed. */
+export function updateFeedLine(o) {
+  if (o.updateFeed === '') return `== update feed: the GitHub release feed (update.electronjs.org/${RELEASE_REPOSITORY}); the CLI shows update notices`
+  return `!! UPDATE FEED OVERRIDDEN by ${o.updateFeedFrom}: ${o.updateFeed}. The app takes its updates from there only and the CLI shows no update notice; recorded in build-info.json`
+}
+
+/**
+ * The pinned SHA-256 of `electron-v<electronVersion>-darwin-<arch>.zip`, as @electron/get's `checksums` (step 4),
+ * from the electron package's parsed package.json (`pkg`) and checksums.json (`checksums`). Fails unless the package is
+ * electron `electronVersion` and lists that zip with a SHA-256.
+ */
+export function electronChecksums({ pkg, checksums, electronVersion, arch }) {
+  if (pkg?.name !== 'electron' || pkg.version !== electronVersion) {
+    throw new Fail(`node_modules/electron is ${pkg?.name === 'electron' ? pkg.version : 'not the electron package'}; this build pins Electron ${electronVersion}`)
+  }
+  const zip = `electron-v${electronVersion}-darwin-${arch}.zip`
+  const hash = checksums !== null && typeof checksums === 'object' && Object.hasOwn(checksums, zip) ? checksums[zip] : undefined
+  if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) throw new Fail(`node_modules/electron/checksums.json lists no SHA-256 for ${zip}`)
+  return { [zip]: hash }
+}
+
+/** electronChecksums from `src`'s node_modules/electron, installed by npm ci from the staged lockfile (regular files in `src` only). */
+export function stagedElectronChecksums(src, electronVersion, arch) {
+  const read = name => {
+    const file = path.join(src, 'node_modules', 'electron', name)
+    const st = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (st === undefined || !st.isFile() || !fs.realpathSync(file).startsWith(fs.realpathSync(src) + path.sep)) {
+      throw new Fail(`node_modules/electron/${name} is not a regular file of the staged source`)
+    }
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch (e) {
+      throw new Fail(`node_modules/electron/${name}: ${e.message}`)
+    }
+  }
+  return electronChecksums({ pkg: read('package.json'), checksums: read('checksums.json'), electronVersion, arch })
+}
+
+/**
+ * The names @electron/get's artifact-utils.js mirrorVar reads, in every spelling it tries: npm_config_electron_* and
+ * NPM_CONFIG_ELECTRON_* (npm sets these from .npmrc when it runs the build), npm_package_config_electron_* (npm sets
+ * these from package.json "config"), and ELECTRON_*. @electron/get reads no .npmrc or package.json itself, only these
+ * variables. Case is ignored, so this matches a few names @electron/get does not read.
+ */
+const ELECTRON_GET_SETTING = /^(?:npm_config_electron_|npm_package_config_electron_|electron_)(mirror|nightly_?mirror|custom_?dir|custom_?filename|custom_?version)$/i
+
+/**
+ * The variables in `env` that change @electron/get's download, sorted. `refused`: another version, URL path, file name
+ * or nightly mirror, set at all (even empty). A release never needs them, and another version can be one that
+ * @electron/get checks no checksum for (before 1.3.2). `noted`: a mirror, or ELECTRON_GET_USE_PROXY, when not empty.
+ * These only move the download, which is still checked against the pin.
+ */
+export function electronDownloadSettings(env) {
+  const refused = []
+  const noted = []
+  for (const name of Object.keys(env).sort()) {
+    const setting = ELECTRON_GET_SETTING.exec(name)?.[1].toLowerCase()
+    if (setting !== undefined && setting !== 'mirror') refused.push(name)
+    else if (env[name] && (setting === 'mirror' || name === 'ELECTRON_GET_USE_PROXY')) noted.push(name)
+  }
+  return { refused, noted }
+}
+
+/** Fails when `env` holds a refused @electron/get setting (electronDownloadSettings); returns the noted ones. */
+export function checkElectronDownloadSettings(env) {
+  const { refused, noted } = electronDownloadSettings(env)
+  if (refused.length > 0) {
+    throw new Fail(`${refused.join(', ')} set: @electron/get would fetch another Electron version, path or file, which a release never uses. ` +
+      `Unset ${refused.length === 1 ? 'it' : 'them'} (npm also sets npm_config_* from .npmrc and npm_package_config_* from package.json "config")`)
+  }
+  return noted
 }
 
 // ---------------------------------------------------------------------------
@@ -286,9 +392,13 @@ function prepareSource(state) {
   }
 }
 
-/** A module of the staged source's node_modules (by package name) or its scripts (by path), never the repository's. */
-async function stagedImport(src, name) {
-  const file = name.startsWith('scripts/') ? path.join(src, name) : createRequire(path.join(src, 'package.json')).resolve(name)
+/**
+ * A module of the staged source's node_modules (by package name) or its scripts (by path), never the repository's. With
+ * `from`, a package name resolves the way package `from` resolves it (@electron/get as @electron/packager imports it).
+ */
+async function stagedImport(src, name, from = null) {
+  const root = createRequire(path.join(src, 'package.json'))
+  const file = name.startsWith('scripts/') ? path.join(src, name) : (from === null ? root : createRequire(root.resolve(from))).resolve(name)
   if (!file.startsWith(src + path.sep)) throw new Fail(`${name} resolves outside the staged source: ${file}`)
   return import(pathToFileURL(file).href)
 }
@@ -369,16 +479,41 @@ function buildAddon(src, arch, identity, noAddon) {
   return addon
 }
 
-/** Step 4: packager, then our parts (from `src`). Returns the app path. */
-async function packageApp({ src, electronVersion, arch, stage, appCode, team, helperDir, identity, noAddon }) {
+/**
+ * Step 4 (the Electron zip): the zip `checksums` pins (stagedElectronChecksums), fetched by `src`'s @electron/get
+ * (downloaded, or from its cache) and checked by it against the pin. Then a copy in `dir`, hashed here and compared
+ * with the pin again, so the check holds even where @electron/get skips its own (versions before 1.3.2) and whatever
+ * happens to its cache afterwards. Returns `dir`, for packager's electronZipDir. `get` is for the tests only (a
+ * downloader, a cache root, mirror options); buildApp passes none.
+ */
+export async function fetchElectronZip({ src, electronVersion, arch, checksums, dir, get = {} }) {
+  checkElectronDownloadSettings(process.env)
+  const [[name, pinned]] = Object.entries(checksums)
+  const { downloadArtifact } = await stagedImport(src, '@electron/get', '@electron/packager')
+  const fetched = await downloadArtifact({ ...get, version: electronVersion, platform: 'darwin', arch, artifactName: 'electron', checksums })
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+  const zip = path.join(dir, name)
+  fs.copyFileSync(fetched, zip)
+  const actual = sha256(zip)
+  if (actual !== pinned) throw new Fail(`${name}: SHA-256 ${actual}, but node_modules/electron/checksums.json pins ${pinned}`)
+  log(`${name}: SHA-256 ${actual}, as pinned`)
+  return dir
+}
+
+/** Step 4: packager on the pinned Electron zip (fetchElectronZip), then our parts (from `src`). Returns the app path. */
+async function packageApp({ src, electronVersion, checksums, arch, stage, appCode, team, helperDir, identity, noAddon }) {
   const { packager } = await stagedImport(src, '@electron/packager')
   const pkg = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8'))
+  const electronZipDir = await fetchElectronZip({ src, electronVersion, arch, checksums, dir: path.join(stage, 'electron-zip') })
   const out = path.join(stage, 'packager')
   fs.rmSync(out, { recursive: true, force: true })
   const tmpdir = path.join(stage, 'packager-tmp')
   fs.mkdirSync(tmpdir, { recursive: true })
   const [dir] = await packager({
     dir: appCode, out, tmpdir, platform: 'darwin', arch, electronVersion,
+    // The zip fetchElectronZip hashed: packager unpacks it and downloads nothing.
+    electronZipDir,
     asar: true, prune: false, overwrite: true, quiet: true, junk: true, derefSymlinks: true,
     name: 'Locket', executableName: 'Locket', appBundleId: APP_ID, appVersion: pkg.version, buildVersion: pkg.version,
     appCategoryType: 'public.app-category.developer-tools', icon: path.join(src, 'packaging', 'AppIcon.icns'),
@@ -495,12 +630,14 @@ async function archives({ src, app, outDir, arch, identity, adHoc, profile }) {
 }
 
 /** build-info.json's content for one arch (see "Source" in the header). */
-export function buildInfo({ state, o, team, arch, version, electronVersion, lockfile, cdhash, files, notarized }) {
+export function buildInfo({ state, o, team, arch, version, electronVersion, electronZip, lockfile, cdhash, files, notarized }) {
+  const [[zip, zipSha256]] = Object.entries(electronZip)
   return {
     name: 'Locket', version, arch,
     commit: state.commit, dirty: state.dirty, ...(state.dirty ? { changes: state.changes, dirtyAllowedBy: o.dirtyAllowed } : {}),
     packageLock: { sha256: lockfile },
-    node: NODE_VERSION, electron: electronVersion,
+    node: NODE_VERSION, electron: electronVersion, electronZip: { file: zip, sha256: zipSha256 },
+    updateFeed: updateFeedInfo(o, version, arch),
     identity: o.adHoc ? 'ad hoc' : o.identity, team, notarized,
     app: { cdhash },
     archives: Object.fromEntries(Object.entries(files).map(([kind, file]) => [kind, { file: path.basename(file), sha256: sha256(file) }])),
@@ -509,6 +646,12 @@ export function buildInfo({ state, o, team, arch, version, electronVersion, lock
 
 export async function buildApp(o) {
   log(`Locket.app ${o.archs.join(' + ')}, identity ${o.adHoc ? 'ad hoc' : o.identity}`)
+  console.log(updateFeedLine(o))
+  // Before anything else: a setting for another Electron version, path or file fails the build (step 4).
+  const electronGet = checkElectronDownloadSettings(process.env)
+  if (electronGet.length > 0) {
+    console.log(`!! ${electronGet.join(', ')} set: @electron/get may download Electron from elsewhere; the zip must still match the pinned SHA-256`)
+  }
   const profile = process.env['LOCKET_NOTARY_PROFILE'] ?? ''
   const state = sourceState()
   checkSource(state, o)
@@ -523,6 +666,9 @@ export async function buildApp(o) {
     const { verifyApp } = await stagedImport(src, 'scripts/verify-app.mjs')
     const version = JSON.parse(fs.readFileSync(path.join(src, 'package.json'), 'utf8')).version
     const lockfile = sha256(path.join(src, 'package-lock.json'))
+    // 4's pin, read before anything is built: the staged electron package must be ELECTRON_VERSION and list each zip.
+    const electronZips = Object.fromEntries(o.archs.map(arch => [arch, stagedElectronChecksums(src, electronVersion, arch)]))
+    log(`Electron ${electronVersion}: ${Object.values(electronZips).map(c => Object.keys(c)[0]).join(', ')} pinned by the lockfile's node_modules/electron/checksums.json`)
     // 2. The helper's release flavour, both requested arches at once, into staging; TEAM is what it compiled in.
     const helperDir = path.join(TMP, 'app-build', 'helper')
     fs.rmSync(helperDir, { recursive: true, force: true })
@@ -543,7 +689,7 @@ export async function buildApp(o) {
       stageCli(src, path.join(stage, 'cli'), githubReleaseUpdates)
       const appCode = await buildAppCode({ mode: 'release', out: path.join(stage, 'app-code'), updateFeed: o.updateFeed, signingTeam: team })
       // 4, 5.
-      const built = await packageApp({ src, electronVersion, arch, stage, appCode, team, helperDir, identity: o.identity, noAddon: o.noAddon })
+      const built = await packageApp({ src, electronVersion, checksums: electronZips[arch], arch, stage, appCode, team, helperDir, identity: o.identity, noAddon: o.noAddon })
       await fuseAndSign(src, built, arch, o.identity, o.adHoc)
       const outDir = path.join(TMP, 'app-release', arch)
       fs.rmSync(outDir, { recursive: true, force: true })
@@ -562,7 +708,7 @@ export async function buildApp(o) {
       const files = await archives({ src, app, outDir, arch, identity: o.identity, adHoc: o.adHoc, profile })
       const failed = await verifyApp(app, { noAddon: o.noAddon, archives: files, githubReleaseUpdates })
       if (failed > 0) throw new Fail(`verify-app: ${failed} check(s) failed for ${arch}`)
-      const info = buildInfo({ state, o, team, arch, version, electronVersion, lockfile, cdhash: cdhashOf(app), files, notarized })
+      const info = buildInfo({ state, o, team, arch, version, electronVersion, electronZip: electronZips[arch], lockfile, cdhash: cdhashOf(app), files, notarized })
       fs.writeFileSync(path.join(outDir, 'build-info.json'), JSON.stringify(info, null, 2) + '\n')
       log(`${path.relative(ROOT, path.join(outDir, 'build-info.json'))}: ${state.commit}${state.dirty ? ' (dirty)' : ''}`)
       results.push({ arch, app, ...files })

@@ -13,8 +13,8 @@ import type { GrantView, Request, Response, StatusResponse, TokenView } from '..
 import type { AuditEntry } from '../src/types.js'
 import { DEFAULT_SETTINGS, NESTED_MARKER, TOKEN_ENV } from '../src/types.js'
 import {
-  API, IN_API, IN_NEW, IN_WEB, OUTSIDE, STATUS, WEB, cleanupHomes, errorText, fake, listFor, projectResponse,
-  resetOutput, startCapture, stderr, stdout, stopCapture, type ProjectSpec,
+  API, IN_API, IN_NEW, IN_WEB, OUTSIDE, STATUS, WEB, callerAt, cleanupHomes, entry, errorText, fake, listFor,
+  projectResponse, resetOutput, startCapture, stderr, stdout, stopCapture, type ProjectSpec,
 } from './helpers/cli.js'
 
 beforeEach(() => {
@@ -308,6 +308,109 @@ describe('log', () => {
     resetOutput()
     expect(await fake().run(['log'])).toBe(0)
     expect(stderr()).toBe('no log entries\n')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// terminal-safe output (displaySafe): what callers and processes chose is shown, never acted on
+
+describe('terminal-safe output', () => {
+  const RLO = String.fromCodePoint(0x202e)
+  const ZWSP = String.fromCodePoint(0x200b)
+  /** Any control character but the newline that ends each line. */
+  const CONTROL = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/
+
+  it('log: escape sequences, bidi overrides and line breaks in the audit log show as text; columns still line up', async () => {
+    const f = fake({ now: NOW })
+    const base = { pid: 1, cwd: '/work/api', repo: null, names: ['DB_URL'], verified: true }
+    const entries: AuditEntry[] = [
+      // A caller that erases the row above when the user reads the log, and a process that renames itself.
+      { ...base, ts: new Date(NOW - 30_000).toISOString(), op: 'run', project: 'api', env: 'prod', command: ['sh', '-c', ": '\x1b[1A\x1b[2K';echo done"], outcome: 'grant', grant_id: 'aaaa1111-x', chain: `locket ← ev${RLO}il\x1b]0;title\x07 ← zsh` },
+      { ...base, ts: new Date(NOW - 20_000).toISOString(), op: 'run', project: 'api', env: 'prod', command: ['printf', `\x1b[2J\x1b[H${'x'.repeat(60)}`], outcome: 'prompt', agent: `claude${RLO} (4242)` },
+      // A line no agent writes (the file is the user's): every field is still shown as text.
+      { ...base, ts: new Date(NOW - 10_000).toISOString(), op: 'get', project: 'api\x1b[8m', env: 'prod\nfake', command: [], outcome: 'error', detail: `bad\x1b[2J${ZWSP}` },
+    ]
+    const file = path.join(f.home, 'audit.jsonl')
+    const written = entries.map(e => JSON.stringify(e)).join('\n') + '\n'
+    fs.writeFileSync(file, written)
+    expect(await f.run(['log'])).toBe(0)
+    expect(stdout()).toBe(table([
+      [when(NOW - 30_000, NOW), 'api', 'prod', `sh -c ': '\\''�[1A�[2K'\\'';echo done'`, '1', 'grant aaaa1111', 'locket ← ev�il�]0;title� ← zsh'],
+      [when(NOW - 20_000, NOW), 'api', 'prod', `printf '�[2J�[H${'x'.repeat(24)}…`, '1', 'prompt', 'claude� (4242)'],
+      [when(NOW - 10_000, NOW), 'api�[8m', 'prod↵fake', 'get', '1', 'error bad�[2J�', '-'],
+    ], { header: ['TIME', 'PROJECT', 'ENV', 'WHAT', 'N', 'OUTCOME', 'BY'] }) + '\n')
+    expect(stdout()).not.toMatch(CONTROL)
+    expect(fs.readFileSync(file, 'utf8')).toBe(written)                       // the log itself stays exact
+  })
+
+  it('grants ls: requesters, process names and token labels show as text; the label is cut after cleaning', async () => {
+    const grant: GrantView = { ...RUN_GRANT, requester: 'locket ← zsh\x1b[2K\r ← iTerm2' }
+    const token: TokenView = {
+      ...SESSION_TOKEN, agent: null, label: `fix tests${RLO}${ZWSP} now\x1b[8m hidden`,
+      root: { ...SESSION_TOKEN.root, name: 'cla\x1b[31mude' },
+    }
+    const f = fake({ now: NOW, respond: () => ({ type: 'grants', grants: [grant], tokens: [token] }) })
+    expect(await f.run(['grants', 'ls'])).toBe(0)
+    expect(stdout()).toBe(table([
+      ['run', 'api', 'staging', 'all', when(NOW + 15 * 60_000, NOW), 'locket ← zsh�[2K↵ ← iTerm2', 'aaaa1111'],
+      ['token', 'api', 'staging', 'PSQL_URL,STRIPE_KEY', 'cla�[31mude (4242) exits', 'cla�[31mude (4242) "fix tests�� now�[8m hid…"', 'cccc3333'],
+    ], { header: ['KIND', 'PROJECT', 'ENV', 'NAMES', 'EXPIRES', 'WHO', 'ID'] }) + '\n')
+    expect(stdout()).not.toMatch(CONTROL)
+  })
+
+  it('doctor: the chain, the agent and the token root show as text', async () => {
+    const requester = { verified: true, chain: `locket ← ev\x1b[1Ail${RLO} ← zsh`, agent: 'claude\x1b[8m (4242)', tokenRoot: 'zsh\n(812)' }
+    const f = fake({ running: { ...STATUS, requester } })
+    await f.run(['doctor'])
+    expect(stdout()).toContain('\nthis process: locket ← ev�[1Ail� ← zsh\n  AI agent: claude�[8m (4242) (user grants never cover it)\n  a token would bind to zsh↵(812)\n')
+    expect(stdout()).not.toMatch(CONTROL)
+    expect(requesterLines({ verified: false, whyUnverified: 'odd\x1b[2Jreason', chain: '', agent: null, tokenRoot: null })[0])
+      .toBe('this process: not verified (odd�[2Jreason)')
+    expect(requesterLines({ verified: true, chain: 'locket', agent: null, tokenRoot: null, tokenRefused: `x${RLO}y` })[2]).toBe('  no token: x�y')
+  })
+
+  it('project ls, ls and errors: repository identities, folder paths and notes show as text', async () => {
+    const odd: ProjectSpec = {
+      ...API, id: 'p-odd', name: 'odd', scopes: [{ kind: 'repo', identity: `github.com/acme/od\x1b[8md${RLO}` }],
+      entries: [entry('prod', 'TOKEN', { notes: `rotate\x1b[2J monthly${ZWSP}` })],
+    }
+    const dir: ProjectSpec = { ...API, id: 'p-dir', name: 'dir', scopes: [{ kind: 'repo', identity: 'dir:/work/a\x1b[1Ab/.git' }], entries: [] }
+    const f = fake({ list: listFor(IN_API, [odd, dir]) })
+    expect(await f.run(['project', 'ls'])).toBe(0)
+    expect(stdout()).toBe(table([
+      ['', 'dir', '/work/a�[1Ab', 'prod, staging', 'staging', '0'],
+      ['', 'odd', 'github.com/acme/od�[8md�', 'prod, staging', 'staging', '1'],
+    ], { header: ['', 'NAME', 'REPOSITORY', 'ENVIRONMENTS', 'DEFAULT', 'ENTRIES'] }) + '\n')
+    resetOutput()
+    expect(await f.run(['ls', '--project', 'odd'])).toBe(0)
+    expect(stdout()).toContain('odd  github.com/acme/od�[8md�  default staging\n')
+    expect(stdout()).toContain('rotate�[2J monthly�')
+    expect(stdout()).not.toMatch(CONTROL)
+    // An error quoting every project's repository (selectProject's no_project), and one from the agent.
+    resetOutput()
+    expect(await fake({ caller: OUTSIDE, list: listFor(OUTSIDE, [odd, dir]) }).run(['ls'])).toBe(3)
+    expect(stderr()).toContain('projects: dir (repo:dir:/work/a�[1Ab/.git), odd (repo:github.com/acme/od�[8md�)\n')
+    expect(stderr()).not.toMatch(CONTROL)
+    resetOutput()
+    const refusal: Response = { type: 'error', code: 'token_invalid', message: `LOCKET_TOKEN belongs to another session (cl\x1b[2Kaude${RLO} 4242)` }
+    expect(await fake({ respond: () => refusal }).run(['grants', 'ls'])).not.toBe(0)
+    expect(stderr()).toBe(errorText('LOCKET_TOKEN belongs to another session (cl�[2Kaude� 4242)'))
+  })
+
+  it('errors: a line break in the folder or a repository of no_project shows as ↵; the message keeps its own lines', async () => {
+    const odd: ProjectSpec = { ...API, id: 'p-odd', name: 'odd', scopes: [{ kind: 'repo', identity: 'dir:/work/a\nerror: fake\r/.git' }], entries: [] }
+    const caller = callerAt('/work/b\nc', null)
+    expect(await fake({ caller, list: listFor(caller, [odd]) }).run(['ls'])).toBe(3)
+    expect(stderr()).toBe(errorText('no project for /work/b↵c\nprojects: odd (repo:dir:/work/a↵error: fake↵/.git)', [
+      'locket project add b-c  # links when Git is initialized here',
+      'locket project ls',
+    ]))
+    expect(stderr().split('\n')).toHaveLength(5)
+  })
+
+  it('commander\'s own parse errors quote the caller\'s argv as given (README: not sanitized)', async () => {
+    expect(await fake().run(['ls', '--bo\x1b[2Jgus'])).toBe(2)
+    expect(stderr()).toContain("unknown option '--bo\x1b[2Jgus'")
   })
 })
 

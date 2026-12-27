@@ -50,10 +50,9 @@ function noEval(file) {
 }
 
 /** esbuild options for one page script. */
-function pageScriptOptions({ entry, outfile, target, mode }) {
+function pageScriptOptions({ target, mode }) {
   return {
     logLevel: 'warning', legalComments: 'none', charset: 'utf8', target,
-    entryPoints: [entry],
     bundle: true,
     minify: true,
     format: 'iife',
@@ -62,7 +61,6 @@ function pageScriptOptions({ entry, outfile, target, mode }) {
     jsx: 'automatic',
     alias: { '@': UI },
     define: { 'process.env.NODE_ENV': '"production"', __LOCKET_BUILD__: JSON.stringify(mode ?? 'release') },
-    outfile,
     metafile: true,
     sourcemap: false,
     tsconfig: path.join(UI, 'tsconfig.json'),
@@ -88,14 +86,33 @@ export async function buildCss({ out, browsers, sheets }) {
   })
 }
 
-/** Bundle each standalone sheet's renderer. */
-async function buildSheetScript({ out, target, mode }) {
-  for (const name of SHEET_PAGES) {
-    const outfile = path.join(out, name + '.js')
-    const r = await esbuild.build(pageScriptOptions({ entry: path.join(SHEETS, name + '.tsx'), outfile, target, mode }))
-    checkInputs(r.metafile, [SHEETS])
-    noEval(outfile)
+export function sheetOptions({ out, target, mode }) {
+  return {
+    ...pageScriptOptions({ target, mode }),
+    entryPoints: SHEET_PAGES.map(name => path.join(SHEETS, name + '.tsx')),
+    outdir: out,
   }
+}
+
+export function buildSheetHtml(out) {
+  for (const name of SHEET_PAGES) {
+    const html = fs.readFileSync(path.join(SHEETS, name + '.html'), 'utf8')
+    checkHtml(html, name + '.js', name + '.html')
+    fs.writeFileSync(path.join(out, name + '.html'), html)
+  }
+}
+
+export async function buildPage({ out, target, mode }) {
+  const html = fs.readFileSync(path.join(UI, 'index.html'), 'utf8')
+  checkHtml(html, 'app.js', 'index.html')
+  const js = await esbuild.build({
+    ...pageScriptOptions({ target, mode }),
+    entryPoints: [path.join(UI, 'index.tsx')],
+    outfile: path.join(out, 'app.js'),
+  })
+  checkInputs(js.metafile, [])
+  noEval(path.join(out, 'app.js'))
+  fs.writeFileSync(path.join(out, 'index.html'), html)
 }
 
 /**
@@ -103,22 +120,14 @@ async function buildSheetScript({ out, target, mode }) {
  * `browsers`: autoprefixer's list; `sheets`: also build the Electron sheet pages.
  */
 export async function buildUi({ out, target, browsers, sheets = false, mode = 'release' }) {
-  const html = fs.readFileSync(path.join(UI, 'index.html'), 'utf8')
-  checkHtml(html, 'app.js', 'index.html')
   fs.rmSync(out, { recursive: true, force: true })
   fs.mkdirSync(out, { recursive: true })
-
-  const js = await esbuild.build(pageScriptOptions({ entry: path.join(UI, 'index.tsx'), outfile: path.join(out, 'app.js'), target, mode }))
-  checkInputs(js.metafile, [])
-  noEval(path.join(out, 'app.js'))
+  await buildPage({ out, target, mode })
   await buildCss({ out, browsers, sheets })
-  fs.writeFileSync(path.join(out, 'index.html'), html)
   if (sheets) {
-    await buildSheetScript({ out, target, mode })
-    for (const name of SHEET_PAGES) {
-      const html = fs.readFileSync(path.join(SHEETS, name + '.html'), 'utf8')
-      checkHtml(html, name + '.js', name + '.html')
-      fs.writeFileSync(path.join(out, name + '.html'), html)
-    }
+    const result = await esbuild.build(sheetOptions({ out, target, mode }))
+    checkInputs(result.metafile, [SHEETS])
+    for (const name of SHEET_PAGES) noEval(path.join(out, name + '.js'))
+    buildSheetHtml(out)
   }
 }

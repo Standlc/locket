@@ -7,8 +7,7 @@ import Security
 ///
 /// - The candidate comes only from the helper's own real path (Installation.swift); requests never supply an
 ///   executable or a requirement. Release: `BUNDLE/Contents/MacOS/Locket`, identifier `com.locket.app`.
-///   The dev build: `<repo>/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron`, identifier
-///   `com.locket.app.dev`. The process's executable (proc_pidpath, real path) must be the candidate.
+///   Development uses the stock Electron executable in this checkout's node_modules.
 /// - Its complete kernel argv must be one the app runs with (permitted): release `[exe]`, then optionally `--home ABS`
 ///   and a `-psn_` serial, each at most once; dev exactly `[exe, <repo>/.tmp-dist/electron-dev/build (by real path),
 ///   --home ABS]` plus optionally `--dev-url http://127.0.0.1:PORT/dev.html`. Every other argument (every Chromium
@@ -18,15 +17,12 @@ import Security
 ///   rule: no `NODE_*`, `ELECTRON_*` or `DYLD_*` variable anywhere in the area (but the Info.plist's
 ///   `NODE_DISABLE_COMPILE_CACHE=1`, and `NODE_EXTRA_CA_CERTS`). Electron's main process is node: NODE_COMPILE_CACHE
 ///   would make the genuine, signed app run other bytecode for main.mjs.
-/// - The running process is valid against the candidate's signature (`signature`: TEAM and its identifier, with
+/// - In a release installation the running process is valid against the candidate's signature (`signature`: TEAM and its identifier, with
 ///   entitlements exactly CodeSigning.appEntitlements), with CS_VALID, CS_RUNTIME and not CS_DEBUGGED
 ///   (CodeSigning.validGuest), by audit token when the agent passed one, else by pid; its on-disk bundle satisfies the
 ///   same requirement with every sealed resource (CodeSigning.staticFlags); it is valid again after that.
-/// - Dev only (§8.2): the dev flavour built without TEAM has no Team ID to check, so its dev candidate is pinned
-///   instead to the ad hoc dev app's CDHash that build.sh read from the app it found (SigningTeam.devWindowCDHash):
-///   `identifier "com.locket.app.dev" and cdhash H"PIN"`, entitlements exactly CodeSigning.devAdhocEntitlements
-///   (allow-jit and disable-library-validation), and every other rule above unchanged. With TEAM the pin is ignored;
-///   the release flavour has no pin path at all. A helper with neither TEAM nor a pin attests nothing.
+/// - Only a development helper installed in the checkout accepts stock Electron. It checks the
+///   checkout paths and the agent's separate vault home in place of release code signing.
 /// - The process tuple (pid, pidversion, uniqueid, start, uid, not a zombie) and its executable path are checked
 ///   before and after, so exec or pid reuse cannot carry an attestation over.
 enum WindowTrust {
@@ -68,29 +64,11 @@ enum WindowTrust {
         let entitlements: [String: Bool]
     }
 
-    /// TEAM's requirement and the app's entitlements; without TEAM, the dev candidate of the dev flavour only, the
-    /// pinned CDHash and the ad hoc dev app's entitlements (see the header); nil: the candidate is never attested.
+    /// Release verification also applies to a development helper placed in a release bundle.
     static func signature(_ candidate: Candidate) -> Signature? {
-        if let team = CodeSigning.team {
-            return Signature(requirement: CodeSigning.requirementText(identifier: candidate.identifier, team: team),
-                             entitlements: CodeSigning.appEntitlements)
-        }
-        #if !LS_RELEASE
-        if case .development = candidate.form, let pin = CodeSigning.devWindowPin {
-            return Signature(requirement: CodeSigning.pinRequirementText(identifier: candidate.identifier, cdhash: pin),
-                             entitlements: CodeSigning.devAdhocEntitlements)
-        }
-        #endif
-        return nil
-    }
-
-    /// Whether any candidate can have a signature: TEAM, or a pin (the dev flavour). Without either, nothing is read.
-    static var mayAttest: Bool {
-        #if LS_RELEASE
-        return CodeSigning.team != nil
-        #else
-        return CodeSigning.team != nil || CodeSigning.devWindowPin != nil
-        #endif
+        guard case .release = candidate.form, let team = CodeSigning.team else { return nil }
+        return Signature(requirement: CodeSigning.requirementText(identifier: candidate.identifier, team: team),
+                         entitlements: CodeSigning.appEntitlements)
     }
 
     static func candidates(helper: String) -> [Candidate] {
@@ -98,9 +76,13 @@ enum WindowTrust {
         case .release(let bundle):
             return [Candidate(executable: Installation.appExecutable(bundle), identifier: Installation.appIdentifier,
                               form: .release)]
+        #if LS_RELEASE
+        case .development: return []
+        #else
         case .development(let repo):
             return [Candidate(executable: Installation.devAppExecutable(repo), identifier: Installation.devAppIdentifier,
                               form: .development(build: Installation.devBuild(repo)))]
+        #endif
         case nil:
             return []
         }
@@ -181,9 +163,25 @@ enum WindowTrust {
         return (1...65535).contains(n)
     }
 
+    #if !LS_RELEASE
+    /// The agent launches both peer and se-agree. Read its startup home, independent of the window.
+    private static func matchesDevHome(_ home: String) -> Bool {
+        guard let real = LauncherCheck.realPath(home), let user = getpwuid(geteuid()) else { return false }
+        for base in [NSHomeDirectory(), String(cString: user.pointee.pw_dir)] {
+            if real == LauncherCheck.realPath(base + "/Library/Application Support/locket") { return false }
+        }
+        let prefix = "LOCKET_HOME=".utf8
+        var agentHome: String?
+        let (args, _) = PeerIdentity.procArgs(getppid(), onEnv: { entry in
+            if entry.starts(with: prefix) { agentHome = String(decoding: entry.dropFirst(prefix.count), as: UTF8.self) }
+        })
+        return args != nil && agentHome.flatMap(LauncherCheck.realPath) == real
+    }
+    #endif
+
     private static func attest(_ process: Process, audit: Data?, panel: PanelMode? = nil) -> Bool {
         var scan = EnvironmentRules.Scan(.window)
-        guard mayAttest, let before = try? PeerIdentity.info(process.pid), process.matches(before),
+        guard let before = try? PeerIdentity.info(process.pid), process.matches(before),
               let helperPath = PeerIdentity.path(getpid()), let helper = LauncherCheck.realPath(helperPath),
               let processPath = PeerIdentity.path(process.pid), let executable = LauncherCheck.realPath(processPath),
               let arguments = PeerIdentity.procArgs(process.pid, onEnv: { scan.add($0, trailing: false) },
@@ -196,13 +194,24 @@ enum WindowTrust {
                           && Array(arguments.argv.dropFirst()) == panel.arguments($0.form)
                   }
                   return permittedArguments(arguments, form: $0.form)
-              }),
-              let signature = signature(candidate), let requirement = CodeSigning.requirement(signature.requirement)
-        else { return false }
-        let guest: CodeSigning.Guest = audit.map { .audit($0) } ?? .pid(process.pid)
-        guard let code = CodeSigning.validGuest(guest, requirement: requirement, entitlements: signature.entitlements),
-              CodeSigning.staticallyValid(code, requirement: requirement),
-              SecCodeCheckValidity(code, [], requirement) == errSecSuccess else { return false }
+              }) else { return false }
+
+        switch candidate.form {
+        case .release:
+            let guest: CodeSigning.Guest = audit.map { .audit($0) } ?? .pid(process.pid)
+            guard let signature = signature(candidate), let requirement = CodeSigning.requirement(signature.requirement),
+                  let code = CodeSigning.validGuest(guest, requirement: requirement, entitlements: signature.entitlements),
+                  CodeSigning.staticallyValid(code, requirement: requirement),
+                  SecCodeCheckValidity(code, [], requirement) == errSecSuccess else { return false }
+        case .development(let build):
+            #if LS_RELEASE
+            return false
+            #else
+            guard executable == candidate.executable, LauncherCheck.realPath(build) == build else { return false }
+            // Panels are spawned directly by this helper. A vault window must use its agent's home.
+            if panel == nil && !matchesDevHome(arguments.argv[3]) { return false }
+            #endif
+        }
         guard let after = try? PeerIdentity.info(process.pid), process.matches(after),
               let afterPath = PeerIdentity.path(process.pid), LauncherCheck.realPath(afterPath) == executable else { return false }
         return true
@@ -211,10 +220,10 @@ enum WindowTrust {
 
 /// `debug-trust` (hidden, for test.sh and scripts/verify-app.mjs; never shows UI, attests nothing): the rules above as
 /// this binary applies them from its own real path. `{window_argv?, window_env?, agent_argv?, agent_env?, parent_env?,
-/// bundle?, entitlements?}` → `{type:'trust', flavor, installation, team, dev_window_cdhash (the dev flavour only),
+/// bundle?, entitlements?}` → `{type:'trust', flavor, installation, team,
 /// launcher, window, window_argv_ok, window_env_ok, agent_argv_why, agent_env_why, parent_env_why, bundle_ok,
 /// entitlements_ok, node_entitlements_ok, window_entitlements_ok}`. Each window candidate carries the requirement and
-/// the entitlement names of its `signature` (null when it is never attested).
+/// the entitlement names of its `signature` (null when no signature is required or available).
 /// An environment is a list of `NAME=VALUE` strings where an empty string ends the environment proper (later strings
 /// are trailing, as procargs reads them); `parent_env: true` applies the agent rule to this helper's actual parent,
 /// whose area is read as the launcher check reads it (whole, or refused);
@@ -330,15 +339,12 @@ enum DebugTrust {
         if req.bundle == true, case .release(let bundle) = installation, let team {
             bundleOk = .bool(CodeSigning.bundleValid(bundle, team: team))
         }
-        var fields: [(String, JSONValue)] = [
+        let fields: [(String, JSONValue)] = [
             (Key.type, .string("trust")),
             ("flavor", .string(Installation.flavor)),
             ("installation", place),
             ("team", team.map { .string($0) } ?? .null),
         ]
-        #if !LS_RELEASE
-        fields.append(("dev_window_cdhash", CodeSigning.devWindowPin.map { .string($0) } ?? .null))
-        #endif
         return .object(fields + [
             ("launcher", launcher),
             ("window", .array(window)),

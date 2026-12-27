@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import fs from 'node:fs/promises'
+import type { Stats } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -254,6 +255,148 @@ describe('detectRepo with hand-made git metadata', () => {
   })
 })
 
+describe('detectRepo checks who owns the git metadata (module header)', () => {
+  // Files another account owns, without root: the system's own. A test run as root owns them, so it skips these.
+  const ROOT_DIR = '/usr/share'
+  const ROOT_FILE = '/private/etc/hosts'
+  const asRoot = process.getuid?.() === 0
+  const ORIGIN = '[remote "origin"]\n\turl = git@github.com:Acme/Api.git\n'
+
+  /** A repository owned by the user at `<tmp>/<name>` whose origin is github.com/Acme/Api. */
+  async function ownRepo(name: string): Promise<string> {
+    const dir = path.join(tmp, name)
+    await fs.mkdir(path.join(dir, '.git'), { recursive: true })
+    await fs.writeFile(path.join(dir, '.git', 'config'), ORIGIN)
+    return dir
+  }
+
+  it('the user\'s own repository still resolves, and with no uid there is no check', async () => {
+    const dir = await ownRepo('owned')
+    const expected = { identity: 'github.com/Acme/Api', commonDir: path.join(dir, '.git'), root: dir }
+    expect(await detectRepo(dir)).toEqual(expected)
+    expect(await detectRepo(dir, null)).toEqual(expected)
+  })
+
+  it('a repository folder, .git directory or .git file of another user is no repository', async () => {
+    const other = (process.getuid?.() ?? 0) + 1
+    const dir = await ownRepo('seen-as-foreign')
+    expect(await detectRepo(dir, other)).toBeNull()
+    expect(await detectRepo(path.join(dir, 'nested', 'deeper'), other)).toBeNull()
+    // A linked worktree's .git file, seen from another account.
+    const wt = path.join(tmp, 'seen-as-foreign-wt')
+    await fs.mkdir(wt)
+    await fs.writeFile(path.join(wt, '.git'), `gitdir: ${path.join(dir, '.git')}\n`)
+    expect(await detectRepo(wt)).toEqual({ identity: 'github.com/Acme/Api', commonDir: path.join(dir, '.git'), root: wt })
+    expect(await detectRepo(wt, other)).toBeNull()
+  })
+
+  it.skipIf(asRoot)('a foreign .git stops the walk: the repository above it is not used either', async () => {
+    const outer = await ownRepo('outer')
+    const inner = path.join(outer, 'vendor', 'planted')
+    await fs.mkdir(inner, { recursive: true })
+    await fs.symlink(ROOT_DIR, path.join(inner, '.git'))
+    await fs.mkdir(path.join(inner, 'src'))
+    expect(await detectRepo(inner)).toBeNull()
+    expect(await detectRepo(path.join(inner, 'src'))).toBeNull()
+    expect((await detectRepo(path.join(outer, 'vendor')))?.identity).toBe('github.com/Acme/Api')
+  })
+
+  it.skipIf(asRoot)('a .git link to a file of another user is no repository', async () => {
+    const dir = path.join(tmp, 'foreign-dotgit-file')
+    await fs.mkdir(dir)
+    await fs.symlink(ROOT_FILE, path.join(dir, '.git'))
+    expect(await detectRepo(dir)).toBeNull()
+  })
+
+  it.skipIf(asRoot)('a gitdir: target of another user is no repository', async () => {
+    const dir = path.join(tmp, 'foreign-gitdir')
+    await fs.mkdir(dir)
+    await fs.writeFile(path.join(dir, '.git'), `gitdir: ${ROOT_DIR}\n`)
+    expect(await detectRepo(dir)).toBeNull()
+  })
+
+  it.skipIf(asRoot)('a common directory of another user is no repository', async () => {
+    const named = path.join(tmp, 'foreign-commondir')
+    const gitdir = path.join(named, 'gitdir')
+    await fs.mkdir(gitdir, { recursive: true })
+    await fs.writeFile(path.join(named, '.git'), `gitdir: ${gitdir}\n`)
+    await fs.writeFile(path.join(gitdir, 'commondir'), `${ROOT_DIR}\n`)
+    expect(await detectRepo(named)).toBeNull()
+  })
+
+  // Owners by uid injection (tests cannot chown): every file is USER's, except one, seen as `owner`'s.
+  const USER = 4242
+  const seen = (ino: number, owner: number) => (st: Stats): number => (st.ino === ino ? owner : USER)
+  const ino = async (p: string): Promise<number> => (await fs.lstat(p)).ino
+
+  /** A linked worktree `<tmp>/<name>` of `main`, laid out as `git worktree add` does. */
+  async function worktreeOf(main: string, name: string): Promise<{ dir: string; gitdir: string; commondir: string }> {
+    const gitdir = path.join(main, '.git', 'worktrees', name)
+    await fs.mkdir(gitdir, { recursive: true })
+    await fs.writeFile(path.join(gitdir, 'commondir'), '../..\n')
+    const dir = path.join(tmp, name)
+    await fs.mkdir(dir)
+    await fs.writeFile(path.join(dir, '.git'), `gitdir: ${gitdir}\n`)
+    return { dir, gitdir, commondir: path.join(gitdir, 'commondir') }
+  }
+
+  it('a config or commondir file root owns (as after `sudo git config`) is read', async () => {
+    const main = await ownRepo('root-config')
+    const config = path.join(main, '.git', 'config')
+    const expected = { identity: 'github.com/Acme/Api', commonDir: path.join(main, '.git'), root: main }
+    expect(await detectRepo(main, USER, seen(-1, 0))).toEqual(expected)              // every file USER's
+    expect(await detectRepo(main, USER, seen(await ino(config), 0))).toEqual(expected)
+    const wt = await worktreeOf(main, 'root-config-wt')
+    expect(await detectRepo(wt.dir, USER, seen(await ino(wt.commondir), 0)))
+      .toEqual({ identity: 'github.com/Acme/Api', commonDir: path.join(main, '.git'), root: wt.dir })
+  })
+
+  it('a config or commondir file of another account is no repository', async () => {
+    const main = await ownRepo('other-config')
+    expect(await detectRepo(main, USER, seen(await ino(path.join(main, '.git', 'config')), USER + 1))).toBeNull()
+    const wt = await worktreeOf(main, 'other-config-wt')
+    expect(await detectRepo(wt.dir, USER, seen(await ino(wt.commondir), USER + 1))).toBeNull()
+  })
+
+  it('root may not own the folder, the .git entry, the gitdir or the common directory', async () => {
+    const main = await ownRepo('root-folders')
+    for (const p of [main, path.join(main, '.git')]) expect(await detectRepo(main, USER, seen(await ino(p), 0)), p).toBeNull()
+    const wt = await worktreeOf(main, 'root-folders-wt')
+    expect((await detectRepo(wt.dir, USER, seen(-1, 0)))?.identity).toBe('github.com/Acme/Api')
+    for (const p of [wt.dir, path.join(wt.dir, '.git'), wt.gitdir, path.join(main, '.git')]) {
+      expect(await detectRepo(wt.dir, USER, seen(await ino(p), 0)), p).toBeNull()
+    }
+  })
+
+  it.skipIf(asRoot)('a config linked to a file root owns is read (dir:, no origin); the user\'s own linked one too', async () => {
+    const dir = path.join(tmp, 'root-config-link')
+    await fs.mkdir(path.join(dir, '.git'), { recursive: true })
+    await fs.symlink(ROOT_FILE, path.join(dir, '.git', 'config'))
+    expect((await detectRepo(dir))?.identity).toBe(`dir:${path.join(dir, '.git')}`)
+
+    const mine = path.join(tmp, 'linked-config')
+    await fs.mkdir(path.join(mine, '.git'), { recursive: true })
+    await fs.writeFile(path.join(tmp, 'linked-config-file'), ORIGIN)
+    await fs.symlink(path.join(tmp, 'linked-config-file'), path.join(mine, '.git', 'config'))
+    expect((await detectRepo(mine))?.identity).toBe('github.com/Acme/Api')
+  })
+
+  it('a .git directory reached through the user\'s own link (as the repo tool lays out) still resolves', async () => {
+    const real = await ownRepo('real-gitdir')
+    const dir = path.join(tmp, 'linked-gitdir')
+    await fs.mkdir(dir)
+    await fs.symlink(path.join(real, '.git'), path.join(dir, '.git'))
+    expect(await detectRepo(dir)).toEqual({ identity: 'github.com/Acme/Api', commonDir: path.join(real, '.git'), root: dir })
+  })
+
+  it('a config that is a FIFO is skipped without blocking: dir: identity', async () => {
+    const dir = path.join(tmp, 'fifo-config')
+    await fs.mkdir(path.join(dir, '.git'), { recursive: true })
+    execFileSync('mkfifo', [path.join(dir, '.git', 'config')])
+    expect((await detectRepo(dir))?.identity).toBe(`dir:${path.join(dir, '.git')}`)
+  })
+})
+
 describe('parseOriginUrl', () => {
   it('reads the url of [remote "origin"] only', () => {
     expect(parseOriginUrl('[remote "upstream"]\n\turl = a\n[remote "origin"]\n\turl = b\n')).toBe('b')
@@ -320,5 +463,36 @@ describe('normalizeRemoteUrl', () => {
   })
   it('preserves path case so Org/Repo and org/repo stay distinct', () => {
     expect(normalizeRemoteUrl('git@github.com:Org/Repo.git')).not.toBe(normalizeRemoteUrl('git@github.com:org/repo.git'))
+  })
+  it('collapses scheme, user, port and .git on purpose: every way to reach one forge repository is one identity', () => {
+    const spellings = [
+      'git@gitlab.example.com:team/app.git', 'ssh://git@gitlab.example.com:2222/team/app.git', 'https://gitlab.example.com/team/app',
+      'https://ci-token:secret@gitlab.example.com/team/app.git', 'http://gitlab.example.com:8080/team/app/', 'git://gitlab.example.com/team/app',
+    ]
+    for (const s of spellings) expect(normalizeRemoteUrl(s)).toBe('gitlab.example.com/team/app')
+    // The documented cost: repositories that differ only in the account or the port share it too.
+    expect(normalizeRemoteUrl('alice@host:repo.git')).toBe(normalizeRemoteUrl('bob@host:repo.git'))
+    expect(normalizeRemoteUrl('ssh://host:2222/repo')).toBe(normalizeRemoteUrl('ssh://host:2223/repo'))
+  })
+})
+
+describe('local remotes share the dir: namespace (documented in repo.ts)', () => {
+  it('a clone of a Git directory has its identity; file:// and plain paths agree; a relative path stays as written', async () => {
+    const base = path.join(tmp, 'local-remotes')
+    const up = path.join(base, 'up')
+    await fs.mkdir(up, { recursive: true })
+    git(up, 'init', '-q')
+    git(up, 'commit', '-q', '--allow-empty', '-m', 'init')
+    git(base, 'clone', '-q', '--bare', up, 'up.git')
+    git(base, 'clone', '-q', path.join(up, '.git'), 'of-gitdir')
+    git(base, 'clone', '-q', path.join(base, 'up.git'), 'of-bare')
+    git(base, 'clone', '-q', `file://${path.join(base, 'up.git')}`, 'of-bare-url')
+    const id = async (name: string): Promise<string | undefined> => (await detectRepo(path.join(base, name)))?.identity
+    expect(await id('up')).toBe(`dir:${path.join(up, '.git')}`)
+    expect(await id('of-gitdir')).toBe(`dir:${path.join(up, '.git')}`)
+    expect(await id('of-bare')).toBe(`dir:${path.join(base, 'up.git')}`)
+    expect(await id('of-bare-url')).toBe(`dir:${path.join(base, 'up.git')}`)
+    git(path.join(base, 'of-bare'), 'remote', 'set-url', 'origin', '../up')
+    expect(await id('of-bare')).toBe('dir:../up')
   })
 })

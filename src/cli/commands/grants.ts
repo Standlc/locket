@@ -3,15 +3,16 @@
  *
  * `grants ls`: `KIND  PROJECT  ENV  NAMES  EXPIRES  WHO  ID`; kinds `run`, `write`, `token`; EXPIRES a time (`MMM D
  * HH:MM` when not today; `lock` for an until-lock grant), or `NAME (PID) exits` for a session token; WHO = the grant's
- * requester, or for a token `NAME (PID)` and its label in quotes; ID = the first 8 characters. `revoke ID` resolves a
- * unique prefix among grants and tokens from `grants_list`.
+ * requester, or for a token `NAME (PID)` and its label in quotes; ID = the first 8 characters. Requesters, process names
+ * and labels go through displaySafe (a label may hold bidi or zero-width characters; a process may name itself
+ * anything). `revoke ID` resolves a unique prefix among grants and tokens from `grants_list`.
  */
 import type { Command } from 'commander'
 import type { CliDeps } from '../main.js'
 import type { GrantView, TokenView } from '../../protocol.js'
 import { SecretsError } from '../../types.js'
 import { ui } from '../../ui.js'
-import { count, truncate, when } from '../format.js'
+import { count, displaySafe, truncate, when } from '../format.js'
 import { base, placeText, printTable, usage } from './shared.js'
 
 const LABEL_MAX = 24
@@ -21,16 +22,16 @@ function namesCell(names: 'all' | string[]): string {
 }
 
 export function grantRow(g: GrantView, now: number): string[] {
-  return [g.kind, g.project.name, g.env, namesCell(g.names), g.until === 'lock' ? `lock (max ${when(g.expires_at, now)})` : when(g.expires_at, now), g.requester, g.id.slice(0, 8)]
+  return [g.kind, g.project.name, g.env, namesCell(g.names), g.until === 'lock' ? `lock (max ${when(g.expires_at, now)})` : when(g.expires_at, now), displaySafe(g.requester), g.id.slice(0, 8)]
 }
 
 export function tokenWho(t: TokenView): string {
-  const who = t.agent ?? `${t.root.name} (${t.root.pid})`
-  return t.label !== null ? `${who} "${truncate(t.label, LABEL_MAX)}"` : who
+  const who = displaySafe(t.agent ?? `${t.root.name} (${t.root.pid})`)
+  return t.label !== null ? `${who} "${truncate(displaySafe(t.label), LABEL_MAX)}"` : who
 }
 
 export function tokenRow(t: TokenView, now: number): string[] {
-  const expires = t.until === 'session' || t.expires_at === null ? `${t.root.name} (${t.root.pid}) exits` : when(t.expires_at, now)
+  const expires = t.until === 'session' || t.expires_at === null ? `${displaySafe(t.root.name)} (${t.root.pid}) exits` : when(t.expires_at, now)
   return ['token', t.project.name, t.env, namesCell(t.names), expires, tokenWho(t), t.id.slice(0, 8)]
 }
 
@@ -67,21 +68,21 @@ export function register(program: Command, deps: CliDeps): void {
       }
       const list = deps.expect(await deps.send(ctx.client, { type: 'grants_list', ...base(ctx) }), 'grants')
       const items = [
-        ...list.grants.map(g => ({ id: g.id, what: `${g.kind} grant`, place: placeText(g.project.name, g.env) })),
-        ...list.tokens.map(t => ({ id: t.id, what: 'token', place: placeText(t.project.name, t.env) })),
+        ...list.grants.map(g => ({ id: g.id, what: `${g.kind} grant`, project: g.project.name, env: g.env })),
+        ...list.tokens.map(t => ({ id: t.id, what: 'token', project: t.project.name, env: t.env })),
       ]
       const matches = items.filter(x => x.id.startsWith(id as string))
       if (matches.length === 0) throw new SecretsError('not_found', `no grant or token matching ${id}`, ['locket grants ls'])
       if (matches.length > 1) {
         throw new SecretsError(
           'ambiguous',
-          `several grants or tokens match ${id}; use a longer prefix\n${matches.map(m => `${m.id}  ${m.what}  ${m.place}`).join('\n')}`,
+          `several grants or tokens match ${id}; use a longer prefix\n${matches.map(m => `${m.id}  ${m.what}  ${m.project} [${m.env}]`).join('\n')}`,
           matches.map(m => `locket grants revoke ${m.id}`),
         )
       }
       const target = matches[0]!
       deps.expect(await deps.send(ctx.client, { type: 'grant_revoke', ...base(ctx), id: target.id }), 'revoked')
-      ui.info(`revoked ${target.what} ${target.id.slice(0, 8)} (${target.place})`)
+      ui.info(`revoked ${target.what} ${target.id.slice(0, 8)} (${placeText(target.project, target.env)})`)
     })
 
   program

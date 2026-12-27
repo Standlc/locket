@@ -9,8 +9,7 @@
  * - One JSON line each way per connection: at most 64 KiB in, 5 s to send it, then one reply line and the end.
  * - WindowShow v1 (`{v: 1, type: 'show', selection, agentCommand}`, validated as Host.swift does) saves the agent
  *   command (the store keeps it in development only), hands the selection to the bridge and brings the window forward
- *   → `{type: 'ok', pid}`. Development (a dev or test build started with --dev-url) adds devControls' messages for
- *   scripts/dev-app.mjs. Anything else → `{type: 'error', message}`. Test hooks never go through the socket
+ *   → `{type: 'ok', pid}`. Anything else → `{type: 'error', message}`. Test hooks never go through the socket
  *   (test-hooks.ts).
  * - close() unlinks the socket only while it is still the one this process bound.
  */
@@ -27,32 +26,6 @@ export const READ_TIMEOUT_MS = 5_000
 
 export type HostReply = Record<string, unknown> & { type: string }
 
-/** Extra message types (development only: devControls). Returns null for a type it does not know. */
-export interface DevControls {
-  handle(type: string, pid: number): HostReply | null
-}
-
-/**
- * scripts/dev-app.mjs's messages: `dev-status` (the dev URL), `dev-quit` and `dev-reload` (preload or sheet changes).
- * main.ts builds these only in a dev or test build started with --dev-url, so a release bundle drops this function.
- */
-export function devControls(o: { url: string; quit(): void; reload(): void }): DevControls {
-  return {
-    handle(type, pid) {
-      if (type === 'dev-status') return { type: 'dev-status', pid, url: o.url }
-      if (type === 'dev-quit') {
-        setTimeout(() => o.quit(), 100)
-        return { type: 'ok', pid }
-      }
-      if (type === 'dev-reload') {
-        setImmediate(() => o.reload())
-        return { type: 'ok', pid }
-      }
-      return null
-    },
-  }
-}
-
 export interface HostDeps {
   paths: StatePaths
   bridge: BridgeApi
@@ -62,7 +35,6 @@ export interface HostDeps {
   /** True when paths.home is the default home. */
   isDefaultHome: boolean
   log: Logger
-  dev: DevControls | null
   pid?: number
 }
 
@@ -84,8 +56,6 @@ export function handleMessage(msg: unknown, deps: HostDeps): HostReply {
     deps.log.event('show', { kind: selection.kind })
     return { type: 'ok', pid }
   }
-  const dev = deps.dev?.handle(type, pid) ?? null
-  if (dev !== null) return dev
   return error('unknown message type')
 }
 

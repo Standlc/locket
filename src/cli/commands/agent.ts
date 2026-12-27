@@ -9,6 +9,8 @@
  * `whoami` (starting the agent if needed) and prints `this process:` as the agent sees it: its chain, the detected
  * agent, and where a token would be bound or why tokens are refused (or why it is unverified), then the agent lists
  * in force. Doctor only runs the helper's non-interactive `version` and `available`: it never shows a panel.
+ * The lines of `agent status` and `doctor` go through displaySafe: process names, paths and the agent's and helper's
+ * explanations are shown, never acted on by the terminal.
  * `settings` shows or changes the settings; `--agents` / `--agent-markers` replace a whole list (comma-separated).
  */
 import fs from 'node:fs/promises'
@@ -27,6 +29,7 @@ import { displayPath } from '../../scopes.js'
 import type { Settings } from '../../types.js'
 import { DEFAULT_SETTINGS, SecretsError } from '../../types.js'
 import { ui } from '../../ui.js'
+import { displaySafe } from '../format.js'
 import { base, fileExists, parseCount, printLines, usage } from './shared.js'
 
 const STOP_WAIT_MS = 3_000
@@ -84,18 +87,18 @@ export function windowLine(w: ReturnType<CliDeps['windowAvailable']>): string {
   return `window: ${displayPath(w.bundle.path)}${w.bundle.dev ? ' (dev build)' : ''}`
 }
 
-/** The `this process:` block of doctor (from `status` with `whoami`). */
+/** The `this process:` block of doctor (from `status` with `whoami`), terminal-safe (process names are anything). */
 export function requesterLines(r: NonNullable<StatusResponse['requester']>): string[] {
   if (!r.verified) {
     return [
-      `this process: not verified (${r.whyUnverified ?? 'the calling process could not be verified'})`,
+      `this process: not verified (${displaySafe(r.whyUnverified ?? 'the calling process could not be verified')})`,
       '  treated as possibly an AI agent: no user grant covers it and no token is issued or accepted',
     ]
   }
-  const lines = [`this process: ${r.chain}`]
-  lines.push(r.agent !== null ? `  AI agent: ${r.agent} (user grants never cover it)` : '  no AI agent detected')
-  if (r.tokenRoot !== null) lines.push(`  a token would bind to ${r.tokenRoot}`)
-  else lines.push(`  no token: ${r.tokenRefused ?? 'tokens are refused for this process'}`)
+  const lines = [`this process: ${displaySafe(r.chain)}`]
+  lines.push(r.agent !== null ? `  AI agent: ${displaySafe(r.agent)} (user grants never cover it)` : '  no AI agent detected')
+  if (r.tokenRoot !== null) lines.push(`  a token would bind to ${displaySafe(r.tokenRoot)}`)
+  else lines.push(`  no token: ${displaySafe(r.tokenRefused ?? 'tokens are refused for this process')}`)
   return lines
 }
 
@@ -230,7 +233,7 @@ export function register(program: Command, deps: CliDeps): void {
         ...(status !== null ? [`started from: ${status.startedFrom}`] : []),
         windowLine(deps.windowAvailable()),
         settingsLine(status?.settings ?? DEFAULT_SETTINGS),
-      ])
+      ].map(displaySafe))
     })
 
   agent
@@ -384,7 +387,7 @@ export function register(program: Command, deps: CliDeps): void {
         checks.push({ ok: true, text: `grants ${status.grants.length}, tokens ${status.tokens.length}` })
       }
 
-      printLines(deps, checks.map(c => `${mark(c)} ${c.text}`))
+      printLines(deps, checks.map(c => `${mark(c)} ${displaySafe(c.text)}`))
       if (status !== null) {
         printLines(deps, ['', ...(status.requester !== undefined ? requesterLines(status.requester) : ['this process: unknown (the agent did not say)']), ...agentListLines(status.settings)])
       }

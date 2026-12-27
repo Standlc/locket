@@ -496,6 +496,13 @@ describe('runWithSecrets: stderr output', () => {
     expect(line).toContain("'two words'")
   })
 
+  it('prints the command as given, control characters included (the caller\'s own argv; README)', async () => {
+    const c = [node, '-e', 'process.exit(0)', 'a\x1b[2Jb']
+    await runWithSecrets(c, [value('A', 'x')], opts({ quiet: false }))
+    expect(lines()[0]).toBe(`→ 1 secret from api [dev] into ${shellJoin(c)}`)
+    expect(lines()[0]).toContain('a\x1b[2Jb')
+  })
+
   it('warns about each missing entry before the banner, omitting (has:) when empty', async () => {
     await runWithSecrets(cmd, [value('A', 'x')], opts({
       quiet: false, env: 'staging', environment: { name: 'staging' },
@@ -652,7 +659,7 @@ describe('runWithSecrets: masking', () => {
     expect(Buffer.concat(chunks).toString()).toBe(want)
   })
 
-  it('a prompt that ends like the start of the value is written within a second while the child waits for input', async () => {
+  it('a prompt that ends like the start of the value shows within a second, its last 7 bytes as the label', async () => {
     const sinks = sinkPair()
     const go = path.join(tmp, 'go')
     const script = `
@@ -662,13 +669,13 @@ describe('runWithSecrets: masking', () => {
     `
     const p = runWithSecrets(nodeCmd(script, go), [key()], opts({ stdio: sinks.stdio(() => false) }))
     const t0 = Date.now()
-    while (!sinks.out().includes('[sk_live') && Date.now() - t0 < 5000) await new Promise(r => setTimeout(r, 20))
+    while (!sinks.out().includes('[[API_KEY]') && Date.now() - t0 < 5000) await new Promise(r => setTimeout(r, 20))
     const waited = Date.now() - t0
-    expect(sinks.out()).toBe('Paste the key [sk_live')
+    expect(sinks.out()).toBe('Paste the key [[API_KEY]')                // never the 7 bytes of the key
     expect(waited).toBeLessThan(2500)
     await fs.writeFile(go, '')
     expect(await p).toBe(0)
-    expect(sinks.out()).toBe('Paste the key [sk_live[API_KEY]]\n')
+    expect(sinks.out()).toBe('Paste the key [[API_KEY]]\n')             // the rest of the key adds nothing
   })
 
   it('waits for a background process that still holds the pipe (shell-pipeline semantics)', async () => {
