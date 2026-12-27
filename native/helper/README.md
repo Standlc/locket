@@ -105,6 +105,8 @@ passes that connected socket to `verify-agent`. The helper checks the kernel's p
 the signed launcher and its role, the sealed app, and the daemon's vault directory. On the daemon side, `peer`
 checks the signed CLI or app on the same connection. The daemon checks the recipient again after approval
 before delivering a value or token. `LOCKET_HELPER=none` disables biometric operations and retains these checks.
+The packaged daemon also keeps using its signed helper for the window's Copy (`copy`), so the value stays
+concealed, transient and on this Mac.
 
 ### `peer`'s `nativeWindow`: the window attestation (docs/electron-app.md §5.2, §8.2)
 
