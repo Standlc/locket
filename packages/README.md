@@ -49,9 +49,9 @@ planted or stale binary or bundle is skipped. The dev builds are exempt.
 account that may publish to it):
 
 1. Keep one version everywhere: `native/helper/Sources/Protocol.swift`
-   (`HelperInfo.version`), `native/helper/Info.plist`, `native/window/Info.plist`, both
-   `package.json` here, and the root `package.json`. Each `build.sh` refuses to build on a
-   mismatch.
+   (`HelperInfo.version`), `native/helper/Info.plist`, `native/window/Sources/Options.swift`
+   (`HostInfo.version`), `native/window/Info.plist`, both `package.json` here, and the root
+   `package.json`. Each `build.sh` refuses to build on a mismatch.
 2. `bash native/window/build.sh`, then `bash native/helper/build.sh` (the helper embeds the signed window pins).
    Run `bash native/helper/test.sh` and `bash native/window/test.sh --no-build`. The builds rewrite
    `src/native/helper-hashes.ts` and `src/native/window-hashes.ts` for
@@ -73,12 +73,12 @@ account that may publish to it):
 6. `npm publish --access public` in `packages/darwin-arm64` and `packages/darwin-x64`
    (scoped packages are private by default).
 7. Only then add them to the root `package.json`, pinned to the same version:
-   `"optionalDependencies": { "@locket/darwin-arm64": "0.5.0", "@locket/darwin-x64": "0.5.0" }`,
+   `"optionalDependencies": { "@locket/darwin-arm64": "0.5.1", "@locket/darwin-x64": "0.5.1" }`,
    and publish `locket`. Listing them before they exist on the registry breaks
    `npm install` for contributors.
 8. Check an install from the registry in a throwaway prefix and home:
    `P=$(mktemp -d) && npm install -g --prefix "$P" locket && LOCKET_HOME=$(mktemp -d /tmp/lsXXXX) "$P/bin/locket" doctor`
-   shows `✓ helper …/node_modules/@locket/darwin-<arch>/bin/locket-helper 0.5.0, protocol 2`
+   shows `✓ helper …/node_modules/@locket/darwin-<arch>/bin/locket-helper 0.5.1, protocol 2`
    and the window bundle under `…/app/Locket.app`.
 
 npm does not set the quarantine attribute, so Gatekeeper does not assess these

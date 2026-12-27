@@ -614,7 +614,7 @@ if part 9 "the packaged Locket.app (docs/electron-app.md §10.3 live, §10.5)"; 
   LOCKET_HOME="$H9" show "$RELEASE_CLI" agent stop
 
   step "migrate a running daemon from the previous release"
-  todo "Use an unmodified signed copy of the previous release. Both builds can report 0.5.0. Enter its .app path, or leave it empty to skip."
+  todo "Use an unmodified signed copy of the previous release, 0.5.0. Enter its .app path, or leave it empty to skip."
   read -r -p "Previous Locket.app path: " PREVIOUS_APP </dev/tty
   PREVIOUS_CLI="$PREVIOUS_APP/Contents/Resources/bin/locket"
   if [ -n "$PREVIOUS_APP" ] && [ -x "$PREVIOUS_CLI" ] && [ ! "$PREVIOUS_CLI" -ef "$RELEASE_CLI" ]; then

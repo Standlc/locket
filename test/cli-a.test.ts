@@ -109,23 +109,23 @@ describe('main', () => {
     expect(f.launched).toEqual([])
   })
 
-  it('--help starts with the same line; --version prints 0.5.0', async () => {
+  it('--help starts with the same line; --version prints 0.5.1', async () => {
     expect(await fake().run(['--help'])).toBe(0)
     expect(stdout().split('\n')[0]).toBe(HELP_FIRST_LINE)
     resetOutput()
     expect(await fake().run(['--version'])).toBe(0)
-    expect(stdout()).toBe('0.5.0\n')
+    expect(stdout()).toBe('0.5.1\n')
   })
 
   it('directs local and SSH users of an alternate vault to the installed app’s update menu', async () => {
-    const release = { version: '0.5.1' }
+    const release = { version: '0.5.2' }
     const checkForUpdate = vi.fn(async () => release)
     const f = fake({ stdinTty: true, stdoutTty: true })
     const terminal = { checkForUpdate, stderrIsTty: () => true }
-    const notice = 'Locket 0.5.1 is available. Open Locket from Applications on your Mac and choose Locket → Check for Updates…\n'
+    const notice = 'Locket 0.5.2 is available. Open Locket from Applications on your Mac and choose Locket → Check for Updates…\n'
     expect(await f.run(['--version'], terminal)).toBe(0)
     expect(checkForUpdate).toHaveBeenCalledWith(f.home)
-    expect(stdout()).toBe('0.5.0\n')
+    expect(stdout()).toBe('0.5.1\n')
     expect(stderr()).toBe(notice)
     expect(f.launched).toEqual([])
     resetOutput()

@@ -11,8 +11,8 @@ receives the values and can use them. See [Limits](#limits).
 
 ## Install
 
-Locket 0.5.0 is available for Apple silicon Macs running macOS Ventura 13.5 or later.
-Download the [signed disk image](https://github.com/Standlc/locket/releases/download/v0.5.0/Locket-0.5.0-arm64.dmg).
+Locket 0.5.1 is available for Apple silicon Macs running macOS Ventura 13.5 or later.
+Download the [signed disk image](https://github.com/Standlc/locket/releases/download/v0.5.1/Locket-0.5.1-arm64.dmg).
 You can also run Locket [from a checkout](#from-a-checkout).
 
 1. Open the disk image and drag **Locket.app** onto the **Applications** shortcut.
@@ -45,11 +45,19 @@ If you opened a separate vault using `--home` or `LOCKET_HOME`, finish any open 
 and close that vault’s window. Open **Locket.app** from **Applications** and check for updates there.
 After the update, reopen the separate vault the way you usually do.
 
-When manually replacing 0.5.0 with a build that authenticates agent connections, quit Locket and run
-`locket agent stop` with the old CLI before replacing the app. Repeat for each custom vault home.
-If the new build reports “could not authenticate the agent” after an upgrade, quit Locket and sign out
-of macOS, then sign back in and reopen the signed app from Applications. Signing out ends the old daemon
-and its remembered approvals. Your encrypted vault stays on disk.
+If you use 0.5.0, update to 0.5.1. From 0.5.1, the app and the `locket` command check that they are
+talking to the genuine Locket agent before they send it anything, including your passphrase.
+In 0.5.0, choose **Locket → Check for Updates…**. Before it installs 0.5.1, the app stops the agent
+of its vault. It does not stop the agent of a separate vault. For each separate vault, run
+`LOCKET_HOME=/path/to/vault locket agent stop` before you update. To install 0.5.1 from the disk
+image instead, quit Locket and run `locket agent stop` first. Then do the same for each separate vault.
+If you did not install the `locket` command, run the copy inside the 0.5.0 app before you update,
+for example `/Applications/Locket.app/Contents/Resources/bin/locket agent stop`.
+
+If 0.5.1 reports “could not authenticate the agent”, an agent from 0.5.0 is probably still running.
+Do not switch to an older copy of Locket to get around it, because older copies do not check the agent.
+Quit Locket and sign out of macOS, then sign back in and open Locket from Applications. Signing out
+ends the old agent and its remembered approvals. Your encrypted vault stays on disk.
 
 ## Walkthrough
 
@@ -463,11 +471,24 @@ For the packaged app and its bundled CLI, follow [Publishing an update](#publish
 
 ## Publishing an update
 
-Keep the version in `package.json`, `HelperInfo.version` in `native/helper/Sources/Protocol.swift`,
-and both bundle version fields in `native/helper/Info.plist` in sync. Sign successive releases
-with the same Apple Developer ID team and bundle identifier. Set `CODESIGN_IDENTITY` to the
-Developer ID Application identity and `LOCKET_NOTARY_PROFILE` to the notarytool keychain profile,
-then run `npm run build:app -- --arch arm64` from a clean checkout for Apple silicon.
+Keep one version in all of these places:
+
+- the root `package.json`
+- `HelperInfo.version` in `native/helper/Sources/Protocol.swift` and both bundle version fields in
+  `native/helper/Info.plist`
+- `HostInfo.version` in `native/window/Sources/Options.swift` and both bundle version fields in
+  `native/window/Info.plist`
+- `version` in `packages/darwin-arm64/package.json` and `packages/darwin-x64/package.json`
+- the two `optionalDependencies` pins in step 7 of [the npm package guide](packages/README.md)
+
+`native/helper/build.sh` and `native/window/build.sh` refuse to build when the versions they read
+differ. `test/smoke.test.ts` runs both version checks without building. It also checks that the
+two pins match `package.json`.
+
+Sign successive releases with the same Apple Developer ID team and bundle identifier.
+Set `CODESIGN_IDENTITY` to the Developer ID Application identity and `LOCKET_NOTARY_PROFILE` to
+the notarytool keychain profile, then run `npm run build:app -- --arch arm64` from a clean
+checkout for Apple silicon.
 Use `--arch both` for a release that also ships an Intel build.
 
 The build checks the Electron download against the checksum in the `electron` package that
