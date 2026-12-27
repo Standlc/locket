@@ -1,11 +1,13 @@
 /**
  * Browser-safe import parsing shared by the CLI and the native app's file preview. A file is refused whole when a
  * line's name is invalid (its text is not shown: it may be part of a value) or denied (denied-names.ts, such as PATH or
- * NODE_OPTIONS; the name is shown, it is one of that fixed list): nothing is skipped silently.
+ * NODE_OPTIONS; the name is shown, it is one of that fixed list): nothing is skipped silently. A denied name is often
+ * a setting, and the file its only copy, so the error says how to keep it outside Locket and to save it before its
+ * line is removed. All of it is in the message, not in hints: the app shows only an import error's message.
  */
 import { parseDotenvLines, type DotenvEntry, type DotenvLine } from './dotenv.js'
 import { NAME_RE, RESERVED_NAME_PREFIX, SecretsError } from './types.js'
-import { DENIED_NAME_RULE, deniedEnvName } from './denied-names.js'
+import { DENIED_NAME_RULE, deniedEnvName, keepSettingLines } from './denied-names.js'
 
 /** Match the native import file picker and import_values bridge limits. */
 export const MAX_IMPORT_FILE_BYTES = 1024 * 1024
@@ -32,7 +34,8 @@ function validatedEntries(parsed: DotenvLine[], what: string): DotenvEntry[] {
     throw new SecretsError(
       'invalid_name',
       `${names.join(', ')} on line${lines.length > 1 ? 's' : ''} ${shown} cannot be imported (nothing was imported)\n`
-        + `${names.map(n => `${n}: ${deniedEnvName(n)}`).join('\n')}\n${DENIED_NAME_RULE}; remove ${lines.length > 1 ? 'those lines' : 'that line'} or rename the variable`,
+        + `${names.map(n => `${n}: ${deniedEnvName(n)}`).join('\n')}\n${DENIED_NAME_RULE}\n${keepSettingLines(names[0]!, ...names.slice(1))}\n`
+        + `the file may hold the only copy of a setting: save it before you remove ${lines.length > 1 ? 'those lines' : 'that line'}, then import again`,
     )
   }
   return parsed.map(e => ({ name: e.name, value: e.value }))

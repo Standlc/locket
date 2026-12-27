@@ -482,7 +482,9 @@ describe('add / edit', () => {
     const f = fake({ stdin: '--require ./evil.js' })
     expect(await f.run(['add', 'NODE_OPTIONS', '--env', 'prod'])).toBe(2)
     expect(stderr()).toBe(errorText('NODE_OPTIONS cannot be a secret name: Node loads code from its --require and --import options\n'
-      + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust'))
+      + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust\n'
+      + "keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env NODE_OPTIONS='VALUE' CMD\n"
+      + 'other processes can see command lines: give a secret another name instead'))
     expect(f.requests).toEqual([])
     expect(f.prompts).toEqual([])
     resetOutput()

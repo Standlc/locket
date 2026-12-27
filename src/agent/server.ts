@@ -24,7 +24,8 @@
  * - Validation and resolution first (the user never approves a request that then fails); a `run --strict` with missing
  *   entries is audited `missing` before any authorization; a run of zero entries needs none. Denied variable names
  *   (denied-names.ts, §3) are part of validation: no write creates an entry under one or sets one as inject_as, and a
- *   run (token or not) that would inject one, or set a denied inject_as, is refused whole with the fix (mv / rm).
+ *   run (token or not) that would inject one, or set a denied inject_as, is refused whole with the fix (get and rm,
+ *   or mv).
  * - Fresh approval (§9.2): `auth.passphrase` (always verified when present) → a covering grant (eligible requesters
  *   only) → the approval panel through the helper (se protector, caller.gui, helper `se && gui`, queued ≤ 45 s) →
  *   needs_unlock. Grants are created only after the op succeeded, never for a gone client, never for a requester that
@@ -88,7 +89,7 @@ import {
 import type { ScopeContext } from '../scopes.js'
 import { displayPath, formatScopeRule, matchesScope } from '../scopes.js'
 import type { EnvironmentHolder } from '../resolve.js'
-import { isValidEnvName, projectFlag, resolveRun, selectEnvironment, shellJoin } from '../resolve.js'
+import { deniedRunError, isValidEnvName, projectFlag, resolveRun, selectEnvironment, shellJoin } from '../resolve.js'
 import {
   compareProjectNames, deriveProjectName, findProject, isValidProjectName, projectRuleFor,
   projectSummary, repoRule, resolveProject, resolvedView, ruleOwner, sameProjectName, selectProject,
@@ -105,7 +106,7 @@ import type { TokenHintContext } from './tokens.js'
 import { agentLabel, chainText, detectAgent, unverifiedText } from './detect.js'
 import { appendAudit } from './audit.js'
 import { ProjectDirectories } from './project-directories.js'
-import { DENIED_NAME_RULE, deniedEnvName, deniedNameMessage } from '../denied-names.js'
+import { DENIED_NAME_RULE, deniedEnvName, deniedNameMessage, keepSettingLines } from '../denied-names.js'
 import type { DenialReason, HelperAvailability, HelperOptions, HelperWatch, ReasonParts, WatchEvent } from '../native/helper.js'
 import {
   HELPER_PROTOCOL, Helper, SE_AGREE_DEFAULT_TIMEOUT_S, TOKEN_DURATION_OPTIONS, buildReason, findHelper, resolveHelper, tokenPreselect, truncateReason,
@@ -417,41 +418,19 @@ function refuseDeniedNames(names: string[], what = ''): void {
   if (denied.length === 0) return
   if (denied.length === 1 && what === '') throw new SecretsError('invalid_name', deniedNameMessage(denied[0]!.n, denied[0]!.why))
   throw new SecretsError('invalid_name',
-    `${denied.map(d => d.n).join(', ')} cannot be secret names${what}\n${denied.map(d => `${d.n}: ${d.why}`).join('\n')}\n${DENIED_NAME_RULE}`)
+    `${denied.map(d => d.n).join(', ')} cannot be ${denied.length > 1 ? 'secret names' : 'a secret name'}${what}\n`
+      + `${denied.map(d => `${d.n}: ${d.why}`).join('\n')}\n${DENIED_NAME_RULE}\n${keepSettingLines(denied[0]!.n, ...denied.slice(1).map(d => d.n))}`)
 }
 
 /**
  * §3 "Denied variable names" at `run` (with or without a token), before authorization: an environment holding an
  * entry with a denied name among those the run would inject, or whose inject_as is denied, from a vault written before
- * the list existed. Refused whole (nothing injected), naming the entries and how to fix them; mv and rm still work.
+ * the list existed. Refused whole (nothing injected), naming the entries and how to fix them without losing a value
+ * (deniedRunError); get, rm and mv still work.
  */
 function refuseDeniedRun(project: Project, env: string, environment: Environment, chosen: { name: string }[], flag: string): void {
-  const denied = chosen.flatMap(e => { const why = deniedEnvName(e.name); return why === null ? [] : [{ n: e.name, why }] })
-  if (denied.length > 0) {
-    const first = denied[0]!.n
-    throw new SecretsError(
-      'invalid_name',
-      `${denied.map(d => d.n).join(', ')} in ${where(project.name, env)} cannot be injected by locket run (nothing was run)\n`
-        + `${denied.map(d => `${d.n}: ${d.why}`).join('\n')}\n${DENIED_NAME_RULE}`,
-      [
-        `locket mv ${shellJoin([first])} NEW_NAME --env ${env}${flag}  # rename it`,
-        `locket rm ${shellJoin([first])} --env ${env}${flag}  # or remove it`,
-      ],
-    )
-  }
-  const injectAs = environment.inject_as
-  const why = injectAs !== undefined ? deniedEnvName(injectAs) : null
-  if (injectAs !== undefined && why !== null) {
-    throw new SecretsError(
-      'invalid_request',
-      `environment ${env} of ${project.name} sets ${injectAs} (inject_as), which locket run does not set (nothing was run)\n`
-        + `${injectAs}: ${why}\n${DENIED_NAME_RULE}`,
-      [
-        `locket env add ${env} --inject-as APP_ENV${flag}  # another variable`,
-        `locket env add ${env} --no-inject-as${flag}`,
-      ],
-    )
-  }
+  const refused = deniedRunError({ project: project.name, env, flag, names: chosen.map(e => e.name), injectAs: environment.inject_as })
+  if (refused !== null) throw refused
 }
 
 function checkInjectAs(v: string): void {

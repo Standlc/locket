@@ -15,7 +15,7 @@ import { agentEnv } from '../src/agent/client.js'
 import { NESTED_MARKER, SecretsError, TOKEN_ENV } from '../src/types.js'
 import type { Environment, InjectedValue } from '../src/types.js'
 import { ui } from '../src/ui.js'
-import { shellJoin } from '../src/resolve.js'
+import { deniedRunError, shellJoin } from '../src/resolve.js'
 
 const node = process.execPath
 const dev: Environment = { name: 'dev' }
@@ -25,7 +25,7 @@ const TOKEN = 'locket_' + 'A'.repeat(43)
 let tmp: string
 let stderr: string[]
 let origWrite: typeof process.stderr.write
-const envKeys = ['FROM_PARENT', 'OVERRIDE', 'APP_ENV', 'PLAIN', 'SA_JSON', 'F', 'A', NESTED_MARKER, TOKEN_ENV]
+const envKeys = ['NODE_OPTIONS', 'FROM_PARENT', 'OVERRIDE', 'APP_ENV', 'PLAIN', 'SA_JSON', 'F', 'A', NESTED_MARKER, TOKEN_ENV]
 const savedEnv: Record<string, string | undefined> = {}
 
 beforeEach(async () => {
@@ -125,7 +125,10 @@ describe('runWithSecrets: denied variables (§3) are never set', () => {
     expect(err).toBeInstanceOf(SecretsError)
     expect(err.code).toBe('invalid_name')
     expect(err.message.split('\n')[0]).toBe('NODE_OPTIONS in api [dev] cannot be injected by locket run (nothing was run)')
-    expect(err.hints).toEqual(['locket mv NODE_OPTIONS NEW_NAME --env dev  # rename it', 'locket rm NODE_OPTIONS --env dev  # or remove it'])
+    // The agent's own error (deniedRunError), with the project always named.
+    expect(err).toEqual(deniedRunError({ project: 'api', env: 'dev', flag: ' --project api', names: ['NODE_OPTIONS'], injectAs: undefined }))
+    expect(err.hints[0]).toBe('locket get NODE_OPTIONS --env dev --project api --reveal  # for a setting: save the value it prints')
+    expect(JSON.stringify([err.message, err.hints])).not.toContain('evil')
     expect(await exists(marker)).toBe(false)
     expect(lines()).toEqual([])
     expect(inj.every(i => isZeroed(i.value))).toBe(true)
@@ -137,10 +140,19 @@ describe('runWithSecrets: denied variables (§3) are never set', () => {
       opts({ environment: { name: 'dev', inject_as: 'BASH_ENV' } })))
     expect(err.code).toBe('invalid_request')
     expect(err.message.split('\n')[0]).toBe('environment dev of api sets BASH_ENV (inject_as), which locket run does not set (nothing was run)')
+    expect(err.hints).toEqual(['locket env add dev --inject-as APP_ENV --project api  # another variable', 'locket env add dev --no-inject-as --project api'])
     expect(await exists(marker)).toBe(false)
     const out = path.join(tmp, 'env-node-env.json')
     expect(await runWithSecrets(nodeCmd(DUMP_ENV, out), [], opts({ environment: { name: 'dev', inject_as: 'NODE_ENV' } }))).toBe(0)
     expect((await readJson(out))['NODE_ENV']).toBe('dev')
+  })
+
+  it('what the refusals advise works: a setting from the shell, or set with env on the command, reaches the child', async () => {
+    const setting = '--max-old-space-size=4096'
+    const show = nodeCmd('process.exit(process.env.NODE_OPTIONS === "--max-old-space-size=4096" && process.env.DB_URL === "postgres://x" ? 0 : 1)')
+    expect(await runWithSecrets(['env', `NODE_OPTIONS=${setting}`, ...show], [value('DB_URL', 'postgres://x')], opts())).toBe(0)
+    process.env['NODE_OPTIONS'] = setting
+    expect(await runWithSecrets(show, [value('DB_URL', 'postgres://x')], opts())).toBe(0)
   })
 })
 

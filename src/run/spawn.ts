@@ -54,9 +54,8 @@ import tty from 'node:tty'
 import type { ProjectLabel } from '../protocol.js'
 import type { Environment, InjectedValue, MissingEntry } from '../types.js'
 import { MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, NESTED_MARKER, SecretsError, TOKEN_ENV } from '../types.js'
-import { DENIED_NAME_RULE, deniedEnvName } from '../denied-names.js'
 import { ui } from '../ui.js'
-import { shellJoin } from '../resolve.js'
+import { deniedRunError, projectFlag, shellJoin } from '../resolve.js'
 import { Masker, maskPatterns } from './mask.js'
 import type { MaskPattern } from './mask.js'
 
@@ -385,24 +384,16 @@ function spawnAndWait(
   })
 }
 
-/** The CLI's own guard (module header): never set a denied variable, whatever the agent returned. */
+/**
+ * The CLI's own guard (module header): never set a denied variable, whatever the agent returned. The hints always name
+ * the project: the response does not say whether it came from the directory, and they remove and rename entries.
+ */
 function refuseDeniedVariables(injected: InjectedValue[], opts: RunOptions): void {
-  const names = injected.map(i => i.name).filter(n => deniedEnvName(n) !== null)
-  if (names.length > 0) {
-    throw new SecretsError(
-      'invalid_name',
-      `${names.join(', ')} in ${opts.project.name} [${opts.env}] cannot be injected by locket run (nothing was run)\n${DENIED_NAME_RULE}`,
-      [`locket mv ${shellJoin([names[0]!])} NEW_NAME --env ${opts.env}  # rename it`, `locket rm ${shellJoin([names[0]!])} --env ${opts.env}  # or remove it`],
-    )
-  }
-  const injectAs = opts.environment.inject_as
-  if (injectAs !== undefined && injectAs !== '' && deniedEnvName(injectAs) !== null) {
-    throw new SecretsError(
-      'invalid_request',
-      `environment ${opts.env} of ${opts.project.name} sets ${injectAs} (inject_as), which locket run does not set (nothing was run)\n${DENIED_NAME_RULE}`,
-      [`locket env add ${opts.env} --no-inject-as`],
-    )
-  }
+  const refused = deniedRunError({
+    project: opts.project.name, env: opts.env, flag: projectFlag(opts.project.name),
+    names: injected.map(i => i.name), injectAs: opts.environment.inject_as,
+  })
+  if (refused !== null) throw refused
 }
 
 /**

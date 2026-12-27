@@ -66,9 +66,21 @@ describe('file import preview', () => {
       expect(e.code).toBe('invalid_name')
       expect(e.message).toBe('PATH, NODE_OPTIONS on lines 2, 3, 4 cannot be imported (nothing was imported)\n'
         + 'PATH: it chooses which programs run\nNODE_OPTIONS: Node loads code from its --require and --import options\n'
-        + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust; remove those lines or rename the variable')
+        + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust\n'
+        + "keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env PATH='VALUE' CMD\n"
+        + 'other processes can see command lines: give a secret another name instead\n'
+        + 'the file may hold the only copy of a setting: save it before you remove those lines, then import again')
+      expect(e.hints).toEqual([])   // the app shows only the message
       expect(e.message).not.toContain('evil')
     }
+    // One harmless setting: its own line, never its value, and never an advice to just remove it.
+    let one: unknown
+    try { importEntries('OK=fine\nNODE_OPTIONS=--max-old-space-size=4096\n', '.env') } catch (e) { one = e }
+    const lines = (one as SecretsError).message.split('\n')
+    expect(lines[0]).toBe('NODE_OPTIONS on line 2 cannot be imported (nothing was imported)')
+    expect(lines[3]).toBe("keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env NODE_OPTIONS='VALUE' CMD")
+    expect(lines.at(-1)).toBe('the file may hold the only copy of a setting: save it before you remove that line, then import again')
+    expect((one as SecretsError).message).not.toContain('4096')
     // npm's settings in any letter case, and the other names added after review.
     expect(() => parseImportFile('npm_config_script_shell=/tmp/x.sh\nPAGER=less\nOK=1\n', '.env')).toThrow(
       /^npm_config_script_shell, PAGER on lines 1, 2 cannot be imported \(nothing was imported\)\nnpm_config_script_shell: npm reads it in any letter case/)

@@ -282,21 +282,47 @@ does not cover the run, 130 cancelled. `run` otherwise mirrors the program's exi
 ### Names Locket refuses
 
 Some variables control which code programs load or run, or which certificates they trust. Locket refuses them as
-secret names and as `--inject-as` variables. The list includes `PATH`, `HOME`, `XDG_CONFIG_HOME`, `NODE_OPTIONS`,
-`NODE_PATH`, `BASH_ENV`, `ZDOTDIR`, `PYTHONPATH`, `RUBYOPT`, `PERL5OPT`, `JAVA_TOOL_OPTIONS`, `LD_PRELOAD`, `PAGER`,
-`GIT_PAGER`, `GIT_EXTERNAL_DIFF`, every `DYLD_*` and `GIT_CONFIG*` variable, `GIT_SSH_COMMAND`, and the variables
-that choose trusted certificates, such as `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`. npm reads its settings in any
-letter case, so Locket refuses these in any letter case too: `npm_config_script_shell`, `npm_config_node_options`,
-`npm_config_git` and `npm_config_node_gyp`, which choose programs or code that npm runs, and `npm_config_strict_ssl`,
-`npm_config_ca` and `npm_config_cafile`, which control how npm checks TLS certificates.
-`src/denied-names.ts` has the full list, with the reason for each name. Common settings such as `NODE_ENV`,
-`HTTPS_PROXY`, `EDITOR` and `LD_SDK_KEY` are allowed, although some of them can make a program run code. For
-example, git runs `EDITOR` as a command.
+secret names and as `--inject-as` variables. The list includes:
+
+- which programs run and what shells read first: `PATH`, `SHELL`, `BASH_ENV`, `ZDOTDIR`, `DEVELOPER_DIR`
+- code and options a runtime or tool loads: `NODE_OPTIONS`, `NODE_PATH`, `PYTHONPATH`, `PYTHONUSERBASE`, `RUBYOPT`,
+  `PERL5OPT`, `JAVA_TOOL_OPTIONS`, `LD_PRELOAD`, every `DYLD_*`, `OPENSSL_CONF`, `OPENSSL_MODULES`, `MAKEFLAGS`,
+  `MAKEFILES`
+- where configuration is read: `HOME`, `XDG_CONFIG_HOME`, `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_TEMPLATE_DIR`, every
+  `GIT_CONFIG*`
+- commands other programs run: `GIT_SSH_COMMAND`, `PAGER`, `GIT_PAGER`, `GIT_EXTERNAL_DIFF`, `LESSOPEN`
+- which certificates are trusted: `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and similar
+- in any letter case, because npm reads its settings that way: `npm_config_script_shell`, `npm_config_node_options`,
+  `npm_config_git`, `npm_config_node_gyp`, `npm_config_userconfig`, `npm_config_globalconfig`, `npm_config_prefix`,
+  `npm_config_strict_ssl`, `npm_config_ca` and `npm_config_cafile`
+
+`src/denied-names.ts` has every refused name, with the reason for each. The list does not cover every variable that can
+make a program run code. Common settings such as `NODE_ENV`, `HTTPS_PROXY`, `EDITOR`, `BUNDLE_GEMFILE` and `LD_SDK_KEY` are
+allowed, although some of them can: git runs `EDITOR` as a command, and Bundler runs the Ruby code in the file
+`BUNDLE_GEMFILE` names.
+
+Many of these names hold harmless settings, such as `NODE_OPTIONS=--max-old-space-size=4096`. Keep such a setting
+outside Locket. `locket run` passes your shell's environment to the program, so set it in the shell, or on the command:
+
+    $ export NODE_OPTIONS=--max-old-space-size=4096        # in the shell, or its startup file
+    $ locket run -- env NODE_OPTIONS=--max-old-space-size=4096 npm run dev
+
+macOS drops `DYLD_*` variables set in the shell when it starts `locket`, so set those on the command.
+
+Other processes can see a command line, so use this for settings only. Store a secret under another name.
 
 `add`, `mv`, `cp`, `import` and the app refuse to create a secret with such a name. An import file that contains one
-is refused whole. A vault that already holds such a secret still opens. `locket run` refuses an environment that
-would inject one and says how to fix it: rename the secret with `locket mv` or remove it with `locket rm`. For an
-environment that injects such a variable, use `locket env add E --no-inject-as` or choose another variable.
+is refused whole. The file may hold your only copy of the setting: save it before you remove its line, then import
+again. Import skips commented-out lines.
+
+A vault that already holds such a secret still opens, but `locket run` refuses an environment that would inject it. To
+keep a setting, read its value, remove the entry, then set it as above:
+
+    $ locket get NODE_OPTIONS --env staging --reveal       # prints the value: save it first
+    $ locket rm NODE_OPTIONS --env staging
+
+If it is a secret, rename it with `locket mv` instead. For an environment that injects such a variable, use
+`locket env add E --no-inject-as` or choose another variable.
 
 ## Over SSH
 

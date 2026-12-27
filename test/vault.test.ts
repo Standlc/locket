@@ -990,7 +990,9 @@ describe('denied variable names (§3): refused when a write creates them, never 
     const { vault, p } = await legacy()
     const before = JSON.stringify(vault.file)
     const msg = 'NODE_OPTIONS cannot be a secret name: Node loads code from its --require and --import options\n'
-      + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust'
+      + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust\n'
+      + "keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env NODE_OPTIONS='VALUE' CMD\n"
+      + 'other processes can see command lines: give a secret another name instead'
     expect(expectSecretsError(() => vault.setEntry(p.id, 'prod', 'NODE_OPTIONS', Buffer.from('--require /tmp/x.js'), { replace: false }), 'invalid_name').message).toBe(msg)
     expectSecretsError(() => vault.setEntry(p.id, 'prod', 'DYLD_INSERT_LIBRARIES', Buffer.from('x'), { replace: false }), 'invalid_name')
     expectSecretsError(() => vault.setEntry(p.id, 'staging', 'PATH', Buffer.from('x'), { replace: false }), 'invalid_name')
