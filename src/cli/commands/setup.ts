@@ -15,13 +15,12 @@ import type { CliDeps } from '../main.js'
 import type { HelperStatus, Response, TouchIdOutcome } from '../../protocol.js'
 import { PROTOCOL_VERSION } from '../../protocol.js'
 import type { CallerContext } from '../../types.js'
-import { EXIT, SecretsError } from '../../types.js'
+import { EXIT, MIN_PASSPHRASE_CHARS, SecretsError, passphraseChars } from '../../types.js'
 import { pathsFor } from '../../paths.js'
 import { displayPath } from '../../scopes.js'
 import { ui } from '../../ui.js'
 import { pad } from '../format.js'
 
-const MIN_PASSPHRASE_CHARS = 8
 const MAX_ATTEMPTS = 3
 const LABEL_WIDTH = 12
 
@@ -41,11 +40,14 @@ function noTerminal(what: string): SecretsError {
   return new SecretsError('no_auth_method', `cannot ${what}: no terminal for the passphrase prompt`, ['run from an interactive shell'])
 }
 
-/** Ask for a new passphrase twice; too short or mismatching → warn and retry, up to three times. NFC-normalized. */
+/**
+ * Ask for a new passphrase twice; too short (passphraseChars, the agent's own count, which it enforces too) or
+ * mismatching → warn and retry, up to three times. NFC-normalized.
+ */
 async function readNewPassphrase(deps: CliDeps, label: string): Promise<string> {
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const first = takePassphrase(await deps.readSecret(label))
-    if (Array.from(first).length < MIN_PASSPHRASE_CHARS) {
+    if (passphraseChars(first) < MIN_PASSPHRASE_CHARS) {
       ui.warn(`passphrase must be at least ${MIN_PASSPHRASE_CHARS} characters`)
       continue
     }

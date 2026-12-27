@@ -17,7 +17,8 @@ import type { AgentHandle } from '../src/agent/server.js'
 import { readAudit } from '../src/agent/audit.js'
 import { pathsFor } from '../src/paths.js'
 import { detectRepo } from '../src/repo.js'
-import { SCRYPT_TEST } from '../src/crypto/index.js'
+import { SCRYPT_TEST, zero } from '../src/crypto/index.js'
+import { Vault } from '../src/vault/index.js'
 import type { Request, Response } from '../src/protocol.js'
 import { IDENTIFIED_REQUESTS } from '../src/protocol.js'
 import type { VaultFile } from '../src/types.js'
@@ -1071,6 +1072,58 @@ describe('tampering, rollback and failed saves (§10, §11)', () => {
     expectError(await h.core.handle(rq('list', {}, human())), 'tampered', 'vault integrity check failed: the vault file was rolled back to an older revision')
   })
 
+  it('README Limits: the newest revision is kept in memory only, so an agent started after an exit accepts an older copy', async () => {
+    const h = await harness(world)
+    const vp = pathsFor(h.home).vault
+    const old = await fs.readFile(vp)
+    expectType(await h.core.handle(rq('set', { name: 'NEW_KEY', value: b64(WRITTEN.NEW_VALUE), auth: { passphrase: PW } }, human())), 'project')
+    expectType(await h.core.handle({ type: 'shutdown', v: V }), 'ok')   // `locket agent stop`
+    await h.core.close()   // what startAgent's onShutdown does
+    await fs.writeFile(vp, old)
+    const next = await createAgentCore({ home: h.home, now: () => T0, scrypt: SCRYPT_TEST, helper: null, peerIdentity: new FakePeerProvider() as never, exitWatcher: null })
+    try {
+      const list = expectType(await next.handle(rq('list', {}, human())), 'list')
+      expect(list.projects.find(p => p.name === 'api')!.entries.some(e => e.name === 'NEW_KEY')).toBe(false)
+      expectType(await next.handle(run({ auth: { passphrase: PW } })), 'run')   // unlocks it: no tampered error
+    } finally {
+      await next.close()
+    }
+  })
+
+  it('README Limits: a running daemon that has not unlocked the vault accepts an older copy; stopping it needs no approval', async () => {
+    const h = await harness(world)
+    const vp = pathsFor(h.home).vault
+    const old = await fs.readFile(vp)
+    expectType(await h.core.handle(rq('set', { name: 'NEW_KEY', value: b64(WRITTEN.NEW_VALUE), auth: { passphrase: PW } }, human())), 'project')
+    const newer = await fs.readFile(vp)
+    await h.core.close()
+    const audits: string[] = []
+    const next = await createAgentCore({
+      home: h.home, now: () => T0, scrypt: SCRYPT_TEST, helper: null, peerIdentity: new FakePeerProvider() as never, exitWatcher: null,
+      onAudit: e => audits.push(e.op),
+    })
+    const hasNewKey = async () => {
+      const list = expectType(await next.handle(rq('list', {}, human())), 'list')
+      return list.projects.find(p => p.name === 'api')!.entries.some(e => e.name === 'NEW_KEY')
+    }
+    try {
+      expect(await hasNewKey()).toBe(true)   // read without unlocking: the revision is not remembered
+      await fs.writeFile(vp, old)
+      expect(await hasNewKey()).toBe(false)   // older copy accepted while the daemon runs
+      await fs.writeFile(vp, newer)
+      expectType(await next.handle(run({ auth: { passphrase: PW } })), 'run')   // unlocks the newer copy
+      expectType(await next.handle(rq('lock', {}, human())), 'revoked')
+      await fs.writeFile(vp, old)
+      expectError(await next.handle(rq('list', {}, human())), 'tampered', 'vault integrity check failed: the vault file was rolled back to an older revision')
+      // `locket agent stop` sends no caller and no passphrase; the daemon answers ok and audits nothing.
+      const before = audits.length
+      expectType(await next.handle({ type: 'shutdown', v: V }), 'ok')
+      expect(audits.length).toBe(before)
+    } finally {
+      await next.close()
+    }
+  })
+
   it('a corrupted file is io and a vanished one no_vault; status keeps answering', async () => {
     const h = await harness(world)
     await fs.writeFile(pathsFor(h.home).vault, '{"format": 2, "nope": true}')
@@ -1147,6 +1200,52 @@ describe('protocol, serialization, setup, passphrase', () => {
     expectError(await h.core.handle(run({ env: 'prod', auth: { passphrase: PW } })), 'bad_passphrase')
     expect(expectType(await h.core.handle(run({ env: 'prod', auth: { passphrase: 'new passphrase 1' } })), 'run').outcome).toBe('prompt')
     expect(h.core.grantCount).toBe(1)
+  })
+
+  it('a new passphrase needs 8 characters (code points of its NFC form), checked by the agent before any key work', async () => {
+    const h = await harness(null)
+    const setup = (passphrase: string) => h.core.handle({ type: 'setup', v: V, caller: human(), passphrase })
+    expectError(await setup('short'), 'invalid_request', 'passphrase must be at least 8 characters')
+    expectError(await setup('1234567'), 'invalid_request', 'passphrase must be at least 8 characters')
+    // Seven characters, more than eight UTF-16 units or bytes: still too short.
+    expectError(await setup('🔑🔑🔑🔑🔑🔑🔑'), 'invalid_request', 'passphrase must be at least 8 characters')
+    // e + COMBINING ACUTE is one character once NFC-normalized (é): 7 here.
+    expectError(await setup('cafe\u0301abc'), 'invalid_request', 'passphrase must be at least 8 characters')
+    await expect(fs.access(pathsFor(h.home).vault)).rejects.toThrow()
+    expect(exitCodeFor('invalid_request')).toBe(2)
+    // Eight code points pass (the CLI's count); the app's grapheme count is never higher, so it asks for no less.
+    expect(await setup('cafe\u0301abcd')).toMatchObject({ type: 'setup' })
+    expect(h.audits.map(a => [a.op, a.outcome, a.detail])).toEqual([
+      ['setup', 'error', 'invalid_request'], ['setup', 'error', 'invalid_request'], ['setup', 'error', 'invalid_request'],
+      ['setup', 'error', 'invalid_request'], ['setup', 'prompt', 'touch_id unavailable'],
+    ])
+  })
+
+  it('passphrase_change: a short new passphrase is refused before the current one is checked; unlocking never measures length', async () => {
+    const h = await harness(world)
+    const before = await fs.readFile(pathsFor(h.home).vault, 'utf8')
+    expectError(await h.core.handle(rq('passphrase_change', { current: PW, next: 'short' }, human())), 'invalid_request',
+      'new passphrase must be at least 8 characters')
+    expectError(await h.core.handle(rq('passphrase_change', { current: WRONG_PW, next: 'x' }, human())), 'invalid_request',
+      'new passphrase must be at least 8 characters')
+    expectError(await h.core.handle(rq('passphrase_change', { current: PW, next: '' }, human())), 'invalid_request', 'new passphrase must not be empty')
+    expect(await fs.readFile(pathsFor(h.home).vault, 'utf8')).toBe(before)
+    expect(expectType(await h.core.handle(run({ env: 'prod', auth: { passphrase: PW } })), 'run').outcome).toBe('prompt')
+  })
+
+  it('a vault whose passphrase is shorter than 8 characters (made before the check) still unlocks and can change it', async () => {
+    const h = await harness(null)
+    const short = 'pw-1234'
+    const { vault, key } = await Vault.create(Buffer.from(short), { scrypt: SCRYPT_TEST, now: () => T0 })
+    await vault.save(pathsFor(h.home).vault, pathsFor(h.home).backups)
+    zero(key)
+    vault.lock()
+    const scopes = [{ kind: 'repo' as const, identity: 'dir:/work/p1/.git' }]
+    expectType(await h.core.handle(rq('project_add', { name: 'p1', scopes, auth: { passphrase: short } }, human())), 'project')
+    sensitive('a longer passphrase')
+    expectType(await h.core.handle(rq('passphrase_change', { current: short, next: 'a longer passphrase' }, human())), 'ok')
+    expectError(await h.core.handle(rq('env_add', { name: 'qa', project: { name: 'p1' }, auth: { passphrase: short } }, human())), 'bad_passphrase')
+    expectType(await h.core.handle(rq('env_add', { name: 'qa', project: { name: 'p1' }, auth: { passphrase: 'a longer passphrase' } }, human())), 'project')
   })
 
   it('shutdown answers ok then calls onShutdown; close() is idempotent and ends every grant', async () => {
