@@ -150,6 +150,8 @@ environment requires a choice. Put `locket run --` in your `package.json` script
 The program's stdout and stderr are masked when they are not a terminal: `could not connect to [PSQL_URL]`. At your
 own terminal you see what it printed, unless an AI agent is in the process chain; then both streams are masked even
 on a terminal. `--no-mask` turns it off. Values shorter than 8 bytes are never masked; `locket ls` flags them.
+If a program pauses for over a second partway through a value, the label appears early. Rarely, that label replaces
+ordinary text that only began like a value, such as a prompt ending in `https://`.
 
 ### A second worktree, a second project with the same name
 

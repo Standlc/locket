@@ -61,10 +61,16 @@ export const PANEL_TIMEOUT_S = 60
 export const MIN_MASK_BYTES = 8
 /** Multi-line values: each line at least this long (bytes, after trimming) is masked on its own. */
 export const MASK_LINE_MIN_BYTES = 32
-/** A held-back prefix this short or shorter is written out after MASK_IDLE_FLUSH_MS without new output. */
+/**
+ * A held-back prefix this short or shorter is written out after MASK_IDLE_FLUSH_MS without new output; no pause lets
+ * more bytes of one possible occurrence out (run/mask.ts).
+ */
 export const MASK_IDLE_FLUSH_MAX_BYTES = 3
 export const MASK_IDLE_FLUSH_MS = 100
-/** After this long without new output every held-back byte is written out, so a paused program never stalls. */
+/**
+ * After this long without new output the held-back bytes are written out, or a label in their place when there are more
+ * than MASK_IDLE_FLUSH_MAX_BYTES of them (run/mask.ts), so a paused program never stalls.
+ */
 export const MASK_IDLE_RELEASE_MS = 1000
 
 /**

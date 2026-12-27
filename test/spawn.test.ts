@@ -625,7 +625,7 @@ describe('runWithSecrets: masking', () => {
     expect(Buffer.concat(chunks).toString()).toBe(want)
   })
 
-  it('a prompt that ends like the start of the value is written within a second while the child waits for input', async () => {
+  it('a prompt that ends like the start of the value shows within a second, its last 7 bytes as the label', async () => {
     const sinks = sinkPair()
     const go = path.join(tmp, 'go')
     const script = `
@@ -635,13 +635,13 @@ describe('runWithSecrets: masking', () => {
     `
     const p = runWithSecrets(nodeCmd(script, go), [key()], opts({ stdio: sinks.stdio(() => false) }))
     const t0 = Date.now()
-    while (!sinks.out().includes('[sk_live') && Date.now() - t0 < 5000) await new Promise(r => setTimeout(r, 20))
+    while (!sinks.out().includes('[[API_KEY]') && Date.now() - t0 < 5000) await new Promise(r => setTimeout(r, 20))
     const waited = Date.now() - t0
-    expect(sinks.out()).toBe('Paste the key [sk_live')
+    expect(sinks.out()).toBe('Paste the key [[API_KEY]')                // never the 7 bytes of the key
     expect(waited).toBeLessThan(2500)
     await fs.writeFile(go, '')
     expect(await p).toBe(0)
-    expect(sinks.out()).toBe('Paste the key [sk_live[API_KEY]]\n')
+    expect(sinks.out()).toBe('Paste the key [[API_KEY]]\n')             // the rest of the key adds nothing
   })
 
   it('waits for a background process that still holds the pipe (shell-pipeline semantics)', async () => {

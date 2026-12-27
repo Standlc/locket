@@ -2,7 +2,9 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { PassThrough } from 'node:stream'
 import { Masker, maskAll, maskPatterns, type MaskPattern } from '../src/run/mask.js'
 import { relayMasked } from '../src/run/spawn.js'
-import { type InjectedValue, MASK_LINE_MIN_BYTES, MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, MIN_MASK_BYTES } from '../src/types.js'
+import {
+  type InjectedValue, MASK_LINE_MIN_BYTES, MASK_IDLE_FLUSH_MAX_BYTES, MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, MIN_MASK_BYTES,
+} from '../src/types.js'
 
 // ---------------------------------------------------------------------------
 // Reference encoders, written independently of src/run/mask.ts (string based, from the platform's own encoders).
@@ -12,11 +14,40 @@ const pyQuote = (s: string): string => rfc3986(s).replace(/%2F/g, '/')          
 const lowerHex = (s: string): string => s.replace(/%[0-9A-F]{2}/g, m => m.toLowerCase())
 const plusSpace = (s: string): string => s.replace(/%20/g, '+')
 const jsonBody = (s: string): string => JSON.stringify(s).slice(1, -1)
-const jsonAscii = (s: string): string => jsonBody(s).replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))   // Python json.dumps
+const jsonAscii = (s: string): string => jsonBody(s).replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))   // PHP json_encode, JSON_UNESCAPED_SLASHES
 const jsonSlash = (s: string): string => s.replace(/\//g, '\\/')
 const b64 = (s: string | Buffer): string => Buffer.from(s).toString('base64')
 const b64url = (s: string | Buffer): string => Buffer.from(s).toString('base64url')          // unpadded
 const unpad = (s: string): string => s.replace(/=+$/, '')
+
+// JSON as other languages' encoders write it, per UTF-16 code unit (from each library's escaping rules).
+const LS = String.fromCharCode(0x2028)
+const PS = String.fromCharCode(0x2029)
+const esc = (c: string, upper: boolean): string => {
+  const h = c.charCodeAt(0).toString(16).padStart(4, '0')
+  return '\\u' + (upper ? h.toUpperCase() : h)
+}
+const escapeIn = (s: string, chars: string, upper: boolean): string =>
+  s.split('').map(c => (chars.includes(c) ? esc(c, upper) : c)).join('')
+const pyJson = (s: string): string => escapeIn(jsonAscii(s), '\x7f', false)                       // Python's json.dumps
+const goJson = (s: string): string => escapeIn(jsonBody(s), '&<>' + LS + PS, false)                // Go's encoding/json, Rails
+const gson = (s: string): string => escapeIn(jsonBody(s), "&<>='" + LS + PS, false)               // Gson's default
+const SHORT_ESCAPES: Record<string, string> = { '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\\': '\\\\' }
+/** .NET System.Text.Json's default encoder. */
+const dotnet = (s: string): string => s.split('').map(c => {
+  const u = c.charCodeAt(0)
+  if (SHORT_ESCAPES[c] !== undefined) return SHORT_ESCAPES[c]
+  return u < 0x20 || u >= 0x7f || '&<>\'+"`'.includes(c) ? esc(c, true) : c
+}).join('')
+/** PHP's json_encode with JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT, `/` and non-ASCII escaped or not. */
+const phpHex = (s: string, slash: boolean, unicode: boolean): string => s.split('').map(c => {
+  const u = c.charCodeAt(0)
+  if (SHORT_ESCAPES[c] !== undefined) return SHORT_ESCAPES[c]
+  if ('&<>\'"'.includes(c)) return esc(c, true)
+  if (c === '/') return slash ? '\\/' : '/'
+  if (u < 0x20 || (u >= 0x80 && (unicode || c === LS || c === PS))) return esc(c, false)
+  return c
+}).join('')
 
 /** Every encoding of one value the masker must catch (deduplicated). */
 function encodingsOf(v: string): string[] {
@@ -25,7 +56,9 @@ function encodingsOf(v: string): string[] {
     for (const c of [set, lowerHex(set)]) { out.add(c); out.add(plusSpace(c)) }
   }
   for (const e of [b64(v), unpad(b64(v)), b64url(v), b64url(v) + '='.repeat((4 - (b64url(v).length % 4)) % 4)]) out.add(e)
-  for (const e of [jsonBody(v), jsonAscii(v)]) { out.add(e); out.add(jsonSlash(e)) }
+  for (const e of [jsonBody(v), jsonAscii(v), goJson(v)]) { out.add(e); out.add(jsonSlash(e)) }
+  for (const e of [gson(v), dotnet(v), pyJson(v)]) out.add(e)
+  for (const slash of [true, false]) for (const unicode of [true, false]) out.add(phpHex(v, slash, unicode))
   return [...out]
 }
 
@@ -96,6 +129,7 @@ const API_KEY = 'sk_live_51HxYzAbCdEfGhIjKlMnOpQr'
 const API_PREFIX = 'sk_live_51HxYz'                  // a prefix of API_KEY: leftmost-longest decides
 const UNICODE = 'pässwörd-日本語-🎉-key/"quoted"\\tab\t'
 const SHORT = 'abc1234'                              // 7 bytes: too short to mask
+const HTML_PW = 'pw&a<b>c\'d"e+f=g`h/i\x7f' + LS + 'é🎉j'   // every character some JSON encoder escapes
 const PEM = [
   '-----BEGIN EXAMPLE PRIVATE KEY-----',
   'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj',
@@ -109,13 +143,13 @@ const BINARY = Buffer.from(Array.from({ length: 48 }, (_, i) => (i * 167 + 13) &
 
 const SECRETS: InjectedValue[] = [
   value('DB_URL', DB_URL), value('API_KEY', API_KEY), value('API_PREFIX', API_PREFIX), value('UNICODE', UNICODE),
-  value('SHORT', SHORT), value('PEM', PEM), value('SA_JSON', SA_JSON), value('BLOB', BINARY),
+  value('SHORT', SHORT), value('PEM', PEM), value('SA_JSON', SA_JSON), value('BLOB', BINARY), value('HTML_PW', HTML_PW),
 ]
 
 /** An output stream with every encoding of every value, partial prefixes, near misses and arbitrary bytes. */
 function fixtureOutput(): Buffer {
   const parts: (string | Buffer)[] = ['starting server on https://localhost:3000\n']
-  for (const v of [DB_URL, API_KEY, API_PREFIX, UNICODE]) {
+  for (const v of [DB_URL, API_KEY, API_PREFIX, UNICODE, HTML_PW]) {
     for (const e of encodingsOf(v)) parts.push(`log: ${e} end\n`, e, '|')
     for (const prefix of ['', 'u', 'us', 'usr', 'user', 'user:']) parts.push(`Authorization: Basic ${b64(prefix + v)}\n`)
     parts.push(JSON.stringify({ k: v }), '\n')
@@ -208,6 +242,68 @@ describe('maskPatterns', () => {
     expect(binPatterns.some(p => p.bytes.toString() === b64(bin))).toBe(true)
   })
 
+  it('JSON as Go, Rails, Gson, .NET and PHP write it (HTML-safe escapes): exact forms', () => {
+    const v = 'k&<w>\'q"+=`/é🎉'
+    const forms: [string, string, string][] = [
+      ['Go, Rails', goJson(v), 'k\\u0026\\u003cw\\u003e\'q\\"+=`/é🎉'],
+      ['Go, Rails, with \\/', jsonSlash(goJson(v)), 'k\\u0026\\u003cw\\u003e\'q\\"+=`\\/é🎉'],
+      ['Gson', gson(v), 'k\\u0026\\u003cw\\u003e\\u0027q\\"+\\u003d`/é🎉'],
+      ['.NET', dotnet(v), 'k\\u0026\\u003Cw\\u003E\\u0027q\\u0022\\u002B=\\u0060/\\u00E9\\uD83C\\uDF89'],
+      ['PHP HEX_*', phpHex(v, true, true), 'k\\u0026\\u003Cw\\u003E\\u0027q\\u0022+=`\\/\\u00e9\\ud83c\\udf89'],
+      ['PHP HEX_* UNESCAPED_SLASHES', phpHex(v, false, true), 'k\\u0026\\u003Cw\\u003E\\u0027q\\u0022+=`/\\u00e9\\ud83c\\udf89'],
+      ['PHP HEX_* UNESCAPED_UNICODE', phpHex(v, true, false), 'k\\u0026\\u003Cw\\u003E\\u0027q\\u0022+=`\\/é🎉'],
+      ['PHP HEX_* both', phpHex(v, false, false), 'k\\u0026\\u003Cw\\u003E\\u0027q\\u0022+=`/é🎉'],
+    ]
+    const patterns = maskPatterns([value('PW', v)])
+    const set = new Set(patterns.map(p => p.bytes.toString()))
+    for (const [encoder, reference, literal] of forms) {
+      expect(reference, encoder).toBe(literal)
+      expect(set.has(literal), encoder).toBe(true)
+      expect(masked(patterns, `{"password":"${literal}","n":1}`), encoder).toBe('{"password":"[PW]","n":1}')
+    }
+    // Control characters (uppercase hex only for .NET) and U+2028 (escaped by Go, Rails, Gson and PHP).
+    const ctl = 'ctl\x1f<tab>\t"x'
+    const ctlSet = new Set(maskPatterns([value('C', ctl)]).map(p => p.bytes.toString()))
+    const ctlForms = ['ctl\\u001F\\u003Ctab\\u003E\\t\\u0022x', 'ctl\\u001f\\u003Ctab\\u003E\\t\\u0022x', 'ctl\\u001f\\u003ctab\\u003e\\t\\"x']
+    for (const e of ctlForms) expect(ctlSet.has(e), e).toBe(true)                // .NET, PHP, Go
+    const sep = 'line' + LS + 'sep&x'
+    const sepSet = new Set(maskPatterns([value('S', sep)]).map(p => p.bytes.toString()))
+    for (const e of ['line\\u2028sep\\u0026x', 'line\\u2028sep&x', 'line' + LS + 'sep&x']) expect(sepSet.has(e), e).toBe(true)
+  })
+
+  it("JSON as Python's json.dumps writes it (non-ASCII and DEL escaped): one more pattern, only for a value with DEL", () => {
+    const v = 'pw-é\x7f/x-value'
+    const py = pyJson(v)
+    expect(py).toBe(`pw-${esc('é', false)}${esc('\x7f', false)}/x-value`)
+    expect(esc('\x7f', false)).toBe('\\' + 'u007f')
+    const patterns = maskPatterns([value('PY', v)])
+    expect(new Set(patterns.map(p => p.bytes.toString())).has(py)).toBe(true)
+    expect(masked(patterns, `{"password": "${py}"}`)).toBe('{"password": "[PY]"}')
+    // The JSON patterns with \uXXXX escapes: PHP's two forms and .NET's; with DEL, Python's as well.
+    const escaped = (s: string): number => maskPatterns([value('V', s)]).filter(p => p.bytes.includes('\\u')).length
+    expect(escaped('pw-é/x-value')).toBe(3)
+    expect(escaped(v)).toBe(4)
+  })
+
+  it('JSON from Go, Gson and .NET: the whole value is masked (one escaped character no longer defeats it)', () => {
+    const url = 'postgres://app:hunter2pw@db.internal/app?sslmode=require&connect_timeout=5'
+    const p = maskPatterns([value('DB', url), value('G', 'abc=def&ghi'), value('D', 'abc+defghi')])
+    const go = '{"url":"postgres://app:hunter2pw@db.internal/app?sslmode=require\\u0026connect_timeout=5"}'
+    expect(masked(p, go)).toBe('{"url":"[DB]"}')
+    expect(masked(p, '"abc\\u003ddef\\u0026ghi"')).toBe('"[G]"')
+    expect(masked(p, '"abc\\u002Bdefghi"')).toBe('"[D]"')
+  })
+
+  it('a JSON style adds a pattern only when the value holds a character it treats differently: at most 36 per value', () => {
+    const count = (v: string): number => maskPatterns([value('V', v)]).length
+    expect(count(API_KEY)).toBe(6)                                             // as before: no JSON style differs
+    expect(count('postgres://app:hunter2pw@db.internal/app?sslmode=require&connect_timeout=5')).toBe(15)   // 12 before
+    // Worst case: 1 + 12 percent + 10 base64 + 13 JSON (27 before: 4 JSON). Without DEL, Python's form is PHP's
+    // with JSON_UNESCAPED_SLASHES, so one fewer.
+    expect(count('p w!/<&=+"é?~>>')).toBe(35)
+    expect(count('p w!/<&=+"é?~>>\x7f')).toBe(36)
+  })
+
   it('multi-line values: each trimmed line of at least MASK_LINE_MIN_BYTES is a pattern of its own', () => {
     const patterns = maskPatterns([value('PEM', PEM)])
     const lines = PEM.split('\n').map(l => l.replace(/\r$/, '').replace(/^[ \t]+|[ \t]+$/g, ''))
@@ -266,7 +362,7 @@ describe('maskAll', () => {
     const out = maskAll(patterns, data)
     expect(out.equals(naiveMask(patterns, data))).toBe(true)
     const text = out.toString('latin1')
-    for (const v of [DB_URL, API_KEY, UNICODE, PEM, SA_JSON]) {
+    for (const v of [DB_URL, API_KEY, UNICODE, PEM, SA_JSON, HTML_PW]) {
       for (const e of encodingsOf(v)) expect(text.includes(Buffer.from(e).toString('latin1')), e).toBe(false)
     }
     expect(out.includes(BINARY)).toBe(false)
@@ -302,7 +398,7 @@ describe('Masker: streaming equals maskAll', () => {
   })
 
   it('random splits of each encoding on its own, with random text around it (property)', () => {
-    for (const v of [DB_URL, API_KEY, UNICODE]) {
+    for (const v of [DB_URL, API_KEY, UNICODE, HTML_PW]) {
       for (const e of encodingsOf(v)) {
         for (let seed = 1; seed <= 12; seed++) {
           const rand = rng(seed * 7919 + e.length)
@@ -367,35 +463,106 @@ describe('Masker: idle() and release()', () => {
     expect(n.write(Buffer.from('s://user:pw@host/db')).toString()).toBe('[DB_URL]')
   })
 
-  it('release() writes every held byte; the rest of the occurrence is replaced by the label (abc[NAME])', () => {
+  it('release() writes a label in place of more than 3 held bytes; the rest is swallowed, no second label', () => {
     const m = new Masker(p)
     expect(m.write(Buffer.from('Enter URL [https://')).toString()).toBe('Enter URL [')
     expect(m.idle().toString()).toBe('')
-    expect(m.release().toString()).toBe('https://')
+    expect(m.release().toString()).toBe('[DB_URL]')
     expect(m.held).toBe(0)
     expect(m.write(Buffer.from('us')).toString()).toBe('')
-    expect(m.release().toString()).toBe('us')                          // still tracked from the first release
-    expect(m.write(Buffer.from('er:pw@host/db]\n')).toString()).toBe('[DB_URL]]\n')
+    expect(m.idle().toString()).toBe('')                               // nothing more of a labelled occurrence
+    expect(m.release().toString()).toBe('')
+    expect(m.held).toBe(0)
+    expect(m.write(Buffer.from('er:pw@host/db]\n')).toString()).toBe(']\n')
     expect(m.end().toString()).toBe('')
   })
 
-  it('release() still masks a complete value it holds because a longer one was possible', () => {
+  it('release() in the middle of a value prints the same as no pause: token=SUPERSECRE, a pause, TVALUE123 done', () => {
+    const t = maskPatterns([value('TOKEN', 'SUPERSECRETVALUE123')])
+    const run = (pause: boolean): string => {
+      const m = new Masker(t)
+      const out = [m.write(Buffer.from('token=SUPERSECRE'))]
+      if (pause) out.push(m.idle(), m.release())
+      out.push(m.write(Buffer.from('TVALUE123 done')), m.end())
+      return Buffer.concat(out).toString()
+    }
+    expect(run(false)).toBe('token=[TOKEN] done')
+    expect(run(true)).toBe('token=[TOKEN] done')
+  })
+
+  it('release() writes up to 3 bytes of an occurrence as they are, as idle() does, and a label for the rest', () => {
+    const m = new Masker(p)
+    m.write(Buffer.from('ht'))
+    expect(m.release().toString()).toBe('ht')
+    m.write(Buffer.from('t'))
+    expect(m.release().toString()).toBe('t')
+    m.write(Buffer.from('p'))
+    expect(m.release().toString()).toBe('[DB_URL]')                    // 4 bytes in all
+    expect(m.write(Buffer.from('s://user:pw@host/db!')).toString()).toBe('!')
+    const n = new Masker(p)
+    n.write(Buffer.from('htt'))
+    expect(n.idle().toString()).toBe('htt')
+    n.write(Buffer.from('ps://us'))
+    expect(n.idle().toString()).toBe('')
+    expect(n.release().toString()).toBe('[DB_URL]')
+    expect(n.write(Buffer.from('er:pw@host/db')).toString()).toBe('')
+    expect(n.end().toString()).toBe('')
+  })
+
+  it('release() labels with the longest pattern complete at the start, else the longest begun, ties to the name first', () => {
+    // API_PREFIX complete, API_KEY still possible: [API_PREFIX], as end() would write.
     const m = new Masker(p)
     expect(m.write(Buffer.from(`token ${API_PREFIX}`)).toString()).toBe('token ')
     expect(m.release().toString()).toBe('[API_PREFIX]')
-    expect(m.write(Buffer.from('AbCd and more')).toString()).toBe('AbCd and more')
+    expect(m.write(Buffer.from('AbCd and more')).toString()).toBe('AbCd and more')   // not API_KEY after all: as maskAll
+    const k = new Masker(p)
+    k.write(Buffer.from(`token ${API_PREFIX}`))
+    expect(k.release().toString()).toBe('[API_PREFIX]')
+    expect(k.write(Buffer.from(`${API_KEY.slice(API_PREFIX.length)} ok`)).toString()).toBe(' ok')   // API_KEY: swallowed
+    // Nothing complete yet: the longest pattern the held bytes begin.
+    const n = new Masker(p)
+    n.write(Buffer.from('sk_live_5'))
+    expect(n.release().toString()).toBe('[API_KEY]')
+    // Equally long: the name that sorts first (A before AB, though `[A]` sorts after `[AB]`).
+    const tie = maskPatterns([value('ZED', 'same-start-1111'), value('AB', 'same-start-2222'), value('A', 'same-start-3333')])
+    const q = new Masker(tie)
+    q.write(Buffer.from('same-start-'))
+    expect(q.release().toString()).toBe('[A]')
+    expect(q.write(Buffer.from('2222.')).toString()).toBe('.')        // completes as AB: no second label
   })
 
-  it('a released prefix that turns out to be nothing is forgotten and output continues unchanged', () => {
+  it('a released prefix that turns out to be nothing keeps its label (false positive); what follows is masked', () => {
     const m = new Masker(p)
     m.write(Buffer.from('https://'))
-    expect(m.release().toString()).toBe('https://')
+    expect(m.release().toString()).toBe('[DB_URL]')
     expect(m.write(Buffer.from('example.com/\n')).toString()).toBe('example.com/\n')
     expect(m.held).toBe(0)
+    expect(m.write(Buffer.from(`then ${URL}\n`)).toString()).toBe('then [DB_URL]\n')
     expect(m.end().toString()).toBe('')
+    // A second start inside the labelled bytes is covered by the same label.
+    const t = maskPatterns([value('TOKEN', 'SUPERSECRETVALUE123')])
+    const n = new Masker(t)
+    n.write(Buffer.from('id=SUPERSEC'))
+    expect(n.release().toString()).toBe('[TOKEN]')
+    expect(n.write(Buffer.from('SUPERSECRETVALUE123 done')).toString()).toBe('[TOKEN] done')
   })
 
-  it('a value printed one byte per pause leaks only through release(), never through idle() beyond 3 bytes', () => {
+  it('the stream ending inside a labelled occurrence ends there; after a complete match at its start, as maskAll', () => {
+    const t = maskPatterns([value('TOKEN', 'SUPERSECRETVALUE123')])
+    const m = new Masker(t)
+    m.write(Buffer.from('token=SUPERSECRE'))
+    expect(m.release().toString()).toBe('[TOKEN]')
+    expect(m.write(Buffer.from('TVAL')).toString()).toBe('')
+    expect(m.end().toString()).toBe('')
+    const n = new Masker(p)
+    n.write(Buffer.from(API_PREFIX))
+    expect(n.release().toString()).toBe('[API_PREFIX]')
+    expect(n.write(Buffer.from('AbCd')).toString()).toBe('')
+    expect(n.end().toString()).toBe('AbCd')
+    expect(masked(p, `${API_PREFIX}AbCd`)).toBe('[API_PREFIX]AbCd')
+  })
+
+  it('a value printed one byte per pause: idle() lets out 3 bytes in all, not 3 per pause', () => {
     const m = new Masker(p)
     let out = ''
     for (const ch of URL) {
@@ -404,6 +571,77 @@ describe('Masker: idle() and release()', () => {
     }
     out += m.end().toString()
     expect(out).toBe('htt[DB_URL]')
+  })
+})
+
+describe('Masker: pauses never let more than MASK_IDLE_FLUSH_MAX_BYTES bytes of an occurrence out', () => {
+  const V = 'Zq9 p&ss<w>rd/é=+ok"\'`x'
+  const patterns = maskPatterns([value('V', V)])
+  const encodings = encodingsOf(V).map(e => Buffer.from(e))
+  const label = Buffer.from('[V]')
+  const MAX = MASK_IDLE_FLUSH_MAX_BYTES
+
+  /** Every window of MAX + 1 bytes of the encodings ('#' and '|' around them, and the label, are in none). */
+  const windows = new Set<string>()
+  for (const e of encodings) for (let i = 0; i + MAX < e.length; i++) windows.add(e.subarray(i, i + MAX + 1).toString('latin1'))
+  const leaks = (out: Buffer): string[] => {
+    const found: string[] = []
+    for (let i = 0; i + MAX < out.length; i++) {
+      const w = out.subarray(i, i + MAX + 1).toString('latin1')
+      if (windows.has(w)) found.push(w)
+    }
+    return found
+  }
+  const labels = (out: Buffer): number => out.toString('latin1').split('[V]').length - 1
+
+  it('idle() and release() at every split point of each encoding', () => {
+    expect(encodings.length).toBeGreaterThan(20)
+    for (const e of encodings) {
+      const s = Buffer.concat([Buffer.from('#|'), e, Buffer.from('|#')])
+      for (let k = 0; k <= s.length; k++) {
+        const m = new Masker(patterns)
+        const out = Buffer.concat([m.write(s.subarray(0, k)), m.idle(), m.release(), m.write(s.subarray(k)), m.end()])
+        const j = k - 2                                                // bytes of e before the pause
+        const shown = j >= 1 && j <= MAX ? e.subarray(0, j) : Buffer.alloc(0)
+        const want = Buffer.concat([Buffer.from('#|'), shown, label, Buffer.from('|#')])
+        if (!out.equals(want)) throw new Error(`${e.toString()} split at ${k}: ${out.toString()}`)
+      }
+    }
+  })
+
+  it('idle() and release() after every byte', () => {
+    for (const e of encodings) {
+      const m = new Masker(patterns)
+      const out: Buffer[] = []
+      for (const b of Buffer.concat([Buffer.from('#|'), e, Buffer.from('|#')])) {
+        out.push(m.write(Buffer.from([b])), m.idle(), m.release())
+      }
+      out.push(m.end())
+      const want = Buffer.concat([Buffer.from('#|'), e.subarray(0, MAX), label, Buffer.from('|#')])
+      if (!Buffer.concat(out).equals(want)) throw new Error(`${e.toString()}: ${Buffer.concat(out).toString()}`)
+    }
+  })
+
+  it('random splits with random pauses (property): no more than 3 contiguous bytes out, one label per occurrence', () => {
+    const data = Buffer.concat(encodings.flatMap(e => [Buffer.from('#|'), e, Buffer.from('|#\n')]))
+    expect(leaks(data).length).toBeGreaterThan(0)
+    for (let seed = 1; seed <= 200; seed++) {
+      const rand = rng(seed)
+      const m = new Masker(patterns)
+      const out: Buffer[] = []
+      for (const c of randomSplit(data, rand, 1 + Math.floor(rand() * 12))) {
+        out.push(m.write(c))
+        const r = rand()
+        if (r < 0.3) out.push(m.idle())
+        else if (r < 0.5) out.push(m.release())
+        else if (r < 0.6) out.push(m.idle(), m.release())
+      }
+      out.push(m.end())
+      const all = Buffer.concat(out)
+      const found = leaks(all)
+      if (found.length > 0) throw new Error(`seed ${seed}: ${JSON.stringify(found)} in ${all.toString()}`)
+      if (labels(all) !== encodings.length) throw new Error(`seed ${seed}: ${labels(all)} labels for ${encodings.length} values`)
+    }
   })
 })
 
@@ -421,7 +659,7 @@ describe('relayMasked timers (fake timers)', () => {
     return { source, sink, done, text: () => Buffer.concat(out).toString() }
   }
 
-  it('a prompt ending in https:// appears within 1 s, and the value typed after it is still masked', async () => {
+  it('a prompt ending in https:// gets a label within 1 s; the rest of the value adds nothing', async () => {
     vi.useFakeTimers()
     const h = harness(maskPatterns([value('DB_URL', 'https://user:pw@host/db')]))
     h.source.write('Enter the database URL [https://')
@@ -435,10 +673,10 @@ describe('relayMasked timers (fake timers)', () => {
     expect(h.text()).toBe('Enter the database URL [')
     await vi.advanceTimersByTimeAsync(1)
     await ticks()
-    expect(h.text()).toBe('Enter the database URL [https://')
+    expect(h.text()).toBe('Enter the database URL [[DB_URL]')         // 8 bytes of a possible value: its label
     h.source.write('user:pw@host/db]: ')
     await ticks()
-    expect(h.text()).toBe('Enter the database URL [https://[DB_URL]]: ')
+    expect(h.text()).toBe('Enter the database URL [[DB_URL]]: ')
     h.source.end()
     await h.done
   })
@@ -466,10 +704,23 @@ describe('relayMasked timers (fake timers)', () => {
     expect(h.text()).toBe('waiting sk')
     await vi.advanceTimersByTimeAsync(10)
     await ticks()
-    expect(h.text()).toBe('waiting sk_live_51HxY')
+    expect(h.text()).toBe('waiting sk[API_KEY]')                       // 2 bytes out, then the label for the rest
     h.source.end('zAbCdEfGhIjKlMnOpQr\n')
     await h.done
-    expect(h.text()).toBe('waiting sk_live_51HxY[API_KEY]\n')
+    expect(h.text()).toBe('waiting sk[API_KEY]\n')
+  })
+
+  it('a program that stops for over a second in the middle of a value shows its label, not the bytes it printed', async () => {
+    vi.useFakeTimers()
+    const h = harness(maskPatterns([value('TOKEN', 'SUPERSECRETVALUE123')]))
+    h.source.write('token=SUPERSECRE')
+    await ticks()
+    await vi.advanceTimersByTimeAsync(MASK_IDLE_RELEASE_MS)
+    await ticks()
+    expect(h.text()).toBe('token=[TOKEN]')
+    h.source.end('TVALUE123 done')
+    await h.done
+    expect(h.text()).toBe('token=[TOKEN] done')
   })
 
   it('end of the stream flushes what is held without waiting for the timers', async () => {
