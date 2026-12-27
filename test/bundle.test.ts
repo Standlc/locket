@@ -15,8 +15,8 @@ describe('bundle layout (§3)', () => {
   it('names and identifiers', () => {
     expect([APP_NAME, APP_EXECUTABLE, APP_BUNDLE_ID]).toEqual(['Locket.app', 'Locket', 'com.locket.app'])
     expect([NODE_ID, HELPER_ID, HELPER_NAME]).toEqual(['com.locket.node', 'com.locket.helper', 'locket-helper'])
-    expect([DEV_APP_NAME, DEV_APP_BUNDLE_ID, DEV_APP_EXECUTABLE]).toEqual(['Locket Dev.app', 'com.locket.app.dev', 'Electron'])
-    expect(DEV_APP_REL).toBe(path.join('.tmp-dist', 'electron-dev', 'Locket Dev.app'))
+    expect([DEV_APP_NAME, DEV_APP_BUNDLE_ID, DEV_APP_EXECUTABLE]).toEqual(['Electron.app', 'com.github.Electron', 'Electron'])
+    expect(DEV_APP_REL).toBe(path.join('node_modules', 'electron', 'dist', 'Electron.app'))
     expect(DEV_BUILD_REL).toBe(path.join('.tmp-dist', 'electron-dev', 'build'))
   })
 

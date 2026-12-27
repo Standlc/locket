@@ -150,7 +150,7 @@ final class ElectronConsentPanel {
         guard let path = PeerIdentity.path(getpid()), let real = LauncherCheck.realPath(path),
               let candidate = WindowTrust.candidates(helper: real).first else { return nil }
         if case .development(let build) = candidate.form,
-           (!FileManager.default.fileExists(atPath: build + "/main/main.mjs") || WindowTrust.signature(candidate) == nil) {
+           (!FileManager.default.fileExists(atPath: build + "/main/main.mjs") || !FileManager.default.isExecutableFile(atPath: candidate.executable)) {
             return nil
         }
         self.candidate = candidate

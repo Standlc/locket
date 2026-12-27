@@ -5,8 +5,8 @@
  *   native part). Never a path from the environment or Node's module resolution: when this module's real path is
  *   inside `Locket.app` (`BUNDLE/Contents/Resources/cli/dist/window/launch.js`), the window is BUNDLE itself
  *   (bundle id `com.locket.app`, no file-set or hash check: the helper attests the running app by its code
- *   signature, §5.2). Otherwise, in a checkout, the dev app `<repo>/.tmp-dist/electron-dev/Locket Dev.app`
- *   (`com.locket.app.dev`, made by `npm run dev`) while its real path is inside that directory and the app code
+ *   signature, §5.2). Otherwise, in a checkout, the dev app `<repo>/node_modules/electron/dist/Electron.app`
+ *   (`com.github.Electron`) while its real path is inside that directory and the app code
  *   `<repo>/.tmp-dist/electron-dev/build` exists; it is launched with that build directory as its first argument.
  * - windowAvailable(): the same resolution as `{ok, bundle}`, or `{ok: false, why}` naming what is missing (never in
  *   a release install, where the window is the bundle the CLI runs from).
@@ -46,11 +46,11 @@ export const SHOW_REPLY_MS = 5_000
 export const START_WAIT_MS = 5_000
 
 export interface WindowBundle {
-  /** Realpath of the app directory (`Locket.app`, or `Locket Dev.app` in a checkout). */
+  /** Realpath of the app directory (`Locket.app`, or `Electron.app` in a checkout). */
   path: string
   /** The dev app of this checkout. */
   dev: boolean
-  /** `com.locket.app`, or `com.locket.app.dev` for the dev app. */
+  /** `com.locket.app`, or `com.github.Electron` for the dev app. */
   bundleId: string
   /** Arguments before `--home`: the dev app's build directory (realpath), none for the release app. */
   args: string[]
@@ -96,7 +96,7 @@ export function resolveWindow(env: NodeJS.ProcessEnv = process.env, from: string
   // Both by real path, and only where they belong: a link out of the checkout is not this checkout's dev app.
   const app = realpathOrNull(path.join(root, DEV_APP_REL))
   if (app === null || app !== path.join(root, DEV_APP_REL) || !isDirectory(app)) {
-    return { ok: false, why: `no ${DEV_APP_REL} in this checkout (npm run dev makes it)` }
+    return { ok: false, why: `no ${DEV_APP_REL} in this checkout (run npm ci and npm run dev)` }
   }
   const build = realpathOrNull(path.join(root, DEV_BUILD_REL))
   if (build === null || !isDirectory(build) || build !== path.join(root, DEV_BUILD_REL)) {

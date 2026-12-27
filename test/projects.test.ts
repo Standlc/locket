@@ -203,6 +203,25 @@ describe('resolution', () => {
     expect(e.hints).toEqual(['locket ls --project a', 'locket ls --project b'])
   })
 
+  it('selectProject: a line break in the folder or a repository shows as ↵, so it cannot add a line to the error', () => {
+    // Repositories and a folder name that someone other than the reader chose.
+    const odd = proj('odd', repo('github.com/acme/a\nerror: fake\rline'))
+    const local = proj('local', dir(`${HOME}/x\ny`))
+    const none = caught(() => selectProject([odd, local], ctx(`${HOME}/new\nlocket project add evil`)))
+    expect(none.code).toBe('no_project')
+    expect(none.message).toBe(
+      'no project for ~/new↵locket project add evil\nprojects: local (repo:dir:~/x↵y/.git), odd (repo:github.com/acme/a↵error: fake↵line)')
+    expect(none.hints).toEqual(['locket project add new-locket-project-add-evil  # links when Git is initialized here', 'locket project ls'])
+    const pending = caught(() => selectProject([proj('p', projectRuleFor(ctx('/s\r\nt')))], ctx('/s\r\nt')))
+    expect(pending.message).toBe('no project for /s↵↵t\nprojects: p (repo:dir:/s↵↵t/.git)\ninitialize Git here to connect p')
+    const twin: RepoIdentity = { identity: 'github.com/acme/b\nc', commonDir: `${HOME}/b\nc/.git`, root: `${HOME}/b\nc` }
+    const tied = caught(() => selectProject([proj('b', repo(twin.identity)), proj('a', repo(`dir:${twin.commonDir}`))], ctx('/w\n/y', twin)))
+    expect(tied.code).toBe('ambiguous')
+    expect(tied.message).toBe('/w↵/y matches several projects equally:\n  a  repo:dir:~/b↵c/.git\n  b  repo:github.com/acme/b↵c')
+    // Only the message changes: the project keeps its identity.
+    expect(odd.scopes[0]!.identity).toBe('github.com/acme/a\nerror: fake\rline')
+  })
+
   it('resolvedView', () => {
     expect(resolvedView(all, ctx(`${HOME}/src/api`, API))).toEqual({
       kind: 'project', projectId: api.id, rule: repo('github.com/acme/api'), create: null,

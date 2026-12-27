@@ -4,10 +4,8 @@
  *
  * Rules enforced here:
  * - Release builds: only the signed helper in the running app bundle can start the agent, via its fixed launch-agent command.
- * - Development and test builds: only the `agentCommand` saved in window.json, and only when it is exactly 0.4's dev
- *   form for the repository holding this executable (`<repo>/.tmp-dist/electron-dev/Locket Dev.app/Contents/
- *   MacOS/Electron`, or `<repo>/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron` as Playwright runs
- *   it): `NODE <repo>/dist/agent/main.js`, or `NODE --import <repo>/node_modules/tsx/dist/loader.mjs
+ * - Development and test builds use the agentCommand saved in window.json. It must match the checkout
+ *   containing Electron, either `NODE <repo>/dist/agent/main.js` or `NODE --import <repo>/node_modules/tsx/dist/loader.mjs
  *   <repo>/src/agent/main.ts` (the loader as a path or a file: URL). NODE is an absolute executable regular file whose
  *   real name is `node` or `nodejs`. Paths are compared by realpath; the argv run carries the verified real paths.
  * - The environment is helperEnv() (PATH, HOME, USER, LOGNAME, SHELL, TMPDIR, LANG, LC_*) plus LOCKET_HOME,
@@ -17,7 +15,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DEV_APP_DIR, DEV_APP_EXECUTABLE, DEV_APP_NAME, bundleOfMainExecutable, layout, nativePartsDisabled } from '../../bundle.js'
+import { DEV_APP_REL, DEV_APP_EXECUTABLE, bundleOfMainExecutable, layout, nativePartsDisabled } from '../../bundle.js'
 import { signedHelper, type CodesignVerify } from '../../native/signed-helper.js'
 import { helperEnv } from '../../run/spawn.js'
 import type { BuildKind } from '../contracts.js'
@@ -56,22 +54,11 @@ function isRegularFile(p: string): boolean {
   }
 }
 
-/** The two executables a non-release build runs as, below `<repo>`. */
-const DEV_EXECUTABLES: readonly string[][] = [
-  [...DEV_APP_DIR.split(path.sep), DEV_APP_NAME, 'Contents', 'MacOS', DEV_APP_EXECUTABLE],
-  ['node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron'],
-]
-
-/** `<repo>` when `realExecutable` is one of the development executables of a repository, else null. */
+/** Derive the checkout from the real path of its stock Electron executable. */
 export function devRepoOf(realExecutable: string): string | null {
-  if (!path.isAbsolute(realExecutable)) return null
-  const parts = path.normalize(realExecutable).split(path.sep)
-  for (const rel of DEV_EXECUTABLES) {
-    if (parts.length <= rel.length + 1) continue
-    const tail = parts.slice(parts.length - rel.length)
-    if (tail.every((p, i) => p === rel[i])) return parts.slice(0, parts.length - rel.length).join(path.sep) || null
-  }
-  return null
+  const suffix = path.sep + path.join(DEV_APP_REL, 'Contents', 'MacOS', DEV_APP_EXECUTABLE)
+  if (!path.isAbsolute(realExecutable) || !realExecutable.endsWith(suffix)) return null
+  return realExecutable.slice(0, -suffix.length) || null
 }
 
 export function devEntries(repo: string): DevEntries {

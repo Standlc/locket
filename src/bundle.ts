@@ -12,18 +12,16 @@ export function nativePartsDisabled(env: NodeJS.ProcessEnv): boolean {
 export const APP_NAME = 'Locket.app'
 export const APP_EXECUTABLE = 'Locket'
 export const APP_BUNDLE_ID = 'com.locket.app'
-export const DEV_APP_NAME = 'Locket Dev.app'
-export const DEV_APP_BUNDLE_ID = 'com.locket.app.dev'
-/** The dev app is a renamed copy of Electron.app, so its executable keeps Electron's name. */
+export const DEV_APP_NAME = 'Electron.app'
+export const DEV_APP_BUNDLE_ID = 'com.github.Electron'
 export const DEV_APP_EXECUTABLE = 'Electron'
 export const NODE_ID = 'com.locket.node'
 export const HELPER_ID = 'com.locket.helper'
 export const HELPER_NAME = 'locket-helper'
 
 /** Inside the repository: the dev app and the app code it runs (§8.2). */
-export const DEV_APP_DIR = path.join('.tmp-dist', 'electron-dev')
-export const DEV_APP_REL = path.join(DEV_APP_DIR, DEV_APP_NAME)
-export const DEV_BUILD_REL = path.join(DEV_APP_DIR, 'build')
+export const DEV_APP_REL = path.join('node_modules', 'electron', 'dist', DEV_APP_NAME)
+export const DEV_BUILD_REL = path.join('.tmp-dist', 'electron-dev', 'build')
 
 export interface BundleLayout {
   /** BUNDLE: the `Locket.app` directory. */

@@ -2,7 +2,9 @@
  * `locket log [--project P] [--env E] [-n N]`. Owner: CLI.
  * Reads audit.jsonl directly (readAudit) and never contacts (or starts) the agent. Columns: TIME, PROJECT, ENV, WHAT
  * (the command, or the op), N (names), OUTCOME (with the grant or token id, the error code, the denial reason), BY
- * (the detected agent, `unverified` when the chain could not be read, else the chain).
+ * (the detected agent, `unverified` when the chain could not be read, else the chain). Every cell goes through
+ * displaySafe before it is cut to width: the audit log keeps the command and process names exactly as recorded, and an
+ * escape sequence in them shows as `�` instead of rewriting the table.
  */
 import type { Command } from 'commander'
 import type { CliDeps } from '../main.js'
@@ -11,7 +13,7 @@ import { pathsFor } from '../../paths.js'
 import { shellJoin } from '../../resolve.js'
 import type { AuditEntry } from '../../types.js'
 import { ui } from '../../ui.js'
-import { truncate, when } from '../format.js'
+import { displaySafe, truncate, when } from '../format.js'
 import { parseCount, printTable } from './shared.js'
 
 const WHAT_WIDTH = 40
@@ -29,9 +31,13 @@ export function formatTime(iso: string, now: number): string {
 
 /**
  * `grant 1a2b3c4d`, `token 1a2b3c4d`, `error CODE`, `denied WHY`, `none EVENT` for agent-initiated locks and token
- * ends, else the outcome.
+ * ends, else the outcome. Terminal-safe (displaySafe).
  */
 export function outcomeCell(e: AuditEntry): string {
+  return displaySafe(outcomeText(e))
+}
+
+function outcomeText(e: AuditEntry): string {
   if (e.outcome === 'grant' && e.grant_id !== undefined) return `grant ${e.grant_id.slice(0, 8)}`
   if (e.outcome === 'token' && e.token_id !== undefined) return `token ${e.token_id.slice(0, 8)}`
   if (e.outcome === 'prompt' && e.token_id !== undefined) return `prompt (token ${e.token_id.slice(0, 8)})`
@@ -41,19 +47,20 @@ export function outcomeCell(e: AuditEntry): string {
   return e.outcome
 }
 
+/** The detected agent, `unverified`, or the chain cut to BY_WIDTH; terminal-safe (displaySafe). */
 export function byCell(e: AuditEntry): string {
-  if (e.agent !== undefined && e.agent !== '') return e.agent
+  if (e.agent !== undefined && e.agent !== '') return displaySafe(e.agent)
   if (e.verified === false) return 'unverified'
-  if (e.chain !== undefined && e.chain !== '') return truncate(e.chain, BY_WIDTH)
+  if (e.chain !== undefined && e.chain !== '') return truncate(displaySafe(e.chain), BY_WIDTH)
   return '-'
 }
 
 export function logRows(entries: AuditEntry[], now: number): string[][] {
   return entries.map(e => [
     formatTime(e.ts, now),
-    e.project ?? '-',
-    e.env ?? '-',
-    truncate(shellJoin(e.command) || e.op, WHAT_WIDTH),
+    displaySafe(e.project ?? '-'),
+    displaySafe(e.env ?? '-'),
+    truncate(displaySafe(shellJoin(e.command) || e.op), WHAT_WIDTH),
     String(e.names.length),
     outcomeCell(e),
     byCell(e),
