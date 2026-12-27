@@ -12,8 +12,7 @@
 #
 # Command Line Tools only (clang, codesign).
 #   ARCHS              space-separated subset of "arm64 x86_64" (default both)
-#   CODESIGN_IDENTITY  the identity of the app that loads it (the dev app's, for development: library validation
-#                      under the hardened runtime needs the same Team ID), default "-" (ad hoc)
+#   CODESIGN_IDENTITY  default "-" (ad hoc) for local builds. Packaging signs the addon with the app.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

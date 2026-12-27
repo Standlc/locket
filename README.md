@@ -157,6 +157,8 @@ environment requires a choice. Put `locket run --` in your `package.json` script
 The program's stdout and stderr are masked when they are not a terminal: `could not connect to [PSQL_URL]`. At your
 own terminal you see what it printed, unless an AI agent is in the process chain; then both streams are masked even
 on a terminal. `--no-mask` turns it off. Values shorter than 8 bytes are never masked; `locket ls` flags them.
+If a program pauses for over a second partway through a value, the label appears early. Rarely, that label replaces
+ordinary text that only began like a value, such as a prompt ending in `https://`.
 
 ### A second worktree, a second project with the same name
 
@@ -272,7 +274,11 @@ on revoke, and when their project or environment is removed.
 | `locket settings` · `agent status \| stop` · `doctor` | settings, the daemon, diagnostics |
 
 A directory loads its repository's project, including from nested folders and any worktree. If more than one
-project matches the repository, select one with `--project NAME`.
+project matches the repository, select one with `--project NAME`. Like Git, Locket ignores a repository whose folder,
+`.git` or Git directory belongs to another user account. Locket also ignores it when a worktree's shared Git directory
+belongs to another account, or when its `config` or `commondir` file belongs to anyone but you or root. Git's
+`safe.directory` setting does not change this. Such a repository's folder, and every folder inside it that is not in
+a repository of your own, loads no project. Use `--project NAME` there.
 To pass the environment name to a program alongside its secrets, create the environment with
 `locket env add staging --inject-as APP_ENV`. Runs in that environment receive `APP_ENV=staging`.
 
@@ -307,6 +313,17 @@ seconds after its last request while nothing is live. A tmux session last attach
 - **Approve prompts you expect.** The packaged Swift helper verifies the bundled daemon and signed app before
   showing a panel. Other software running as you can still present a lookalike prompt. Writable checkout files
   and native debugger access also affect which code you can trust.
+- **Rollback is caught only while the daemon runs.** The daemon refuses an older copy of the vault file, but it
+  remembers the newest one only in memory. The daemon exits on its own after 30 minutes without a request while no
+  grant, token or app edit session is live, or after two seconds if it was started over SSH.
+  `locket settings --idle-minutes` changes the 30 minutes. The daemon also exits on `locket agent stop`, when the app
+  installs an update, and when you log out or restart the Mac. After it exits, software running as you can put back
+  an older copy, such as one from `backups/`, and Locket accepts it without a warning. Deleted secrets, old values and
+  older settings come back. So does an old passphrase or Touch ID key if the copy predates the change. Such software
+  need not wait: it can stop the daemon at any time without approval, with `locket agent stop` or a signal. A running
+  daemon also has nothing to compare against until it first unlocks the vault. So this check catches a file replaced
+  while a daemon that has unlocked the vault is running. It does not stop software running as you from rolling the
+  vault back.
 - **Vault metadata is visible on disk.** Anyone able to read the vault file can see names, value lengths, and
   project metadata. Secret values are encrypted. Revealing a value displays it on screen, where it may be captured.
 
@@ -316,7 +333,14 @@ Locket stores its data in `~/Library/Application Support/locket/` (`LOCKET_HOME`
 (0600), `backups/` (the last five versions), `audit.jsonl` (every request: time,
 operation, project, environment, command, names, outcome, process chain, agent; never values), `agent.log` (one line
 per request, never bodies), the daemon's `agent.sock`, and the window's `window.json`. `locket log` reads the audit
-log without starting the daemon.
+log without starting the daemon. The file keeps each command exactly as it ran. `locket log`, `grants ls`,
+`project ls`, `ls`, `doctor`, `agent status`, the approval header in the terminal, and error messages and notes show
+control and invisible formatting characters as `�`. Joiners and soft hyphens count as invisible, so some emoji and
+some words in scripts such as Persian show a `�` there. A tab shows as a space. A newline or carriage return inside a
+name, command or path shows as `↵`, and in `ls` notes as a space. Error messages keep their newlines, so a newline in
+a name or path that one quotes can start a new line. A no-project or ambiguous-project error shows a newline in the
+folder and repositories it lists as `↵`. The `locket run` banner prints the command as you gave it. An error about an
+unknown option or command quotes it as you typed it.
 
 ## From a checkout
 
@@ -325,15 +349,18 @@ On macOS with the Xcode Command Line Tools and Node.js 22.12 or later, run these
     npm ci
     npm run dev
 
-This builds and opens the Electron dev app at `.tmp-dist/electron-dev/Locket Dev.app`, with Vite
-serving the UI on `http://127.0.0.1:5173/dev.html`. React and CSS changes in `src/window/ui/` appear
-in the window immediately. Preload or approval-sheet changes reload the window, and changes to
-`src/app/main/` restart the app. Use `npm run dev -- --watch-agent --watch-helper` to pick up daemon
-and Swift helper changes as well. A daemon restart locks the dev vault. Press Ctrl-C to stop the session.
+This runs the Electron binary from `node_modules`. Vite serves the UI on `http://127.0.0.1:5173/dev.html`
+or the next free port. The first run builds the native helper and activation addon. Later runs reuse them
+until their sources change. No signing certificate or custom Electron bundle is needed.
 
-`npm run dev` signs the app, helper, and activation addon ad hoc by default, so local builds need no Keychain
-signing approval. The dev helper verifies the app by its code hash. To test Team ID verification and library
-validation, set `CODESIGN_IDENTITY` to your signing certificate name.
+- React Fast Refresh and CSS updates handle edits in `src/window/ui/`.
+- Approval sheets pick up changes the next time they open, including changes to shared controls.
+- Editing the main window's preload reloads the page. Editing the main process restarts Electron.
+- Add `--watch-agent` or `--watch-helper` after `npm run dev --` to watch the daemon or Swift helper.
+  Restarting the daemon locks the dev vault. Press Ctrl-C to stop the session.
+
+Use test secrets in development. The dev helper trusts the local checkout and checks that the window
+and agent use the same separate vault. Packaged apps still require signature verification.
 
 Set up the dev vault once in the window. It persists at `.tmp-dist/locket-dev/` and is shared by
 `npm run dev:cli`. In a second terminal in this checkout, try the CLI against that vault.
@@ -363,9 +390,16 @@ Developer ID Application identity and `LOCKET_NOTARY_PROFILE` to the notarytool 
 then run `npm run build:app -- --arch arm64` from a clean checkout for Apple silicon.
 Use `--arch both` for a release that also ships an Intel build.
 
+The build checks the Electron download against the checksum in the `electron` package that
+`package-lock.json` pins. It also hashes the copy it packages and compares that hash with the pin.
+A download that does not match stops the build, even from a mirror set with `ELECTRON_MIRROR`.
+The build stops before building anything if `ELECTRON_CUSTOM_VERSION`, `ELECTRON_CUSTOM_DIR`,
+`ELECTRON_CUSTOM_FILENAME` or `ELECTRON_NIGHTLY_MIRROR` is set. This includes their `npm_config_`
+and `npm_package_config_` forms, which npm sets from `.npmrc` and `package.json`.
+
 The build creates a temporary Python environment for the DMG installer tools and installs their
-pinned dependencies. It verifies the app inside both the DMG and the update ZIP, then records
-the archive checksums in `.tmp-dist/app-release/<arch>/build-info.json`.
+pinned dependencies. It verifies the app inside both the DMG and the update ZIP. It then records
+the archive checksums and the update feed in `.tmp-dist/app-release/<arch>/build-info.json`.
 
 Use a stable release tag matching `package.json`, such as `v1.2.3` or `1.2.3`. Attach the DMG and
 update ZIP for each architecture you built from `.tmp-dist/app-release/` and publish the
@@ -380,7 +414,9 @@ Electron’s update service uses the `-darwin-` and architecture markers to sele
 Keep the generated archive names when uploading. [Electron update asset naming](https://github.com/electron/update.electronjs.org#macos-assets)
 
 For distributions that supply a Squirrel.Mac feed, pass `--update-feed URL` when building the app.
-That build checks the configured feed for its updates.
+That build checks the configured feed for its updates. Setting `LOCKET_UPDATE_FEED` in the build's
+environment does the same, so unset it for a GitHub release. The build prints the feed it uses
+and records it in `build-info.json`.
 
 ## License
 

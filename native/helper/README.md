@@ -105,29 +105,27 @@ passes that connected socket to `verify-agent`. The helper checks the kernel's p
 the signed launcher and its role, the sealed app, and the daemon's vault directory. On the daemon side, `peer`
 checks the signed CLI or app on the same connection. The daemon checks the recipient again after approval
 before delivering a value or token. `LOCKET_HELPER=none` disables biometric operations and retains these checks.
+The packaged daemon also keeps using its signed helper for the window's Copy (`copy`), so the value stays
+concealed, transient and on this Mac.
 
 ### `peer`'s `nativeWindow`: the window attestation (docs/electron-app.md §5.2, §8.2)
 
-`nativeWindow` is true only for the app of this installation (`Sources/WindowTrust.swift`): the peer's executable is
-`BUNDLE/Contents/MacOS/Locket` (identifier `com.locket.app`), or for the dev build
-`<repo>/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron` (`com.locket.app.dev`); its
-complete argv is `[exe]` plus optionally `--home ABS` and a `-psn_` serial (release), or exactly `[exe,
-<repo>/.tmp-dist/electron-dev/build, --home ABS]` plus optionally `--dev-url http://127.0.0.1:PORT/dev.html` (dev);
-every other argument (each Chromium and Node switch) fails. Its initial environment is readable whole and has no
-`NODE_*`, `ELECTRON_*` or `DYLD_*` variable anywhere except the Info.plist's `NODE_DISABLE_COMPILE_CACHE=1` and
-`NODE_EXTRA_CA_CERTS`. Managed Macs can set the latter in launchd's environment to extend Node's trusted CAs.
-The app's native updater uses macOS TLS and verifies each downloaded app against the installed app's
-code-signing requirement. The environment rule rejects
-`NODE_COMPILE_CACHE` because it could replace the app's bytecode. The running process (by audit token) satisfies the TEAM
-requirement for its identifier with CS_VALID, CS_RUNTIME, not CS_DEBUGGED and entitlements exactly allow-jit, its
-bundle passes a strict static validation with every sealed resource (13-23 ms on the packaged app), and its process
-tuple and path are the same before and after. Without TEAM nothing is attested, with one dev-only exception
-(docs/electron-app.md §8.2): the dev flavour built without TEAM, when build.sh found the dev app, pins its CDHash
-(`SigningTeam.devWindowCDHash`) and attests the dev candidate against `identifier "com.locket.app.dev" and
-cdhash H"PIN"` with entitlements exactly allow-jit and disable-library-validation (the ad hoc dev app's,
-`packaging/entitlements/app-dev-adhoc.plist`), every other rule above unchanged. With TEAM the pin is ignored; the
-release flavour has no pin path. The 0.4 cdhash pins (`WindowPins.swift`) are gone, so the Swift window of
-`npm run dev:swift` is no longer attested.
+The helper derives the executable path from its own installation. It verifies the peer process and
+its path before and after the checks in `Sources/WindowTrust.swift`. Both modes require a complete
+argument list and a readable environment. The helper rejects `NODE_*`, `ELECTRON_*` and `DYLD_*`
+variables except `NODE_DISABLE_COMPILE_CACHE=1` and `NODE_EXTRA_CA_CERTS`.
+
+A release installation requires `BUNDLE/Contents/MacOS/Locket` with identifier `com.locket.app` and
+the compiled Team ID. The only optional arguments are `--home ABS` and a `-psn_` serial. The running
+process must have CS_VALID and CS_RUNTIME, no CS_DEBUGGED flag and only the allow-jit entitlement.
+The helper also verifies the sealed resources of the installed bundle.
+
+A development installation trusts this checkout's stock Electron executable at
+`node_modules/electron/dist/Electron.app/Contents/MacOS/Electron` and the build at
+`.tmp-dist/electron-dev/build`. The window takes the build path and `--home ABS`, optionally followed
+by `--dev-url http://127.0.0.1:PORT/dev.html`. Its home must match the agent's `LOCKET_HOME` and
+differ from the normal vault. This mode trusts local code without verifying an Electron signature.
+The release helper excludes this mode at compile time.
 
 ### `se-agree`: panels and the decision (§12.1, §12.3)
 
@@ -275,9 +273,8 @@ EOF on stdin still ends the process with status 0.
   `{duration?, custom_value?, custom_unit?, unticked?: [names]}`, refused when it names something the panel does not
   offer; `debug-read-pasteboard {pasteboard, release?}`; `debug-session {session?}`; `debug-classify {domain, code,
   underlying?}`; `debug-trust {window_argv?, window_env?, agent_argv?, agent_env?, parent_env?, bundle?,
-  entitlements?}` answers the flavour, the installation, TEAM, the dev window pin (`dev_window_cdhash`, the dev flavour
-  only), the launcher's node and entry, the window candidate and their requirements (and the candidate's entitlement
-  set) as this binary derives them from its own path, and whether the given window argv and environment, agent argv
+  entitlements?}` answers the flavour, the installation, TEAM, the launcher's node and entry,
+  the window candidate and their requirements (and the candidate's entitlement set) as this binary derives them from its own path, and whether the given window argv and environment, agent argv
   and environment (an empty string ends the environment proper) and entitlements would pass (the app's, the node's
   and the window candidate's sets), whether its actual parent's environment would (`parent_env`), and whether BUNDLE
   passes the launcher's static validation (`bundle`, release with TEAM). It attests nothing.
@@ -291,7 +288,7 @@ Sources/JSONOutput.swift        ordered JSON writer, stdout/stderr
 Sources/RequestInput.swift      stdin reader (one JSON value, no EOF needed, the rest kept), decoding errors
 Sources/Validation.swift        strict base64 / key / range checks, marker specs, display sanitising
 Sources/Installation.swift      the installation from the helper's own path, TEAM, code requirements, guest validity
-Sources/SigningTeam.swift       TEAM and the dev window pin, generated by build.sh (gitignored)
+Sources/SigningTeam.swift       Team ID generated by build.sh (gitignored)
 Sources/PackagedLauncher.swift  fixed entrypoints and process supervision for the installed CLI and daemon
 Sources/NodePeer.swift          socket peer and signed parent checks for packaged Node processes
 Sources/Launcher.swift          the se-agree launcher check, launcher-check
@@ -316,8 +313,7 @@ build.sh  test.sh  snapshots/  MANUAL-v2.md
 ## Build
 
 ```sh
-native/helper/build.sh                                        # the dev flavour, ad hoc: no TEAM, the dev app's pin
-CODESIGN_IDENTITY="Apple Development: …" native/helper/build.sh  # the dev build with TEAM (the dev app's attestation)
+native/helper/build.sh                                        # the local development helper
 native/helper/build.sh --release --out DIR                    # the release flavour, into DIR only (build-app.mjs)
 ```
 
@@ -326,11 +322,7 @@ native/helper/build.sh --release --out DIR                    # the release flav
 compiled with `-D LS_RELEASE`, which removes the dev layout from `Installation.of`. The build reads TEAM from the
 identity (a scratch binary signed with it: codesign's TeamIdentifier, 10 uppercase alphanumerics) and writes
 `Sources/SigningTeam.swift` (`DIR/SigningTeam.swift` for `--out`; `nil` ad hoc) before compiling; it checks that the
-signed helper reports the same team. The dev flavour without TEAM also writes the dev window pin there: the CDHash for
-the host arch (`codesign -dvvv`, 40 lowercase hex digits) of `<repo>/.tmp-dist/electron-dev/Locket Dev.app`,
-`<repo>` derived from the script's own path; `nil` when the app is missing or unsigned, with TEAM, and always in the
-release flavour. `npm run dev` makes or re-signs the dev app first, then rebuilds the helper when the app's CDHash
-changed. It uses `swiftc -O -wmo -swift-version 6` for
+signed helper reports the same team. It uses `swiftc -O -wmo -swift-version 6` for
 `arm64-apple-macos13.0` and `x86_64-apple-macos13.0` into `.build/<arch>/locket-helper`, strips, signs with the
 hardened runtime (`codesign --force --sign IDENTITY --identifier com.locket.helper --options runtime`, plus
 `--timestamp` with a real identity), and (the dev flavour) installs the host arch as `native/helper/bin/locket-helper` by writing
@@ -369,22 +361,15 @@ and Node switch refused), the agent argv rules (the release entry byte for byte:
 `./` and `//` refused), the agent environment rules (exactly agentEnv's names accepted in a release; NODE_, DYLD_,
 OPENSSL_CONF and other names, and anything hidden after an empty string, refused) and the window's (launchd's
 environment, `NODE_DISABLE_COMPILE_CACHE=1` and `NODE_EXTRA_CA_CERTS` accepted; every other NODE_, ELECTRON_ and DYLD_
-refused), the rule applied to a real
-parent's kernel environment (`parent_env`), the app's and the node's entitlement sets (the x86_64 ones under Rosetta);
-two TEAM variants compiled with the fake Team ID TESTTEAM00 (skipped without swiftc, or with `LSH_SKIP_TEAM_BUILD=1`):
-the release flavour (its requirements; the bundle's static validation refused; a release launcher check with exactly
-the agent's environment refused for another node and then for a node not signed by TEAM, and refused earlier for
-NODE_ variables, other names, hidden variables, a linked entry and an extra argument; in a `<x>/native/helper/bin`
-layout no installation at all; no dev window pin field, and none of the pin path's strings in the binary, though its
-SigningTeam.swift carried one), and the dev flavour (the dev rule on any node; a process at the dev app's path with
-the dev argv refused at its signature; a pin ignored); two more dev-flavour variants without TEAM, one without a pin
-(no window requirement) and one pinning a fixture bundle signed as the ad hoc dev app is (identifier, hardened
-runtime, app-dev-adhoc.plist; a C program that connects and waits): `debug-trust` shows the cdhash requirement and
-accepts exactly allow-jit and disable-library-validation (allow-jit alone, false or non-boolean values and every extra
-key refused), the dev argv rule unchanged, and `peer` attests the running fixture (`nativeWindow` true, also with
-`--dev-url`) and refuses it with an extra switch, another build directory, `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` or
-`NODE_COMPILE_CACHE`, at another path, under the TEAM or the pinless variant, and after a sealed resource changed on
-disk; `se-agree` from an accepted layout:
+refused), and the actual parent environment and entitlement sets.
+
+With Swift available, the tests compile development and release variants using the fake Team ID
+`TESTTEAM00`. Set `LSH_SKIP_TEAM_BUILD=1` to skip those builds. The release variant checks the
+signature requirements, sealed bundle and launcher restrictions. A release helper placed in a
+checkout recognizes no installation. The development helper accepts a socket fixture at the checkout's
+Electron path with matching build and vault paths, with or without a Vite URL. It rejects a different
+vault, an extra switch, another build, an executable outside the checkout and disallowed environment
+variables. Additional checks exercise `se-agree` from an accepted layout, including
 validation errors, then a valid panel with a bogus key blob → `bad_key_blob` before any UI (`no_gui` while the
 screen is locked); about 90 refused and 15 accepted panels and 50 decision and state cases (`debug-decision`); `panel-snapshot` of every fixture in both appearances;
 `copy` into a private pasteboard; about thirty malformed requests; the x86_64 build under Rosetta (`version`,

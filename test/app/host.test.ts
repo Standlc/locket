@@ -2,13 +2,13 @@
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { WindowSelection } from '../../src/types.js'
 import { pathsFor } from '../../src/paths.js'
-import { devControls, handleMessage, MAX_MESSAGE, startHost } from '../../src/app/main/host.js'
+import { handleMessage, MAX_MESSAGE, startHost } from '../../src/app/main/host.js'
 import type { HostDeps, HostServer } from '../../src/app/main/host.js'
 
-function deps(home = '/tmp/none', dev: HostDeps['dev'] = null) {
+function deps(home = '/tmp/none') {
   const calls = { selected: [] as WindowSelection[], commands: [] as string[][], forward: [] as boolean[], events: [] as string[] }
   const d: HostDeps = {
     paths: pathsFor(home),
@@ -17,7 +17,6 @@ function deps(home = '/tmp/none', dev: HostDeps['dev'] = null) {
     bringForward: a => { calls.forward.push(a) },
     isDefaultHome: false,
     log: { event: t => { calls.events.push(t) } },
-    dev,
     pid: 4242,
   }
   return { d, calls }
@@ -63,29 +62,13 @@ describe('handleMessage', () => {
     [{ v: 1, type: 'state' }, 'unknown message type'],
     [{ v: 1, type: 'eval', js: '1' }, 'unknown message type'],
     [{ v: 1, type: 'dev-status' }, 'unknown message type'],
+    [{ v: 1, type: 'dev-reload' }, 'unknown message type'],
     [{ v: 1, type: 'dev-quit' }, 'unknown message type'],
   ])('%j → %s', (msg, message) => {
     const { d, calls } = deps()
     expect(handleMessage(msg, d)).toEqual({ type: 'error', message })
     expect(calls.selected).toEqual([])
     expect(calls.commands).toEqual([])
-  })
-
-  it('development adds dev-status, dev-quit and dev-reload', () => {
-    vi.useFakeTimers()
-    try {
-      let quit = 0
-      let reload = 0
-      const { d } = deps('/tmp/none', devControls({ url: 'http://127.0.0.1:5173/dev.html', quit: () => { quit++ }, reload: () => { reload++ } }))
-      expect(handleMessage({ v: 1, type: 'dev-status' }, d)).toEqual({ type: 'dev-status', pid: 4242, url: 'http://127.0.0.1:5173/dev.html' })
-      expect(handleMessage({ v: 1, type: 'dev-quit' }, d)).toEqual({ type: 'ok', pid: 4242 })
-      expect(handleMessage({ v: 1, type: 'dev-reload' }, d)).toEqual({ type: 'ok', pid: 4242 })
-      expect(handleMessage({ v: 1, type: 'dev-other' }, d)).toEqual({ type: 'error', message: 'unknown message type' })
-      vi.runAllTimers()
-      expect([quit, reload]).toEqual([1, 1])
-    } finally {
-      vi.useRealTimers()
-    }
   })
 })
 

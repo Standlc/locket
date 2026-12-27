@@ -23,7 +23,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p src/window/ui/tsconfig.json --noEmit && tsc -p src/app/tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "dev": "node scripts/dev-app.mjs",
+    "dev": "node --import tsx scripts/dev-app.mjs",
     "dev:swift": "node scripts/dev-window.mjs",
     "dev:cli": "node scripts/dev-cli.mjs"
   },
