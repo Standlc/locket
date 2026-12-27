@@ -4,8 +4,8 @@
  * Facts come from the helper's `peer` answer (native/peer.ts validated them): kernel path and comm, the parent-chosen
  * argv[0], an interpreter's script, and which of the requested marker specs each readable environment matched. The
  * rules come from Settings (`agent_executables`, `agent_env_markers`), so the lists stay editable. Detection only ever
- * restricts the process it names (no user grant covers it); binding a token never uses names, only the session root
- * found here (pid, uniqueid, start), and insideSession() is checked against a later verified chain.
+ * restricts the process it names (no user grant covers it); binding a token or a user grant never uses names, only the
+ * session root found here (pid, uniqueid, start), and insideSession() is checked against a later verified chain.
  */
 import type { AgentDetection, ChainItem, PeerIdentity, ProcessInfo, ProcessRef, Settings, UnverifiedReason } from '../types.js'
 import { AGENT_INTERPRETERS } from '../types.js'
@@ -24,6 +24,8 @@ const PRINTABLE = /^[^\u0000-\u001f\u007f-\u009f]+$/u
 const SCRIPT_SUFFIX = /\.(?:js|mjs|cjs|ts|py)$/i
 const PYTHON = /^python\d+(?:\.\d+)*$/i
 const WINDOW_HOST = 'Locket'
+/** Lowercase: an executable whose path contains this lies inside an app bundle. */
+const APP_BUNDLE_PART = '.app/contents/'
 
 /**
  * One `agent_executables` entry: `NAME` (1-64 printable characters without `/` or `:`) or `NAME:FRAGMENT` (FRAGMENT
@@ -137,8 +139,9 @@ function rootOf(p: ProcessInfo, name: string): NonNullable<AgentDetection['root'
  * - by marker: otherwise, a process with a marker of `agent_env_markers` (only readable environments carry any) →
  *   agent {name 'an AI agent', pid null, via 'marker', marker: the first spec of the nearest marked process}, root
  *   null (the agent has no process of its own in the chain: tokens are refused);
- * - no agent: the process that invoked the CLI is the root unless it is launchd. For the packaged CLI,
- *   that process is the parent of the attested launcher.
+ * - no agent: the process that invoked the CLI is the root unless it is launchd (then null). For the packaged CLI,
+ *   that process is the parent of the attested launcher. A user grant this request approves is bound to that root
+ *   unless its own parent is launchd or it is an app bundle process (grantRootOf); otherwise the request gets no grant.
  * `chain`: the display items for chain[0..] up to and excluding launchd, at most 8, with `agent` and `root` flags.
  */
 export function detectAgent(identity: VerifiedIdentity, settings: Pick<Settings, 'agent_executables' | 'agent_env_markers'>): AgentDetection {
@@ -199,6 +202,45 @@ export function detectAgent(identity: VerifiedIdentity, settings: Pick<Settings,
   return { agent, root, chain }
 }
 
+/**
+ * True when the verified executable path is unreadable, or lies inside an app bundle (`.app/Contents/`, in any letter
+ * case) and is not Python. Python is left out because its framework builds, the python3 of Apple's command line tools
+ * included, run from `Python.app/Contents/MacOS/Python`.
+ */
+function appBundleProcess(p: ProcessInfo): boolean {
+  if (p.path === null) return true
+  if (!p.path.toLowerCase().includes(APP_BUNDLE_PART)) return false
+  const exe = (basename(p.path) ?? '').toLowerCase()
+  return exe !== 'python' && !PYTHON.test(exe)
+}
+
+/**
+ * §9.3: the session root a user grant approved by this request is bound to, or null (Once only). Only with no agent:
+ * the detection's root, the process that ran `locket` (chain[1], chain[2] for the attested CLI), and only when:
+ * - the next process of the verified chain, that root's parent, is not launchd. A process whose parent is launchd
+ *   (started or adopted by it) is either a host that outlives the command and starts other sessions (a tmux server
+ *   running `tmux new-window 'locket add X'`, an app's main process that runs `locket` itself) or a process that left
+ *   its session (a shell adopted after its parent exited);
+ * - the root is not an app bundle process (appBundleProcess). Such processes include Code Helper, Cursor Helper and
+ *   other Electron helpers, which host other sessions: a VS Code task runs `locket` from the Code Helper that also
+ *   hosts every VS Code terminal. Other bundle executables, such as Xcode's make, get Once only too. A root whose path
+ *   cannot be read counts as one, since it cannot be told apart from such a host. A shell whose parent is in a bundle,
+ *   such as a VS Code terminal's zsh, is the root itself and keeps durations.
+ * A grant bound to such a root could cover commands that do not come from the person's shell, such as an agent's
+ * `tmux new-window 'locket rm Y'` or a command in another VS Code terminal, so none is created.
+ */
+export function grantRootOf(identity: VerifiedIdentity, det: AgentDetection): AgentDetection['root'] {
+  const root = det.root
+  if (det.agent !== null || root === null) return null
+  const rootIndex = identity.trustedCLI === true ? 2 : 1
+  const p = identity.chain[rootIndex]
+  if (p === undefined || p.pid !== root.pid || p.uniqueid !== root.uniqueid || p.start !== root.start) return null
+  const parent = identity.chain[rootIndex + 1]
+  if (parent === undefined || parent.pid === LAUNCHD_PID) return null
+  if (appBundleProcess(p)) return null
+  return root
+}
+
 /** `locket ← zsh ← claude (4242) ← zsh ← Code Helper ← Code`: names, with ` (pid)` after agent and root items. */
 export function chainText(chain: ChainItem[]): string {
   return chain.map(c => (c.agent || c.root ? `${c.name} (${c.pid})` : c.name)).join(' ← ')
@@ -213,9 +255,9 @@ export function agentLabel(d: AgentDetection): string | null {
 }
 
 /**
- * The token binding check: the identity is verified and a process of chain[1..] is `root` (same pid, uniqueid and
- * start). A root that exited cannot appear in a later verified chain (launchd adopts its children), and a reused pid
- * matches neither uniqueid nor start.
+ * The token and grant binding check: the identity is verified and a process of chain[1..] (chain[2..] for the attested
+ * CLI, whose launcher is per invocation) is `root` (same pid, uniqueid and start). A root that exited cannot appear in
+ * a later verified chain (launchd adopts its children), and a reused pid matches neither uniqueid nor start.
  */
 export function insideSession(identity: PeerIdentity | null | undefined, root: ProcessRef): boolean {
   if (identity === null || identity === undefined || identity.verified !== true) return false

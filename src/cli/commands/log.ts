@@ -29,7 +29,7 @@ export function formatTime(iso: string, now: number): string {
 
 /**
  * `grant 1a2b3c4d`, `token 1a2b3c4d`, `error CODE`, `denied WHY`, `none EVENT` for agent-initiated locks and token
- * ends, else the outcome.
+ * and grant ends, else the outcome.
  */
 export function outcomeCell(e: AuditEntry): string {
   if (e.outcome === 'grant' && e.grant_id !== undefined) return `grant ${e.grant_id.slice(0, 8)}`
@@ -37,7 +37,7 @@ export function outcomeCell(e: AuditEntry): string {
   if (e.outcome === 'prompt' && e.token_id !== undefined) return `prompt (token ${e.token_id.slice(0, 8)})`
   if (e.outcome === 'error' && e.detail !== undefined) return `error ${e.detail}`
   if (e.outcome === 'denied' && e.detail !== undefined && DENIAL_DETAILS.has(e.detail)) return `denied ${e.detail}`
-  if ((e.op === 'lock' || e.op === 'token_end') && e.outcome === 'none' && e.detail !== undefined && e.command.length === 0) return `none ${e.detail}`
+  if ((e.op === 'lock' || e.op === 'token_end' || e.op === 'grant_end') && e.outcome === 'none' && e.detail !== undefined && e.command.length === 0) return `none ${e.detail}`
   return e.outcome
 }
 

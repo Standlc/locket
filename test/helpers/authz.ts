@@ -169,20 +169,25 @@ export function inNewRepo(kind: CallerKind, over: Partial<CallerContext> = {}): 
   return callerFor(kind, { cwd: NEW_DIR, repo: { identity: REPO_NEW, commonDir: `${NEW_DIR}/.git`, root: NEW_DIR }, ...over })
 }
 
-/** Display facts the matrix expects per caller (written by hand from fake-peer.ts and §8.3). */
-export const FACTS: Record<CallerKind, { verified: boolean; eligible: boolean; agent: string | null; tokenRoot: string | null }> = {
-  human: { verified: true, eligible: true, agent: null, tokenRoot: 'zsh (5100)' },
-  worktree: { verified: true, eligible: true, agent: null, tokenRoot: 'zsh (5200)' },
-  tmux: { verified: true, eligible: true, agent: null, tokenRoot: 'zsh (5300)' },
-  claude: { verified: true, eligible: false, agent: 'claude (4242)', tokenRoot: 'claude (4242)' },
-  claudeNpm: { verified: true, eligible: false, agent: 'claude (4343)', tokenRoot: 'claude (4343)' },
-  marker: { verified: true, eligible: false, agent: 'an AI agent (CURSOR_AGENT=1)', tokenRoot: null },
-  window: { verified: true, eligible: true, agent: null, tokenRoot: null },
-  no_helper: { verified: false, eligible: false, agent: null, tokenRoot: null },
-  helper_failed: { verified: false, eligible: false, agent: null, tokenRoot: null },
-  pid_reused: { verified: false, eligible: false, agent: null, tokenRoot: null },
-  link_broken: { verified: false, eligible: false, agent: null, tokenRoot: null },
-  too_deep: { verified: false, eligible: false, agent: null, tokenRoot: null },
+/**
+ * Display facts the matrix expects per caller (written by hand from fake-peer.ts and §8.3). `eligible`: verified, no
+ * agent in the chain. `canGrant`: eligible and a session root to bind a grant to, whose own parent is not launchd (the
+ * window host started by LaunchServices has no root: its parent is launchd). `inHumanSession`: its chain contains the person's zsh (5100), the
+ * session makeRunGrant / makeWriteGrant approve from, so their grants can cover it.
+ */
+export const FACTS: Record<CallerKind, { verified: boolean; eligible: boolean; canGrant: boolean; inHumanSession: boolean; agent: string | null; tokenRoot: string | null }> = {
+  human: { verified: true, eligible: true, canGrant: true, inHumanSession: true, agent: null, tokenRoot: 'zsh (5100)' },
+  worktree: { verified: true, eligible: true, canGrant: true, inHumanSession: false, agent: null, tokenRoot: 'zsh (5200)' },
+  tmux: { verified: true, eligible: true, canGrant: true, inHumanSession: false, agent: null, tokenRoot: 'zsh (5300)' },
+  claude: { verified: true, eligible: false, canGrant: false, inHumanSession: false, agent: 'claude (4242)', tokenRoot: 'claude (4242)' },
+  claudeNpm: { verified: true, eligible: false, canGrant: false, inHumanSession: false, agent: 'claude (4343)', tokenRoot: 'claude (4343)' },
+  marker: { verified: true, eligible: false, canGrant: false, inHumanSession: false, agent: 'an AI agent (CURSOR_AGENT=1)', tokenRoot: null },
+  window: { verified: true, eligible: true, canGrant: false, inHumanSession: false, agent: null, tokenRoot: null },
+  no_helper: { verified: false, eligible: false, canGrant: false, inHumanSession: false, agent: null, tokenRoot: null },
+  helper_failed: { verified: false, eligible: false, canGrant: false, inHumanSession: false, agent: null, tokenRoot: null },
+  pid_reused: { verified: false, eligible: false, canGrant: false, inHumanSession: false, agent: null, tokenRoot: null },
+  link_broken: { verified: false, eligible: false, canGrant: false, inHumanSession: false, agent: null, tokenRoot: null },
+  too_deep: { verified: false, eligible: false, canGrant: false, inHumanSession: false, agent: null, tokenRoot: null },
 }
 
 export const WHY_UNVERIFIED: Record<UnverifiedReason, string> = {
@@ -326,14 +331,17 @@ export function expectError(r: Response, code: string, message?: string | RegExp
 
 export const human = (over: Partial<CallerContext> = {}) => callerFor('human', over)
 
-/** A run grant for api [staging] made by the person in api (passphrase + 60 minutes); `only` → a name-scoped one. */
+/**
+ * A run grant for api [staging] made by the person in api (passphrase + 60 minutes), bound to their zsh (5100); `only` →
+ * a name-scoped one.
+ */
 export async function makeRunGrant(core: AgentCore, only?: string[]): Promise<void> {
   const r = await core.handle(rq('run', { auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 60 }, ...(only ? { only } : {}) }, human()))
   const run = expectType(r, 'run')
   expect(run.grant?.kind).toBe('run')
 }
 
-/** A write grant for api [staging] made by the person in api (update_entry with the passphrase + 60 minutes). */
+/** A write grant for api [staging] made by the person in api (update_entry, passphrase + 60 minutes), bound to zsh (5100). */
 export async function makeWriteGrant(core: AgentCore): Promise<void> {
   const r = await core.handle(rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'grant setup', auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 60 } }, human()))
   const out = expectType(r, 'project')

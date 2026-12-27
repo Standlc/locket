@@ -178,18 +178,24 @@ describe('the approval panel v2 (§9.2, §12.3)', () => {
     expect(await lastPanel<ApprovalPanel>(h)).toMatchObject({ verified: true, agent: 'an AI agent (CURSOR_AGENT=1)', durations: [] })
   })
 
-  it('an unverified process: no chain, why, no duration (fail closed); the window host is a verified requester', async () => {
+  it('an unverified process: no chain, why, no duration (fail closed); the window host is verified but has no session to bind a grant to', async () => {
     const h = await harness(world, { helper: true, mode: 'approve:minutes:60' })
     expectType(await h.core.handle(run({}, callerFor('helper_failed'))), 'run')
     const p = await lastPanel<ApprovalPanel>(h)
     expect(p).toMatchObject({ verified: false, chain: [], agent: null, durations: [], whyUnverified: 'the native helper could not read the calling process' })
     expect(h.core.grantCount).toBe(0)
+    // Started by LaunchServices, the window host's parent is launchd: no session root, so Once only (§9.3).
     const w = expectType(await h.core.handle(rq('update_entry', { project: { id: world.ids.api }, env: 'staging', name: 'DB_URL', notes: 'n' }, callerFor('window'))), 'project')
-    expect(w.grant).toMatchObject({ kind: 'write', requester: 'Locket' })
+    expect(w.grant).toBeUndefined()
+    expect(h.core.grantCount).toBe(0)
     expect(await lastPanel<ApprovalPanel>(h)).toMatchObject({
       op: 'update_entry', title: 'Edit DB_URL', command: 'Locket window', cwd: '/', verified: true, agent: null,
-      chain: [{ name: 'Locket', pid: 7001, agent: false, root: false }], durations: ALL_DURATIONS, detail: 'DB_URL: changes its notes',
+      chain: [{ name: 'Locket', pid: 7001, agent: false, root: false }], durations: [], detail: 'DB_URL: changes its notes',
     })
+    // A person in a terminal gets every duration, and the grant is bound to that terminal's shell.
+    const mine = expectType(await h.core.handle(rq('update_entry', { env: 'staging', name: 'DB_URL', notes: 'm' }, human())), 'project')
+    expect(mine.grant).toMatchObject({ kind: 'write', requester: 'locket ← zsh (5100) ← login ← iTerm2', root: { pid: 5100, name: 'zsh', path: '/bin/zsh' } })
+    expect((await lastPanel<ApprovalPanel>(h)).durations).toEqual(ALL_DURATIONS)
   })
 
   it('titles and reasons of every kind of request (§12.3); reveals, exports and admin ops offer no duration', async () => {

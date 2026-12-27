@@ -218,8 +218,10 @@ What a same-user process **can** do:
   process. That process is Homebrew node, not a platform binary, so `KERN_PROCARGS2` shows its environment to any
   same-user process (proven for node).
 - **Escape agent detection.** An agent can double-fork, use `launchctl submit` or `open -a Terminal`, or run a
-  renamed copy with its markers stripped. The double fork is proven: user grants would then apply. This limit
-  should be documented next to "unknown agents fall back to user rules".
+  renamed copy with its markers stripped. The double fork is proven: with grants unbound, user grants would then
+  apply. Locket now binds each user grant to the shell session that approved it, so an escaped process, whose chain
+  no longer contains that shell, is asked again. What remains: an unlisted agent started from that shell, and a
+  command injected into it (AppleScript `do script`, `tmux send-keys`).
 
 The net effect: binding raises the bar from "read a file" (transcripts, logs, the model provider) to "get code
 executed inside this agent session". It is not a sandbox against malware running as the user.
@@ -372,6 +374,7 @@ The daemon validates every field by hand, as `src/native/helper.ts` already does
 - **Agent detection is advisory.** It is defeated by double forks, launchd, AppleScript-driven terminals, renamed
   binaries and stripped markers, and markers are invisible in the agents' own `/bin/zsh`. "User grants never cover
   agents" holds only for agents that do not evade. Tokens are unaffected: escaping the tree only makes them fail.
+  User grants are now bound to the approving shell session the same way, so escaping the tree loses them too.
 - **Same-user code execution inside the session** defeats the binding (§5). So does reading `LOCKET_TOKEN` from a
   running `locket` process's environment and then getting code into the tree.
 - **Sandboxed agents** (Codex seatbelt, `CURSOR_SANDBOX`) may be unable to connect to the daemon's socket at all.
