@@ -285,9 +285,9 @@ describe('starting the agent', () => {
 })
 
 describe('the start rules', () => {
-  it('derives the repository only from the two development executables', () => {
+  it('derives the repository only from its installed Electron', () => {
     expect(devRepoOf('/r/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron')).toBe('/r')
-    expect(devRepoOf('/r/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron')).toBe('/r')
+    expect(devRepoOf('/r/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron')).toBeNull()
     for (const p of ['/Applications/Locket.app/Contents/MacOS/Locket', '/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron',
       'r/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', '/r/native/window/bin/Locket.app/Contents/MacOS/Locket']) {
       expect(devRepoOf(p), p).toBeNull()

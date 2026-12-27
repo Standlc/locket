@@ -1,266 +1,58 @@
-/**
- * scripts/dev-app.mjs (docs/electron-app.md §8): its option parsing, safeguards, identity choice, the dev app's signing
- * and the native builds' marker. The refusals are also checked end to end: the script exits before it starts Vite,
- * builds anything or launches an app. The default vault is never touched: $HOME points at a temporary directory.
- */
+/** Launcher checks run before Electron, Vite, or any native build starts. */
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error a plain .mjs script without declarations
-import { checkOptions, devSigningCommands, launchEnv, markerCurrent, markerEntry, nativeEnv, parseArgs, parseCDHash, prepareDevHome, samePath, signingIdentity } from '../../scripts/dev-app.mjs'
+import { devPaths, options } from '../../scripts/dev-app.mjs'
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..')
 
-describe('parseArgs', () => {
-  it("keeps dev-window.mjs's flags and adds the watch flags", () => {
-    expect(parseArgs([])).toMatchObject({ home: path.join(ROOT, '.tmp-dist', 'locket-dev'), port: 5173, offscreen: false, watchAgent: false, watchHelper: false })
-    expect(parseArgs(['--home', '/tmp/lsdev', '--port', '6000', '--offscreen', '--watch-agent', '--watch-helper']))
-      .toEqual({ home: '/tmp/lsdev', port: 6000, offscreen: true, watchAgent: true, watchHelper: true, help: false })
-    expect(() => parseArgs(['--nope'])).toThrow('Unknown option or missing value: --nope')
-    expect(() => parseArgs(['--home'])).toThrow('missing value')
-    expect(() => parseArgs(['--home', '--offscreen'])).toThrow('missing value')
-  })
-})
+describe('npm run dev', () => {
+  afterEach(() => vi.unstubAllEnvs())
 
-describe('checkOptions', () => {
-  const home = '/tmp/lsdev-check'
-  it('refuses another platform, a bad port, the default vault and long socket paths', () => {
-    const o = { home, port: 5173 }
-    expect(() => checkOptions(o, { platform: 'linux' })).toThrow('needs macOS')
-    expect(() => checkOptions({ ...o, port: 0 }, { platform: 'darwin' })).toThrow('--port')
-    expect(() => checkOptions({ ...o, port: 70000 }, { platform: 'darwin' })).toThrow('--port')
-    expect(() => checkOptions({ ...o, home: '/u/Library/Application Support/locket' }, { platform: 'darwin', homedir: '/u' })).toThrow('not the normal vault')
-    expect(() => checkOptions({ ...o, home: '/tmp/' + 'x'.repeat(100) }, { platform: 'darwin' })).toThrow('too long')
-    expect(() => checkOptions(o, { platform: 'darwin', homedir: '/u' })).not.toThrow()
-  })
-
-  it('refuses case variants and unnormalized forms of the default vault, created or not', () => {
-    const fakeHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-devcase-')))
-    try {
-      const variants = [
-        path.join(fakeHome, 'library', 'application support', 'LOCKET'),
-        path.join(fakeHome, 'Library', 'Application Support', 'locket') + '/',
-        `${fakeHome}//Library/./Application Support/x/../locket`,
-        path.join(fakeHome.toUpperCase(), 'Library', 'Application Support', 'locket'),
-      ]
-      for (const created of [false, true]) {
-        if (created) fs.mkdirSync(path.join(fakeHome, 'Library', 'Application Support', 'locket'), { recursive: true })
-        for (const home of variants) {
-          expect(() => checkOptions({ home, port: 5173 }, { platform: 'darwin', homedir: fakeHome })).toThrow('not the normal vault')
-        }
-      }
-      expect(() => checkOptions({ home: '/u/library/application support/LOCKET', port: 5173 }, { platform: 'darwin', homedir: '/u' })).toThrow('not the normal vault')
-      expect(samePath(path.join(fakeHome, 'a'), path.join(fakeHome, 'b'))).toBe(false)
-    } finally {
-      fs.rmSync(fakeHome, { recursive: true, force: true })
+  it('uses the worktree vault and can select a free port unless one is specified', () => {
+    expect(options([])).toMatchObject({ home: path.join(ROOT, '.tmp-dist', 'locket-dev'), port: 5173, strictPort: false })
+    expect(options(['--home', '/tmp/dev', '--port', '6000', '--offscreen', '--watch-agent', '--watch-helper']))
+      .toMatchObject({ home: '/tmp/dev', port: 6000, strictPort: true, offscreen: true, 'watch-agent': true, 'watch-helper': true })
+    for (const flags of [['--nope'], ['--home'], ['--home', '--offscreen'], ['--port', '0'], ['--port', '70000']]) {
+      expect(() => options(flags)).toThrow()
     }
   })
 
-  it('refuses the default vault reached through a link followed by "..": realpath(3) of the raw path, as the kernel resolves it', () => {
-    const fakeHome = fs.realpathSync(fs.mkdtempSync('/tmp/lsdlink'))
+  it('creates a private home and refuses aliases of the normal vault before writing anything', () => {
+    const root = fs.realpathSync(fs.mkdtempSync('/tmp/ls-dev-'))
     try {
-      const vault = path.join(fakeHome, 'Library', 'Application Support', 'locket')
-      fs.mkdirSync(path.join(vault, 'sub'), { recursive: true })
-      const links = path.join(fakeHome, 'links')
-      fs.mkdirSync(links)
-      fs.symlinkSync(vault, path.join(links, 'vault'))
-      fs.symlinkSync(path.join(vault, 'sub'), path.join(links, 'sub'))
-      // path.resolve would make these <links>/locket and <links>: not the vault, lexically.
-      for (const home of [path.join(links, 'vault') + '/../locket/', path.join(links, 'sub') + '/..', path.join(links, 'sub') + '/../../locket']) {
-        expect(() => checkOptions({ home, port: 5173 }, { platform: 'darwin', homedir: fakeHome }), home).toThrow('not the normal vault')
-      }
-      expect(() => checkOptions({ home: path.join(links, 'other'), port: 5173 }, { platform: 'darwin', homedir: fakeHome })).not.toThrow()
+      vi.stubEnv('HOME', root)
+      const normal = path.join(root, 'Library', 'Application Support', 'locket')
+      const dev = path.join(root, 'dev')
+      expect(devPaths(dev).home).toBe(dev)
+      expect(fs.statSync(dev).mode & 0o777).toBe(0o700)
+      expect(() => devPaths(normal.toUpperCase())).toThrow('not the normal vault')
+      expect(fs.existsSync(normal)).toBe(false)
+      fs.mkdirSync(normal, { recursive: true })
+      const link = path.join(root, 'alias')
+      fs.symlinkSync(normal, link)
+      expect(() => devPaths(link)).toThrow('not the normal vault')
+      expect(() => devPaths(path.join(root, 'x'.repeat(100)))).toThrow('too long')
+      expect(fs.readdirSync(normal)).toEqual([])
     } finally {
-      fs.rmSync(fakeHome, { recursive: true, force: true })
+      fs.rmSync(root, { recursive: true, force: true })
     }
   })
 
-  it('refuses a not-yet-created default vault spelled with a character APFS folds (ſ is s, ß is ss): full case folding', () => {
-    const fakeHome = fs.realpathSync(fs.mkdtempSync('/tmp/lsdfold'))
+  it('refuses the default home at the command line before startup', () => {
+    const home = fs.realpathSync(fs.mkdtempSync('/tmp/ls-start-'))
     try {
-      fs.mkdirSync(path.join(fakeHome, 'Library', 'Application Support'), { recursive: true })
-      const support = path.join(fakeHome, 'Library', 'Application Support')
-      for (const home of [path.join(support, 'loc\u212aet'), path.join(fakeHome, 'Library', 'Application \u017fupport', 'locket')]) {
-        expect(() => checkOptions({ home, port: 5173 }, { platform: 'darwin', homedir: fakeHome }), home).toThrow('not the normal vault')
-      }
-      expect(fs.existsSync(path.join(support, 'locket')), 'nothing was created').toBe(false)
-      expect(samePath(path.join(fakeHome, 'stra\u00dfe'), path.join(fakeHome, 'STRASSE'))).toBe(true)
-      expect(samePath(path.join(fakeHome, 'lo\u0441ket'), path.join(fakeHome, 'locket')), 'a Cyrillic es is another name').toBe(false)
-      expect(samePath(path.join(fakeHome, 'cafe\u0301'), path.join(fakeHome, 'CAF\u00c9')), 'NFD and NFC, any case').toBe(true)
-      // $HOME pointed elsewhere for one run does not hide the vault under the user database's home directory.
-      const userHome = path.join(fakeHome, 'user')
-      const theirs = path.join(userHome, 'Library', 'Application Support', 'loc\u212aet')
-      expect(() => checkOptions({ home: theirs, port: 5173 }, { platform: 'darwin', homedir: path.join(fakeHome, 'other'), userHome })).toThrow('not the normal vault')
-    } finally {
-      fs.rmSync(fakeHome, { recursive: true, force: true })
-    }
-  })
-})
-
-describe('prepareDevHome', () => {
-  it('creates the dev home 0700, and refuses (removing what it created) a real path that is the default vault', () => {
-    const fakeHome = fs.realpathSync(fs.mkdtempSync('/tmp/lsdprep'))
-    try {
-      const vault = path.join(fakeHome, 'Library', 'Application Support', 'locket')
-      fs.mkdirSync(vault, { recursive: true, mode: 0o700 })
-      fs.writeFileSync(path.join(vault, 'marker'), 'x')
-      const home = path.join(fakeHome, 'dev', 'home')
-      expect(prepareDevHome(home, { homedir: fakeHome })).toBe(home)
-      expect(fs.statSync(home).mode & 0o777).toBe(0o700)
-      fs.symlinkSync(vault, path.join(fakeHome, 'link'))
-      expect(() => prepareDevHome(path.join(fakeHome, 'link'), { homedir: fakeHome })).toThrow('not the normal vault')
-      expect(fs.readdirSync(vault)).toEqual(['marker'])
-      // A vault not created yet: a dangling link is not followed by mkdir; a link to its parent is, so the vault made
-      // through it is refused by its real path and removed again.
-      fs.rmSync(vault, { recursive: true })
-      expect(() => prepareDevHome(path.join(fakeHome, 'link'), { homedir: fakeHome })).toThrow()
-      expect(fs.existsSync(vault)).toBe(false)
-      fs.symlinkSync(path.dirname(vault), path.join(fakeHome, 'support'))
-      expect(() => prepareDevHome(path.join(fakeHome, 'support', 'locket'), { homedir: fakeHome })).toThrow('not the normal vault')
+      const vault = path.join(home, 'Library', 'Application Support', 'locket')
+      const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/dev-app.mjs', '--home', vault], {
+        cwd: ROOT, encoding: 'utf8', timeout: 10_000, env: { ...process.env, HOME: home },
+      })
+      expect(result.status).toBe(1)
+      expect(result.stderr).toContain('not the normal vault')
       expect(fs.existsSync(vault)).toBe(false)
     } finally {
-      fs.rmSync(fakeHome, { recursive: true, force: true })
-    }
-  })
-})
-
-describe('the native builds follow the dev app identity', () => {
-  it('CODESIGN_IDENTITY for both build.sh runs is the dev app identity; the marker needs that identity and binary', () => {
-    const identity = { id: 'ABCDEF0123456789ABCDEF0123456789ABCDEF01', label: 'Apple Development: Me (TEAM123456)', adhoc: false }
-    expect(nativeEnv(identity)).toMatchObject({ CODESIGN_IDENTITY: identity.id, ARCHS: process.arch === 'arm64' ? 'arm64' : 'x86_64' })
-    expect(nativeEnv({ id: '-', label: 'ad hoc', adhoc: true })['CODESIGN_IDENTITY']).toBe('-')
-    const marker = { helper: { identity: identity.id, mtimeMs: 10 } }
-    expect(markerCurrent(marker, 'helper', identity, 10)).toBe(true)
-    expect(markerCurrent(marker, 'helper', { id: '-', label: 'ad hoc', adhoc: true }, 10)).toBe(false)
-    expect(markerCurrent(marker, 'helper', identity, 11)).toBe(false)
-    expect(markerCurrent(marker, 'app-addon', identity, 10)).toBe(false)
-    expect(markerCurrent({}, 'helper', identity, 10)).toBe(false)
-  })
-
-  it("the helper's marker records the dev app's CDHash it was built against: remaking or re-signing the app rebuilds it", () => {
-    const adhoc = { id: '-', label: 'ad hoc', adhoc: true }
-    const cdhash = 'a'.repeat(40)
-    const entry = markerEntry('helper', adhoc, 10, cdhash)
-    expect(entry).toEqual({ identity: '-', mtimeMs: 10, devApp: cdhash })
-    const marker = { helper: entry }
-    expect(markerCurrent(marker, 'helper', adhoc, 10, cdhash)).toBe(true)
-    expect(markerCurrent(marker, 'helper', adhoc, 10, 'b'.repeat(40)), 'the dev app re-signed').toBe(false)
-    expect(markerCurrent(marker, 'helper', adhoc, 10, null), 'the dev app removed').toBe(false)
-    expect(markerCurrent(marker, 'helper', adhoc, 11, cdhash)).toBe(false)
-    // A marker written before the CDHash was recorded: current only while there is no dev app to pin.
-    expect(markerCurrent({ helper: { identity: '-', mtimeMs: 10 } }, 'helper', adhoc, 10, cdhash)).toBe(false)
-    expect(markerCurrent({ helper: { identity: '-', mtimeMs: 10 } }, 'helper', adhoc, 10, null)).toBe(true)
-    expect(markerEntry('helper', adhoc, 10)).toEqual({ identity: '-', mtimeMs: 10, devApp: null })
-    // The addon does not depend on the dev app's CDHash.
-    expect(markerEntry('app-addon', adhoc, 10, cdhash)).toEqual({ identity: '-', mtimeMs: 10 })
-    expect(markerCurrent({ 'app-addon': markerEntry('app-addon', adhoc, 10, cdhash) }, 'app-addon', adhoc, 10, 'b'.repeat(40))).toBe(true)
-  })
-
-  it("reads the CDHash line of codesign -dvvv as native/helper/build.sh does (40 lowercase hex digits)", () => {
-    const out = [
-      'Executable=/x/Locket Dev.app/Contents/MacOS/Electron',
-      'Identifier=com.locket.app.dev',
-      'CodeDirectory v=20500 size=441 flags=0x10002(adhoc,runtime) hashes=3+7 location=embedded',
-      'CandidateCDHash sha256=0a962ea57ad1eafafe732d6546f48437dfc1f0b6',
-      'CandidateCDHashFull sha256=0a962ea57ad1eafafe732d6546f48437dfc1f0b6ffff0000ffff0000ffff0000',
-      'CDHash=0a962ea57ad1eafafe732d6546f48437dfc1f0b6',
-      'Signature=adhoc',
-    ].join('\n')
-    expect(parseCDHash(out)).toBe('0a962ea57ad1eafafe732d6546f48437dfc1f0b6')
-    expect(parseCDHash(out.replace('CDHash=0a96', 'CDHash=0A96'))).toBeNull()
-    expect(parseCDHash(out.replace(/^CDHash=.*$/m, 'CDHash=0a962ea5'))).toBeNull()
-    expect(parseCDHash('code object is not signed at all')).toBeNull()
-  })
-})
-
-describe('signingIdentity', () => {
-  it('signs ad hoc by default and when explicitly requested', () => {
-    const adhoc = { id: '-', label: 'ad hoc', adhoc: true }
-    expect(signingIdentity({})).toEqual(adhoc)
-    expect(signingIdentity({ CODESIGN_IDENTITY: '' })).toEqual(adhoc)
-    expect(signingIdentity({ CODESIGN_IDENTITY: '-' })).toEqual(adhoc)
-  })
-
-  it('uses a certificate when explicitly selected', () => {
-    const id = 'Developer ID Application: X (Y)'
-    expect(signingIdentity({ CODESIGN_IDENTITY: id })).toEqual({ id, label: id, adhoc: false })
-  })
-})
-
-describe('launchEnv', () => {
-  it('gives open (and so the dev app) only helperEnv names: no NODE_*, ELECTRON_*, DYLD_* or npm variables', () => {
-    const env = launchEnv({
-      PATH: '/usr/bin:/bin', HOME: '/Users/u', USER: 'u', LOGNAME: 'u', SHELL: '/bin/zsh', TMPDIR: '/tmp/', LANG: 'en_US.UTF-8',
-      LC_ALL: 'C', NODE_ENV: 'development', NODE_OPTIONS: '--require x', NODE: '/n', ELECTRON_RUN_AS_NODE: '1',
-      DYLD_INSERT_LIBRARIES: '/x', npm_lifecycle_event: 'dev', VSCODE_INJECTION: '1', lc_all: 'x',
-    })
-    expect(env).toEqual({ PATH: '/usr/bin:/bin', HOME: '/Users/u', USER: 'u', LOGNAME: 'u', SHELL: '/bin/zsh', TMPDIR: '/tmp/', LANG: 'en_US.UTF-8', LC_ALL: 'C' })
-  })
-})
-
-describe('dev app signing', () => {
-  const entitlements = (name: string): unknown => JSON.parse(spawnSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', path.join(ROOT, 'packaging', 'entitlements', name)], { encoding: 'utf8' }).stdout)
-
-  it.each([['Apple Development: Test', 'app.plist'], ['-', 'app-dev-adhoc.plist']])(
-    'signs libffmpeg before sealing its framework and applies app entitlements for %s', (id, plist) => {
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ls-devsign-'))
-      try {
-        const app = path.join(tmp, 'Locket Dev.app')
-        const frameworks = path.join(app, 'Contents', 'Frameworks')
-        const framework = path.join(frameworks, 'Electron Framework.framework')
-        const lib = path.join(framework, 'Versions/A/Libraries/libffmpeg.dylib')
-        fs.mkdirSync(path.dirname(lib), { recursive: true })
-        fs.writeFileSync(lib, Buffer.from('cffaedfe', 'hex')) // Thin Mach-O header.
-        const commands: string[][] = [...devSigningCommands({ id, adhoc: id === '-' }, app)]
-        const args = ['--force', '--options', 'runtime', '--sign', id]
-        const appArgs = [...args, '--entitlements', path.join(ROOT, 'packaging', 'entitlements', plist)]
-        expect(commands.slice(0, 2)).toEqual([[...args, lib], [...args, framework]])
-        expect(commands).toContainEqual([...appArgs, path.join(frameworks, 'Electron Helper (Renderer).app')])
-        expect(commands.at(-1)).toEqual([...appArgs, app])
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true })
-      }
-    },
-  )
-
-  it("app-dev-adhoc.plist is exactly allow-jit and disable-library-validation, the set the dev helper's pin requires; app.plist allow-jit only", () => {
-    expect(entitlements('app-dev-adhoc.plist')).toEqual({ 'com.apple.security.cs.allow-jit': true, 'com.apple.security.cs.disable-library-validation': true })
-    expect(entitlements('app.plist')).toEqual({ 'com.apple.security.cs.allow-jit': true })
-    const swift = fs.readFileSync(path.join(ROOT, 'native', 'helper', 'Sources', 'Installation.swift'), 'utf8')
-    const declared = /static let devAdhocEntitlements: \[String: Bool\] = \[([^\]]*)\]/.exec(swift)?.[1] ?? ''
-    expect([...declared.matchAll(/"([^"]+)": true/g)].map(m => m[1]).sort())
-      .toEqual(Object.keys(entitlements('app-dev-adhoc.plist') as object).sort())
-  })
-})
-
-describe('the script refuses before starting anything', () => {
-  const run = (args: string[], env: Record<string, string>) => spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'dev-app.mjs'), ...args], {
-    cwd: ROOT, encoding: 'utf8', timeout: 20_000, env: { ...process.env, ...env },
-  })
-
-  it('the default vault, a long home, a bad port and an unknown flag', () => {
-    const fakeHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-devhome-')))
-    try {
-      const vault = path.join(fakeHome, 'Library', 'Application Support', 'locket')
-      fs.mkdirSync(vault, { recursive: true })
-      const before = fs.readdirSync(vault)
-      for (const [args, message] of [
-        [['--home', vault], 'Use a separate dev home, not the normal vault.'],
-        [['--home', '/tmp/' + 'x'.repeat(100)], 'The dev home path is too long'],
-        [['--port', '0'], '--port must be between 1 and 65535'],
-        [['--bogus'], 'Unknown option or missing value: --bogus'],
-      ] as const) {
-        const r = run([...args], { HOME: fakeHome })
-        expect(r.status).toBe(1)
-        expect(r.stderr).toContain(message)
-        expect(r.stdout).not.toContain('Vite:')
-      }
-      expect(fs.readdirSync(vault)).toEqual(before)
-      expect(fs.existsSync('/tmp/' + 'x'.repeat(100))).toBe(false)
-    } finally {
-      fs.rmSync(fakeHome, { recursive: true, force: true })
+      fs.rmSync(home, { recursive: true, force: true })
     }
   })
 })

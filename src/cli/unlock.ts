@@ -44,7 +44,7 @@ import { ui } from '../ui.js'
 import { shellJoin } from '../resolve.js'
 import { zero } from '../crypto/index.js'
 import { askGrant, askGrantFrom, hasTty, readSecret, readSecretFrom, type PromptIO } from '../prompt/tty.js'
-import { count, when } from './format.js'
+import { count, displaySafe, when } from './format.js'
 
 export type { NeedsUnlock }
 
@@ -223,7 +223,7 @@ export function unlockHeader(need: NeedsUnlock, req: Request): string[] {
   let first: string
   switch (need.reason) {
     case 'run': {
-      const command = 'caller' in req ? shellJoin(req.caller.command) : ''
+      const command = 'caller' in req ? displaySafe(shellJoin(req.caller.command)) : ''
       first = withPlace(`locket: ${command !== '' ? command : need.op} needs ${count(need.names.length, 'secret')}`, 'from', need)
       break
     }
@@ -232,12 +232,12 @@ export function unlockHeader(need: NeedsUnlock, req: Request): string[] {
         first = withPlace(`locket: export ${count(need.names.length, 'secret')}`, 'from', need)
       } else {
         const verb = req.type === 'get' && req.purpose === 'copy' ? 'copy' : 'reveal'
-        first = withPlace(`locket: ${verb} ${need.names.join(', ') || (req.type === 'get' ? req.name : 'a secret')}`, 'from', need)
+        first = withPlace(`locket: ${verb} ${displaySafe(need.names.join(', ') || (req.type === 'get' ? req.name : 'a secret'))}`, 'from', need)
       }
       break
     }
     case 'write':
-      first = withPlace(`locket: change ${need.names.length > 0 ? need.names.join(', ') : 'secrets'}`, 'in', need)
+      first = withPlace(`locket: change ${need.names.length > 0 ? displaySafe(need.names.join(', ')) : 'secrets'}`, 'in', need)
       break
     case 'admin':
     default:
@@ -245,14 +245,14 @@ export function unlockHeader(need: NeedsUnlock, req: Request): string[] {
       break
   }
   const lines = [first]
-  if (need.detail !== undefined && need.detail.trim() !== '') lines.push(need.detail.trim())
+  if (need.detail !== undefined && need.detail.trim() !== '') lines.push(displaySafe(need.detail.trim()))
   if (need.agent !== null) {
-    lines.push(`requested by an AI agent: ${need.agent}; this approval covers this request only`)
+    lines.push(`requested by an AI agent: ${displaySafe(need.agent)}; this approval covers this request only`)
   } else if (!need.verified) {
     const why = need.whyUnverified !== undefined && need.whyUnverified.trim() !== ''
       ? need.whyUnverified.trim()
       : 'the calling process could not be verified'
-    lines.push(`this approval covers this request only: ${why}`)
+    lines.push(`this approval covers this request only: ${displaySafe(why)}`)
   }
   return lines
 }
@@ -266,7 +266,7 @@ export function rememberedLine(grant: GrantView, now: number = Date.now()): stri
   const until = grant.until === 'lock'
     ? `the screen locks (at most until ${when(grant.expires_at, now)})`
     : when(grant.expires_at, now)
-  const from = grant.root !== undefined ? ` from ${grant.root.name} (${grant.root.pid})` : ''
+  const from = grant.root !== undefined ? ` from ${displaySafe(grant.root.name)} (${grant.root.pid})` : ''
   return `remembered until ${until} for ${grant.project.name} [${ui.envLabel(grant.env)}] (${kind})${from}  (locket grants ls)`
 }
 

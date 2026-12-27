@@ -22,7 +22,7 @@ import { displayPath } from '../../scopes.js'
 import type { CallerContext, ProjectRef, ScopeRule } from '../../types.js'
 import { NAME_RE, RESERVED_NAME_PREFIX, SEEDED_ENVIRONMENTS, SecretsError } from '../../types.js'
 import { ui } from '../../ui.js'
-import { table } from '../format.js'
+import { displaySafe, table } from '../format.js'
 
 export type ListResponse = Extract<Response, { type: 'list' }>
 export type ProjectResponse = Extract<Response, { type: 'project' }>
@@ -69,11 +69,14 @@ export function placeText(project: string, env: string): string {
   return `${project} ${envTag(env)}`
 }
 
-/** Repository labels, including a local folder waiting for Git. */
+/**
+ * Repository labels, including a local folder waiting for Git; terminal-safe (displaySafe), since an identity comes
+ * from a remote URL or a folder path that whoever created the project chose.
+ */
 export function repositoryText(scopes: readonly ScopeRule[]): string {
-  return scopes.map(r => r.identity.startsWith('dir:')
+  return scopes.map(r => displaySafe(r.identity.startsWith('dir:')
     ? displayPath(r.identity.slice(4).replace(/\/\.git\/?$/, ''))
-    : r.identity).join(', ')
+    : r.identity)).join(', ')
 }
 
 /** The project a command acts on, as the client sees it before sending (see the module header). */

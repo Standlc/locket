@@ -23,7 +23,7 @@ import type { ProjectSummary } from '../../protocol.js'
 import { SecretsError } from '../../types.js'
 import { shellJoin } from '../../resolve.js'
 import { zero } from '../../crypto/index.js'
-import { table, truncate } from '../format.js'
+import { displaySafe, table, truncate } from '../format.js'
 import { ui } from '../../ui.js'
 import type { Target } from './shared.js'
 import {
@@ -156,7 +156,7 @@ export function notesCell(p: ProjectSummary, name: string, envs: string[]): stri
   const short = entries.filter(e => e.masking === 'too_short').map(e => e.env)
   if (short.length > 0) parts.push(`too short to mask in ${short.join(', ')}`)
   const notes = [...new Set(entries.map(e => e.notes).filter((n): n is string => n !== undefined && n.trim() !== ''))]
-  if (notes.length > 0) parts.push(truncate(notes.join('; ').replace(/\s+/g, ' ').trim(), NOTES_MAX))
+  if (notes.length > 0) parts.push(truncate(displaySafe(notes.join('; ').replace(/\s+/g, ' ').trim()), NOTES_MAX))
   return parts.join('; ')
 }
 

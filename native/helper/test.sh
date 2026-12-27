@@ -9,14 +9,8 @@
 # Needs node >= 18 and python3 on PATH. Exit status: 0 when every check passed.
 #
 # The release trust rules (docs/electron-app.md §5) need a Team ID, which an ad hoc build does not have. When swiftc
-# and the sources are next to this script, four variants (-Onone, host arch) are compiled into the temporary directory
-# in the background: TEAM (the fake Team ID TESTTEAM00) in the dev flavour and in the release flavour (-D LS_RELEASE,
-# what build-app.mjs bundles), both also given a dev window pin, which they must ignore; and the dev flavour without
-# TEAM, with the pin (the ad hoc dev window of §8.2) and without. The release launcher check and window attestation
-# reach the code-signing step and refuse there (nothing here is signed by that team). The pin is the CDHash of a
-# fixture bundle signed as the ad hoc dev app is (com.locket.app.dev, hardened runtime,
-# packaging/entitlements/app-dev-adhoc.plist; a C program that only connects to a socket and waits, never a window),
-# so the pin variant's attestation is also checked end to end. LSH_SKIP_TEAM_BUILD=1 skips the variants.
+# and sources are available, build both helper flavours with a fake Team ID to exercise release checks.
+# LSH_SKIP_TEAM_BUILD=1 skips the variants. A command-line socket fixture stands in for stock Electron.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -40,15 +34,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The pin fixture: Contents/MacOS/Electron connects to $LSH_SOCK, writes a line and waits for a signal. Its CDHash is
-# PIN; without cc, codesign or the plist, a fixed PIN stands in and the end-to-end pin checks are skipped.
-PIN="0123456789abcdef0123456789abcdef01234567"
-PIN_FIXTURE=""
-ADHOC_ENTITLEMENTS="$HERE/../../packaging/entitlements/app-dev-adhoc.plist"
-if command -v cc >/dev/null && [ -f "$ADHOC_ENTITLEMENTS" ]; then
-  fixture="$TMP/pin-fixture/Locket Dev.app"
-  mkdir -p "$fixture/Contents/MacOS" "$fixture/Contents/Resources"
-  cat >"$TMP/pin-window.c" <<'C'
+# No Electron or signing step. A tiny executable connects to a socket and waits.
+cat >"$TMP/dev-window.c" <<'C'
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -64,48 +51,15 @@ int main(void) {
   for (;;) pause();
 }
 C
-  cat >"$fixture/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CFBundleExecutable</key>
-	<string>Electron</string>
-	<key>CFBundleIdentifier</key>
-	<string>com.locket.app.dev</string>
-	<key>CFBundleName</key>
-	<string>Locket Dev</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
-</dict>
-</plist>
-PLIST
-  printf 'sealed\n' >"$fixture/Contents/Resources/sealed.txt"
-  if cc -o "$fixture/Contents/MacOS/Electron" "$TMP/pin-window.c" \
-    && codesign --force --sign - --options runtime --entitlements "$ADHOC_ENTITLEMENTS" "$fixture" 2>/dev/null; then
-    fixture_pin="$(codesign -dvvv "$fixture" 2>&1 | sed -n 's/^CDHash=//p')"
-    if [[ "$fixture_pin" =~ ^[0-9a-f]{40}$ ]]; then PIN="$fixture_pin"; PIN_FIXTURE="$fixture"; fi
-  fi
-fi
 
 TEAM_HELPER=""
 TEAM_RELEASE_HELPER=""
-PIN_HELPER=""
-NOPIN_HELPER=""
 TEAM_BUILD_PID=""
 TEAM_RELEASE_BUILD_PID=""
-PIN_BUILD_PID=""
-NOPIN_BUILD_PID=""
 if [ "${LSH_SKIP_TEAM_BUILD:-}" != 1 ] && command -v swiftc >/dev/null && [ -d "$HERE/Sources" ]; then
   mkdir -p "$TMP/team-src"
   for f in "$HERE"/Sources/*.swift; do [ "$(basename "$f")" = SigningTeam.swift ] || cp "$f" "$TMP/team-src/"; done
-  # signing_team <file> <team literal> <pin literal>: a SigningTeam.swift as build.sh writes it.
-  signing_team() {
-    printf 'enum SigningTeam {\n    static let team: String? = %s\n    static let devWindowCDHash: String? = %s\n}\n' "$2" "$3" >"$1"
-  }
-  signing_team "$TMP/signing-team.swift" '"TESTTEAM00"' "\"$PIN\""
-  signing_team "$TMP/signing-pin.swift" nil "\"$PIN\""
-  signing_team "$TMP/signing-nopin.swift" nil nil
+  printf '%s\n' 'enum SigningTeam { static let team: String? = "TESTTEAM00" }' >"$TMP/signing-team.swift"
   # team_build <output> <log> <SigningTeam.swift> [swiftc flags…]
   team_build() {
     local out="$1" log="$2" signing="$3"; shift 3
@@ -115,17 +69,11 @@ if [ "${LSH_SKIP_TEAM_BUILD:-}" != 1 ] && command -v swiftc >/dev/null && [ -d "
   }
   TEAM_HELPER="$TMP/team-helper"
   TEAM_RELEASE_HELPER="$TMP/team-release-helper"
-  PIN_HELPER="$TMP/pin-helper"
-  NOPIN_HELPER="$TMP/nopin-helper"
   team_build "$TEAM_HELPER" "$TMP/team-build.log" "$TMP/signing-team.swift" &
   TEAM_BUILD_PID=$!
   team_build "$TEAM_RELEASE_HELPER" "$TMP/team-release-build.log" "$TMP/signing-team.swift" -D LS_RELEASE &
   TEAM_RELEASE_BUILD_PID=$!
-  team_build "$PIN_HELPER" "$TMP/pin-build.log" "$TMP/signing-pin.swift" &
-  PIN_BUILD_PID=$!
-  team_build "$NOPIN_HELPER" "$TMP/nopin-build.log" "$TMP/signing-nopin.swift" &
-  NOPIN_BUILD_PID=$!
-  BG_PIDS+=("$TEAM_BUILD_PID" "$TEAM_RELEASE_BUILD_PID" "$PIN_BUILD_PID" "$NOPIN_BUILD_PID")
+  BG_PIDS+=("$TEAM_BUILD_PID" "$TEAM_RELEASE_BUILD_PID")
 fi
 
 PASS=0
@@ -1037,16 +985,12 @@ trust() {
 js_str() { node -e 'process.stdout.write(JSON.stringify(process.argv[1]))' -- "$1"; }
 APP_J="$(js_str "$(cd "$L/rel/Applications" && pwd -P)/Locket.app")"
 REPO_J="$(js_str "$(cd "$L/repo" && pwd -P)")"
-# The release flavour has no dev_window_cdhash (§8.2: the pin exists in the dev flavour only).
-RELEASE_TRUST_KEYS="type,flavor,installation,team,launcher,window,window_argv_ok,window_env_ok,agent_argv_why,agent_env_why,parent_env_why,bundle_ok,entitlements_ok,node_entitlements_ok,window_entitlements_ok"
-TRUST_KEYS="${RELEASE_TRUST_KEYS/team,/team,dev_window_cdhash,}"
-# The pin requirement of the dev candidate, as an expression over r (null when this build has no pin).
-PIN_REQ_J="(r.dev_window_cdhash === null ? null : 'identifier \"com.locket.app.dev\" and cdhash H\"' + r.dev_window_cdhash + '\"')"
+TRUST_KEYS="type,flavor,installation,team,launcher,window,window_argv_ok,window_env_ok,agent_argv_why,agent_env_why,parent_env_why,bundle_ok,entitlements_ok,node_entitlements_ok,window_entitlements_ok"
 trust "$REL" '{}'
 check "release: installation, no team (ad hoc build), the node and entry of §5.1; this binary is the dev flavour" \
   "keys(r) === '$TRUST_KEYS' && r.flavor === 'development' && r.installation.kind === 'release' && r.installation.bundle === $APP_J && r.team === null
    && r.launcher.node === $APP_J + '/Contents/Helpers/node' && r.launcher.entry === $APP_J + '/Contents/Resources/cli/dist/agent/main.js' && r.launcher.requirement === null"
-check "release: one window candidate, BUNDLE/Contents/MacOS/Locket as com.locket.app, no requirement without TEAM (a pin is dev only)" \
+check "release: one window candidate, BUNDLE/Contents/MacOS/Locket as com.locket.app, no requirement without TEAM" \
   "r.window.length === 1 && r.window[0].executable === $APP_J + '/Contents/MacOS/Locket' && r.window[0].identifier === 'com.locket.app'
    && r.window[0].build === null && r.window[0].requirement === null && r.window[0].entitlements === null && r.window_argv_ok === null
    && r.window_env_ok === null && r.agent_argv_why === null && r.agent_env_why === null && r.parent_env_why === null && r.bundle_ok === null
@@ -1054,12 +998,12 @@ check "release: one window candidate, BUNDLE/Contents/MacOS/Locket as com.locket
 trust "$REL" '{"bundle":true}'
 check "release without TEAM: no static validation of the bundle (bundle_ok null)" "r.bundle_ok === null"
 trust "$DEV" '{}'
-check "dev: the repo, the dev app's Electron as com.locket.app.dev with the build directory" \
+check "dev: the repo, the dev app's Electron as com.github.Electron with the build directory" \
   "r.installation.kind === 'development' && r.installation.repo === $REPO_J && r.launcher.node === null && r.launcher.entry === $REPO_J + '/dist/agent/main.js'
-   && r.window.length === 1 && r.window[0].executable === $REPO_J + '/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron'
-   && r.window[0].identifier === 'com.locket.app.dev' && r.window[0].build === $REPO_J + '/.tmp-dist/electron-dev/build'"
-check "dev without TEAM: the requirement is this build's pin, if it has one (else none)" \
-  "r.team === null && (r.dev_window_cdhash === null || /^[0-9a-f]{40}$/.test(r.dev_window_cdhash)) && r.window[0].requirement === $PIN_REQ_J"
+   && r.window.length === 1 && r.window[0].executable === $REPO_J + '/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'
+   && r.window[0].identifier === 'com.github.Electron' && r.window[0].build === $REPO_J + '/.tmp-dist/electron-dev/build'"
+check "dev: stock Electron needs no signing identity" \
+  "r.team === null && r.window[0].requirement === null && r.window[0].entitlements === null"
 for h in "$L/pkg/node_modules/@locket/darwin-arm64/bin/locket-helper" "$L/nowhere/bin/locket-helper" "$L/renamed/Locket 2.app/Contents/Helpers/locket-helper"; do
   trust "$h" '{}'
   check "no installation at ${h#$L/}: no launcher, no window candidate" "r.installation === null && r.launcher === null && r.window.length === 0"
@@ -1255,8 +1199,7 @@ window_entitlements() {
 }
 JIT='"com.apple.security.cs.allow-jit"'
 DLV='"com.apple.security.cs.disable-library-validation"'
-# Markers of the pin path in a binary (strings): long enough for Swift to store them as C strings.
-PIN_MARKERS='dev_window_cdhash|com\.apple\.security\.cs\.disable-library-validation|and cdhash H'
+DEV_MARKERS='node_modules/electron/dist/Electron.app|and cdhash H'
 
 # team_variant <pid> <binary> <log> <name>: waits for a background TEAM build; 0 when it compiled.
 team_variant() {
@@ -1303,14 +1246,14 @@ C
        && r.window[0].requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.locket.app\"'
        && r.window[0].executable === $TAPP_J + '/Contents/MacOS/Locket'"
     check "debug-trust: the launcher's static validation of BUNDLE refuses a bundle TESTTEAM00 never signed" "r.bundle_ok === false"
-    check "debug-trust: the release flavour has no dev_window_cdhash (its SigningTeam.swift carried a pin); the app's entitlements" \
-      "keys(r) === '$RELEASE_TRUST_KEYS' && !('dev_window_cdhash' in r) && r.window[0].entitlements.join() === 'com.apple.security.cs.allow-jit'"
+    check "debug-trust: the release window requires the app entitlements" \
+      "keys(r) === '$TRUST_KEYS' && r.window[0].entitlements.join() === 'com.apple.security.cs.allow-jit'"
     window_entitlements "$TREL" true "release with TEAM: exactly allow-jit" "{$JIT:true}"
-    window_entitlements "$TREL" false "release with TEAM: allow-jit and disable-library-validation (the dev pin's set)" "{$JIT:true,$DLV:true}"
-    if strings -a "$TEAM_RELEASE_HELPER" | grep -qE "$PIN_MARKERS"; then
-      not_ok "the release flavour has no pin path (strings)" "$(strings -a "$TEAM_RELEASE_HELPER" | grep -E "$PIN_MARKERS" | head -n 3)"
+    window_entitlements "$TREL" false "release with TEAM: allow-jit and disable-library-validation" "{$JIT:true,$DLV:true}"
+    if strings -a "$TEAM_RELEASE_HELPER" | grep -qE "$DEV_MARKERS"; then
+      not_ok "the release flavour has no development rules (strings)" "$(strings -a "$TEAM_RELEASE_HELPER" | grep -E "$DEV_MARKERS" | head -n 3)"
     else
-      ok "the release flavour has no pin path: strings finds no dev_window_cdhash, disable-library-validation or cdhash requirement"
+      ok "the release flavour excludes checkout Electron and ad hoc signing rules"
     fi
     # release_agent <node> <envp…> -- <args…>: <node> with exactly that envp (through envexec).
     release_agent() { local node="$1"; shift; exact_agent "$@" "$node" --disable-sigusr1 "$TREL_ENTRY"; }
@@ -1353,25 +1296,21 @@ C
 fi
 
 if [ -n "$TEAM_BUILD_PID" ]; then
-  echo "# the TEAM variant of the dev flavour (TESTTEAM00): the dev app's attestation reaches code signing"
+  echo "# the TEAM variant of the dev flavour (TESTTEAM00): the checkout uses stock Electron"
   if team_variant "$TEAM_BUILD_PID" "$TEAM_HELPER" "$TMP/team-build.log" "dev-flavour TEAM variant"; then
     TDEV="$L/trepo/native/helper/bin/locket-helper"
     make_layout "$L/trepo/native/helper/bin" "$L/trepo/dist/agent" "$TEAM_HELPER"
     trust "$TDEV" '{}'
     check "debug-trust: the dev flavour with TEAM, in its dev layout" "r.flavor === 'development' && r.team === 'TESTTEAM00' && r.installation.kind === 'development'"
-    check "debug-trust: the dev flavour with TEAM and a pin: TEAM's requirement and the app's entitlements; the pin is ignored" \
-      "r.dev_window_cdhash === '$PIN'
-       && r.window[0].requirement === 'anchor apple generic and certificate leaf[subject.OU] = \"TESTTEAM00\" and identifier \"com.locket.app.dev\"'
-       && r.window[0].entitlements.join() === 'com.apple.security.cs.allow-jit'"
-    window_entitlements "$TDEV" true "dev with TEAM: exactly allow-jit" "{$JIT:true}"
-    window_entitlements "$TDEV" false "dev with TEAM: allow-jit and disable-library-validation (the pin's set)" "{$JIT:true,$DLV:true}"
+    check "a Team ID on the dev helper does not require signing Electron" \
+      "r.window[0].requirement === null && r.window[0].entitlements === null"
     agent "$TDEV" launcher-check - -- "$L/trepo/dist/agent/main.js"
     accepted "the dev flavour with TEAM: the dev rule is unchanged (any node)"
     agent "$TDEV" launcher-check - NODE_COMPILE_CACHE="$TMP/cc" -- "$L/trepo/dist/agent/main.js"
     refused_why "the dev flavour with TEAM: NODE_COMPILE_CACHE" "a NODE_ variable"
 
-    # A process at the dev candidate path (a link to node) with the dev argv: argv and path pass, the signature not.
-    TDAPP="$L/trepo/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS"
+    # A symlink out of the checkout cannot stand in for its Electron executable.
+    TDAPP="$L/trepo/node_modules/electron/dist/Electron.app/Contents/MacOS"
     mkdir -p "$TDAPP" "$L/trepo/.tmp-dist/electron-dev/build"
     ln -s "$(command -v node)" "$TDAPP/Electron"
     cat >"$L/trepo/.tmp-dist/electron-dev/build/index.js" <<'JS'
@@ -1382,11 +1321,11 @@ import { spawn } from "node:child_process";
 import { check, peer, server } from "./lib.mjs";
 const [helper, exe, build, dir] = process.argv.slice(2);
 const { srv, sock, accepted } = await server(dir, "tw");
-const child = spawn(exe, [build, "--home", "/tmp/lsh-home"], { stdio: "ignore", env: { PATH: process.env.PATH, LSH_SOCK: sock } });
+const child = spawn(exe, [build, "--home", dir], { stdio: "ignore", env: { PATH: process.env.PATH, LSH_SOCK: sock } });
 try {
   const s = await accepted();
   const { answer: r } = await peer(helper, s, []);
-  check("a node at the dev candidate path, dev argv, not signed by TEAM → nativeWindow false",
+  check("a node linked at the dev candidate path → nativeWindow false",
     r && r.complete === true && r.nativeWindow === false && r.chain[0].pid === child.pid, JSON.stringify(r)?.slice(0, 200));
   s.destroy();
 } finally {
@@ -1395,126 +1334,42 @@ try {
 }
 console.log("# done");
 JS
-    node_checks teamwindow "$TMP/teamwindow.mjs" "$TDEV" "$TDAPP/Electron" "$L/trepo/.tmp-dist/electron-dev/build" "$TMP"
+    LOCKET_HOME="$TMP" node_checks teamwindow "$TMP/teamwindow.mjs" "$TDEV" "$TDAPP/Electron" "$L/trepo/.tmp-dist/electron-dev/build" "$TMP"
   fi
 fi
 
 NDEV=""
-if [ -n "$NOPIN_BUILD_PID" ]; then
-  echo "# the dev flavour without TEAM and without a pin: no window is attested"
-  if team_variant "$NOPIN_BUILD_PID" "$NOPIN_HELPER" "$TMP/nopin-build.log" "dev-flavour variant without TEAM or pin"; then
-    NDEV="$L/nprepo/native/helper/bin/locket-helper"
-    make_layout "$L/nprepo/native/helper/bin" "$L/nprepo/dist/agent" "$NOPIN_HELPER"
-    trust "$NDEV" "{\"entitlements\":{$JIT:true,$DLV:true}}"
-    check "debug-trust: no TEAM, no pin: the dev candidate has no requirement and no entitlement set (never attested)" \
-      "keys(r) === '$TRUST_KEYS' && r.team === null && r.dev_window_cdhash === null && r.window.length === 1
-       && r.window[0].requirement === null && r.window[0].entitlements === null && r.window_entitlements_ok === null"
-  fi
-fi
-
-if [ -n "$PIN_BUILD_PID" ]; then
-  echo "# the dev flavour without TEAM, with the dev app's CDHash pinned (§8.2): the ad hoc dev window"
-  if team_variant "$PIN_BUILD_PID" "$PIN_HELPER" "$TMP/pin-build.log" "dev-flavour pin variant"; then
-    PREPO="$L/prepo"
-    PDEV="$PREPO/native/helper/bin/locket-helper"
-    make_layout "$PREPO/native/helper/bin" "$PREPO/dist/agent" "$PIN_HELPER"
-    mkdir -p "$PREPO/.tmp-dist/electron-dev/build"
-    PREPO_J="$(js_str "$PREPO")"
-    trust "$PDEV" '{}'
-    check "debug-trust: no TEAM, the pin, and the dev candidate's requirement on it (identifier and cdhash) and entitlements" \
-      "keys(r) === '$TRUST_KEYS' && r.flavor === 'development' && r.team === null && r.dev_window_cdhash === '$PIN'
-       && r.window.length === 1 && r.window[0].executable === $PREPO_J + '/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron'
-       && r.window[0].identifier === 'com.locket.app.dev'
-       && r.window[0].requirement === 'identifier \"com.locket.app.dev\" and cdhash H\"$PIN\"'
-       && r.window[0].entitlements.join() === 'com.apple.security.cs.allow-jit,com.apple.security.cs.disable-library-validation'"
-    window_entitlements "$PDEV" true "pin: exactly allow-jit and disable-library-validation" "{$JIT:true,$DLV:true}"
-    window_entitlements "$PDEV" true "pin: the same two, the other order" "{$DLV:true,$JIT:true}"
-    window_entitlements "$PDEV" false "pin: allow-jit alone (app.plist)" "{$JIT:true}"
-    window_entitlements "$PDEV" false "pin: disable-library-validation alone" "{$DLV:true}"
-    window_entitlements "$PDEV" false "pin: none" '{}'
-    window_entitlements "$PDEV" false "pin: disable-library-validation false" "{$JIT:true,$DLV:false}"
-    window_entitlements "$PDEV" false "pin: allow-jit false" "{$JIT:false,$DLV:true}"
-    window_entitlements "$PDEV" false "pin: disable-library-validation 1 (not a boolean)" "{$JIT:true,$DLV:1}"
-    window_entitlements "$PDEV" false "pin: disable-library-validation as a string" "{$JIT:true,$DLV:\"true\"}"
-    for extra in com.apple.security.get-task-allow com.apple.security.cs.allow-dyld-environment-variables \
-      com.apple.security.cs.allow-unsigned-executable-memory com.apple.security.cs.disable-executable-page-protection; do
-      window_entitlements "$PDEV" false "pin: and ${extra#com.apple.security.}" "{$JIT:true,$DLV:true,\"$extra\":true}"
-    done
-    window_entitlements "$PDEV" false "pin: and get-task-allow false (an extra key, whatever its value)" \
-      "{$JIT:true,$DLV:true,\"com.apple.security.get-task-allow\":false}"
-    trust "$PDEV" "{\"entitlements\":{$JIT:true,$DLV:true}}"
-    check "pin: the app's and the node's entitlement sets are unchanged (disable-library-validation refused there)" \
-      "r.entitlements_ok === false && r.node_entitlements_ok === false && r.window_entitlements_ok === true"
-    PRA="$L/prel/Locket.app"
-    make_layout "$PRA/Contents/Helpers" "$PRA/Contents/Resources/cli/dist/agent" "$PIN_HELPER"
-    trust "$PRA/Contents/Helpers/locket-helper" "{\"entitlements\":{$JIT:true,$DLV:true}}"
-    check "the pin variant in a release layout: no requirement for the release candidate (the pin is the dev candidate's only)" \
-      "r.installation.kind === 'release' && r.window[0].requirement === null && r.window[0].entitlements === null && r.window_entitlements_ok === null"
-    # The pin path keeps the dev argv rule, exactly.
-    PBUILD_J="$(js_str "$PREPO/.tmp-dist/electron-dev/build")"
-    window_argv "$PDEV" true "pin: exe, build, --home ABS" "[$DEXE,$PBUILD_J,\"--home\",\"/h\"]"
-    window_argv "$PDEV" true "pin: with --dev-url" "[$DEXE,$PBUILD_J,\"--home\",\"/h\",$DURL]"
-    window_argv "$PDEV" false "pin: the executable alone (the release form)" "[$DEXE]"
-    window_argv "$PDEV" false "pin: another build directory" "[$DEXE,$(js_str "$L/other-build"),\"--home\",\"/h\"]"
-    window_argv "$PDEV" false "pin: --inspect after the form" "[$DEXE,$PBUILD_J,\"--home\",\"/h\",$DURL,\"--inspect\"]"
-    window_argv "$PDEV" false "pin: --remote-debugging-port=0 before the build" "[$DEXE,\"--remote-debugging-port=0\",$PBUILD_J,\"--home\",\"/h\"]"
-    found="$(strings -a "$PIN_HELPER" | grep -oE "$PIN_MARKERS" | sort -u | wc -l | tr -d ' ')"
-    if [ "$found" = 3 ]; then ok "the dev flavour has the pin path (strings finds its 3 markers, so the release check above can see them)"
-    else not_ok "the dev flavour has the pin path (strings)" "found $found of 3 markers"; fi
-
-    if [ -n "$PIN_FIXTURE" ]; then
-      # The fixture (signed as the ad hoc dev app is, CDHash PIN) at each layout's dev app path, with its build dir.
-      pin_layout() { mkdir -p "$1/.tmp-dist/electron-dev/build"; cp -R "$PIN_FIXTURE" "$1/.tmp-dist/electron-dev/"; }
-      pin_layout "$PREPO"
-      TPREPO="-"
-      TPDEV="-"
-      if [ -n "$TEAM_HELPER" ] && [ -x "$TEAM_HELPER" ]; then
-        TPREPO="$L/tprepo"
-        TPDEV="$TPREPO/native/helper/bin/locket-helper"
-        make_layout "$TPREPO/native/helper/bin" "$TPREPO/dist/agent" "$TEAM_HELPER"
-        pin_layout "$TPREPO"
-      fi
-      if [ -n "$NDEV" ]; then pin_layout "$L/nprepo"; fi
-      mkdir -p "$L/elsewhere" "$L/other-build"
-      cp -R "$PIN_FIXTURE" "$L/elsewhere/"
-      cat >"$TMP/pinwindow.mjs" <<'JS'
+# Actual peer verification with a temporary checkout and agent home.
+exe="$L/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+mkdir -p "$(dirname "$exe")" "$L/home"
+if cc -o "$exe" "$TMP/dev-window.c"; then
+  cp "$exe" "$L/elsewhere"
+  cat >"$TMP/devwindow.mjs" <<'JS'
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import fs from "node:fs";
-import path from "node:path";
 import { check, peer, server, sleep } from "./lib.mjs";
-const [dir, pinHelper, pinRepo, teamHelper, teamRepo, nopinHelper, nopinRepo, elsewhere, otherBuild] = process.argv.slice(2);
-const bundle = repo => path.join(repo, ".tmp-dist/electron-dev/Locket Dev.app");
-const exe = b => path.join(b, "Contents/MacOS/Electron");
-const dev = repo => [path.join(repo, ".tmp-dist/electron-dev/build"), "--home", "/tmp/lsh-home"];
+const [dir, helper, exe, build, elsewhere, otherBuild] = process.argv.slice(2);
+const args = [build, "--home", process.env.LOCKET_HOME];
 const url = ["--dev-url", "http://127.0.0.1:5173/dev.html"];
-const pin = { helper: pinHelper, exe: exe(bundle(pinRepo)), args: dev(pinRepo) };
 const cases = [
-  { ...pin, desc: "pin: the ad hoc dev app (the fixture) at the dev candidate path, the dev argv", expect: true },
-  { ...pin, desc: "pin: the same with --dev-url", args: [...dev(pinRepo), ...url], expect: true },
-  { ...pin, desc: "pin: --inspect after the dev form", args: [...dev(pinRepo), ...url, "--inspect"], expect: false },
-  { ...pin, desc: "pin: another build directory", args: [otherBuild, "--home", "/tmp/lsh-home"], expect: false },
-  { ...pin, desc: "pin: ELECTRON_RUN_AS_NODE=1 in its environment", env: { ELECTRON_RUN_AS_NODE: "1" }, expect: false },
-  { ...pin, desc: "pin: NODE_OPTIONS in its environment", env: { NODE_OPTIONS: "--inspect" }, expect: false },
-  { ...pin, desc: "pin: NODE_COMPILE_CACHE in its environment", env: { NODE_COMPILE_CACHE: "/tmp/lsh-cc" }, expect: false },
-  { ...pin, desc: "pin: the same bundle elsewhere (not the dev candidate path)", exe: exe(path.join(elsewhere, "Locket Dev.app")), expect: false },
-  teamHelper !== "-" && { desc: "TEAM and the pin: the same fixture at that layout's dev path (TEAM's requirement, the pin ignored)",
-    helper: teamHelper, exe: exe(bundle(teamRepo)), args: dev(teamRepo), expect: false },
-  nopinHelper !== "-" && { desc: "no TEAM and no pin: the same fixture at that layout's dev path",
-    helper: nopinHelper, exe: exe(bundle(nopinRepo)), args: dev(nopinRepo), expect: false },
-  // Last: it changes the pin layout's bundle on disk while the process runs (its dynamic CDHash is unchanged).
-  { ...pin, desc: "pin: a sealed resource of the running app's bundle changed on disk (the strict static validation)",
-    tamper: path.join(bundle(pinRepo), "Contents/Resources/sealed.txt"), expect: false },
-].filter(Boolean);
+  { desc: "checkout Electron with local app code", expect: true },
+  { desc: "checkout Electron with Vite", args: [...args, ...url], expect: true },
+  { desc: "another vault", args: [build, "--home", dir], expect: false },
+  { desc: "extra switch", args: [...args, ...url, "--inspect"], expect: false },
+  { desc: "another build directory", args: [otherBuild, ...args.slice(1)], expect: false },
+  { desc: "Electron in Node mode", env: { ELECTRON_RUN_AS_NODE: "1" }, expect: false },
+  { desc: "NODE_OPTIONS", env: { NODE_OPTIONS: "--inspect" }, expect: false },
+  { desc: "NODE_COMPILE_CACHE", env: { NODE_COMPILE_CACHE: "/tmp/lsh-cc" }, expect: false },
+  { desc: "executable outside this checkout", exe: elsewhere, expect: false },
+];
 const { srv, sock, accepted } = await server(dir, "pw");
 try {
   for (const c of cases) {
-    const child = spawn(c.exe, c.args, { stdio: "ignore", env: { PATH: process.env.PATH, ...c.env, LSH_SOCK: sock } });
+    const child = spawn(c.exe ?? exe, c.args ?? args, { stdio: "ignore", env: { PATH: process.env.PATH, ...c.env, LSH_SOCK: sock } });
     const exited = once(child, "exit");
     try {
       const s = await Promise.race([accepted(), sleep(10000).then(() => { throw new Error("the fixture did not connect"); })]);
-      if (c.tamper) fs.appendFileSync(c.tamper, "changed\n");
-      const { answer: r } = await peer(c.helper, s, []);
+      const { answer: r } = await peer(helper, s, []);
       check(`${c.desc} → nativeWindow ${c.expect}`,
         r && r.complete === true && r.nativeWindow === c.expect && r.chain[0].pid === child.pid, JSON.stringify(r)?.slice(0, 300));
       s.destroy();
@@ -1530,12 +1385,10 @@ try {
 }
 console.log("# done");
 JS
-      node_checks pinwindow "$TMP/pinwindow.mjs" "$TMP" "$PDEV" "$PREPO" "$TPDEV" "$TPREPO" "${NDEV:--}" "$L/nprepo" \
-        "$L/elsewhere" "$L/other-build"
-    else
-      echo "# (no cc or codesign for the pin fixture: the end-to-end pin checks are skipped)"
-    fi
-  fi
+  LOCKET_HOME="$L/home" node_checks devwindow "$TMP/devwindow.mjs" "$TMP" "$DEV" "$exe" \
+    "$L/repo/.tmp-dist/electron-dev/build" "$L/elsewhere" "$L/other-build"
+else
+  not_ok "compile the dev window fixture"
 fi
 
 printf 'not json at all' >"$TMP/garbage.req"
@@ -1607,7 +1460,7 @@ if command -v swiftc >/dev/null && [ -d "$HERE/Sources" ]; then
   for f in "$HERE"/Sources/*.swift; do
     case "$(basename "$f")" in main.swift|SigningTeam.swift) ;; *) presentation_sources+=("$f");; esac
   done
-  printf '%s\n' 'enum SigningTeam { static let team: String? = nil; static let devWindowCDHash: String? = nil }' >"$TMP/presentation-team.swift"
+  printf '%s\n' 'enum SigningTeam { static let team: String? = nil }' >"$TMP/presentation-team.swift"
   if swiftc -Onone -swift-version 6 -target "$(uname -m)-apple-macos13.0" -module-cache-path "$TMP/presentation-cache" \
       "${presentation_sources[@]}" "$TMP/presentation-team.swift" "$HERE/tests/RunPresentationTest.swift" -o "$TMP/presentation-test" \
       && "$TMP/presentation-test" "$HERE/snapshots/approval-run.json"; then

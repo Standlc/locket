@@ -11,11 +11,8 @@ import Security
 /// - The release flavour (build.sh --release, `-D LS_RELEASE`: the helper scripts/build-app.mjs bundles) knows the
 ///   release layout only, so a copy of it placed in a `<x>/native/helper/bin/` is no installation; the dev flavour
 ///   (native/helper/bin) knows both.
-/// - TEAM is the Apple Team ID compiled in by build.sh (SigningTeam.swift); an ad hoc build has none, and then nothing
-///   that needs a code-signing requirement can pass, with one dev-only exception: the dev flavour without TEAM may
-///   carry the ad hoc dev app's CDHash (SigningTeam.devWindowCDHash, §8.2), which only the dev window candidate uses
-///   (WindowTrust.signature); the release flavour has no such path. A compiled value that is not 10 uppercase
-///   alphanumerics (TEAM) or 40 lowercase hex digits (the CDHash) counts as none (fail closed).
+/// - Release installs require the Apple Team ID compiled in by build.sh (SigningTeam.swift).
+///   Development installs use the checkout's Electron executable and build directory.
 /// - A running process is valid when, by its audit token or pid: it satisfies `anchor apple generic and certificate
 ///   leaf[subject.OU] = "TEAM" and identifier "ID"`, its signature has the hardened runtime (CS_RUNTIME), the kernel
 ///   still holds it valid (CS_VALID) and not debugged (CS_DEBUGGED), and its entitlements are exactly the allowed set of
@@ -62,14 +59,17 @@ enum Installation: Equatable {
     static func devAgentEntry(_ repo: String) -> String { repo + "/dist/agent/main.js" }
     static func devAgentSource(_ repo: String) -> String { repo + "/src/agent/main.ts" }
     static func devLoader(_ repo: String) -> String { repo + "/node_modules/tsx/dist/loader.mjs" }
+    #if !LS_RELEASE
     static func devAppExecutable(_ repo: String) -> String {
-        repo + "/.tmp-dist/electron-dev/Locket Dev.app/Contents/MacOS/Electron"
+        repo + "/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
     }
     static func devBuild(_ repo: String) -> String { repo + "/.tmp-dist/electron-dev/build" }
 
+    static let devAppIdentifier = "com.github.Electron"
+    #endif
+
     static let nodeIdentifier = "com.locket.node"
     static let appIdentifier = "com.locket.app"
-    static let devAppIdentifier = "com.locket.app.dev"
 }
 
 enum CodeSigning {
@@ -100,26 +100,10 @@ enum CodeSigning {
     static let appEntitlements: [String: Bool] = ["com.apple.security.cs.allow-jit": true]
 
     #if !LS_RELEASE
-    // MARK: the dev app's code-hash pin (dev flavour without TEAM only, §8.2)
-
-    /// The ad hoc dev app's CDHash compiled in by build.sh, when it is 40 lowercase hex digits; nil otherwise.
-    static var devWindowPin: String? { validCDHash(SigningTeam.devWindowCDHash) }
-
-    static func validCDHash(_ h: String?) -> String? {
-        guard let h, h.utf8.count == 40,
-              h.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
-        return h
-    }
-
     static func pinRequirementText(identifier: String, cdhash: String) -> String {
         "identifier \"\(identifier)\" and cdhash H\"\(cdhash)\""
     }
 
-    /// The ad hoc dev app's entitlements (packaging/entitlements/app-dev-adhoc.plist), exactly: under the hardened
-    /// runtime, an ad hoc Electron loads its own framework only without library validation (no Team ID to match).
-    static let devAdhocEntitlements: [String: Bool] = [
-        "com.apple.security.cs.allow-jit": true, "com.apple.security.cs.disable-library-validation": true,
-    ]
     #endif
     /// The bundled node's (packaging/entitlements/node.plist, node-x64.plist for x86_64), exactly.
     #if arch(x86_64)
