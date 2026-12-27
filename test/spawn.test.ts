@@ -117,6 +117,33 @@ describe('runWithSecrets: exit status', () => {
   })
 })
 
+describe('runWithSecrets: denied variables (§3) are never set', () => {
+  it('an injected entry with a denied name: refused before anything is printed or spawned; the buffers are zeroed', async () => {
+    const marker = path.join(tmp, 'ran')
+    const inj = [value('DB_URL', 'postgres://x'), value('NODE_OPTIONS', '--require /tmp/evil.js')]
+    const err = await failure(runWithSecrets(nodeCmd(`require('fs').writeFileSync(${JSON.stringify(marker)}, 'x')`), inj, opts()))
+    expect(err).toBeInstanceOf(SecretsError)
+    expect(err.code).toBe('invalid_name')
+    expect(err.message.split('\n')[0]).toBe('NODE_OPTIONS in api [dev] cannot be injected by locket run (nothing was run)')
+    expect(err.hints).toEqual(['locket mv NODE_OPTIONS NEW_NAME --env dev  # rename it', 'locket rm NODE_OPTIONS --env dev  # or remove it'])
+    expect(await exists(marker)).toBe(false)
+    expect(lines()).toEqual([])
+    expect(inj.every(i => isZeroed(i.value))).toBe(true)
+  })
+
+  it('a denied inject_as: refused the same way; an ordinary one (NODE_ENV) is set', async () => {
+    const marker = path.join(tmp, 'ran2')
+    const err = await failure(runWithSecrets(nodeCmd(`require('fs').writeFileSync(${JSON.stringify(marker)}, 'x')`), [],
+      opts({ environment: { name: 'dev', inject_as: 'BASH_ENV' } })))
+    expect(err.code).toBe('invalid_request')
+    expect(err.message.split('\n')[0]).toBe('environment dev of api sets BASH_ENV (inject_as), which locket run does not set (nothing was run)')
+    expect(await exists(marker)).toBe(false)
+    const out = path.join(tmp, 'env-node-env.json')
+    expect(await runWithSecrets(nodeCmd(DUMP_ENV, out), [], opts({ environment: { name: 'dev', inject_as: 'NODE_ENV' } }))).toBe(0)
+    expect((await readJson(out))['NODE_ENV']).toBe('dev')
+  })
+})
+
 describe('runWithSecrets: environment', () => {
   it('merges process.env < injected < inject_as < NESTED_MARKER', async () => {
     process.env['FROM_PARENT'] = 'parent'

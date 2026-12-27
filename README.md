@@ -273,6 +273,25 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 no project or environment selected, 4 wron
 way to approve (no terminal, no panel, SSH for a token), 6 `--strict` with a missing entry, 7 token unusable, 8 token
 does not cover the run, 130 cancelled. `run` otherwise mirrors the program's exit code.
 
+### Names Locket refuses
+
+Some variables control which code programs load or run, or which certificates they trust. Locket refuses them as
+secret names and as `--inject-as` variables. The list includes `PATH`, `HOME`, `XDG_CONFIG_HOME`, `NODE_OPTIONS`,
+`NODE_PATH`, `BASH_ENV`, `ZDOTDIR`, `PYTHONPATH`, `RUBYOPT`, `PERL5OPT`, `JAVA_TOOL_OPTIONS`, `LD_PRELOAD`, `PAGER`,
+`GIT_PAGER`, `GIT_EXTERNAL_DIFF`, every `DYLD_*` and `GIT_CONFIG*` variable, `GIT_SSH_COMMAND`, and the variables
+that choose trusted certificates, such as `NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`. npm reads its settings in any
+letter case, so Locket refuses these in any letter case too: `npm_config_script_shell`, `npm_config_node_options`,
+`npm_config_git` and `npm_config_node_gyp`, which choose programs or code that npm runs, and `npm_config_strict_ssl`,
+`npm_config_ca` and `npm_config_cafile`, which control how npm checks TLS certificates.
+`src/denied-names.ts` has the full list, with the reason for each name. Common settings such as `NODE_ENV`,
+`HTTPS_PROXY`, `EDITOR` and `LD_SDK_KEY` are allowed, although some of them can make a program run code. For
+example, git runs `EDITOR` as a command.
+
+`add`, `mv`, `cp`, `import` and the app refuse to create a secret with such a name. An import file that contains one
+is refused whole. A vault that already holds such a secret still opens. `locket run` refuses an environment that
+would inject one and says how to fix it: rename the secret with `locket mv` or remove it with `locket rm`. For an
+environment that injects such a variable, use `locket env add E --no-inject-as` or choose another variable.
+
 ## Over SSH
 
 Over SSH, `locket run` exits with code 5 if it needs fresh approval. Runs covered by a valid token or grant can proceed.
@@ -286,6 +305,8 @@ seconds after its last request while nothing is live. A tmux session last attach
 - **An approved program receives the actual values.** It can write them to files or send them over the network.
   Output masking replaces matching values of at least eight bytes and common encodings such as URL, base64,
   and JSON in the streams Locket masks. Other processes running as you may also read the program’s environment.
+- **Refused names are a guard, not a sandbox.** The list covers common runtimes and tools. A name that is not on
+  the list can still make a program run code. A program that receives a secret can still do anything with it.
 - **A token covers commands in one session.** Any process in that agent’s session that obtains the token can
   use it, including a subagent or a test script. Choose the names and duration with those commands in mind.
 - **Agent detection is a heuristic.** Locket looks for known executables and environment markers in the process

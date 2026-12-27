@@ -4,7 +4,8 @@
  *
  * - `add E`: env_add; in a repo without a project of its own the repo's project is created with it (create.project).
  *   On an existing E with `--inject-as`/`--no-inject-as`: env_update (v1's "add changes only the flags given");
- *   neither flag on an existing E → the agent's `exists`.
+ *   neither flag on an existing E → the agent's `exists`. A denied `--inject-as` variable (denied-names.ts, such as
+ *   PATH) is refused before any request, as the agent would.
  * - `rm E` with entries: on a TTY `PROJECT [E] has N secrets. Delete them too? [y/N]`; without a TTY `--yes` means yes,
  *   else the agent's `invalid_request`.
  * - `default` without an argument prints the default (stdout) from `list`; with one, env_default. Clearing a default
@@ -16,7 +17,7 @@ import { shellJoin } from '../../resolve.js'
 import { ui } from '../../ui.js'
 import { count } from '../format.js'
 import {
-  base, createdProjectLine, fetchList, placeText, printTable, projectArgs, resolveTarget, sctxOf, targetFields,
+  base, createdProjectLine, deniedNameError, fetchList, placeText, printTable, projectArgs, resolveTarget, sctxOf, targetFields,
 } from './shared.js'
 import { deleteEntriesAnswer } from './project.js'
 import { reportOutcome } from '../unlock.js'
@@ -52,6 +53,8 @@ export function register(program: Command, deps: CliDeps): void {
     .option('--no-inject-as', 'stop injecting the variable')
     .option(...PROJECT_OPTION)
     .action(async (name: string, opts: { injectAs?: string | false; project?: string }) => {
+      const denied = typeof opts.injectAs === 'string' ? deniedNameError(opts.injectAs, 'inject_as variable') : null
+      if (denied !== null) throw denied
       const ctx = await deps.cliContext()
       const list = await fetchList(deps, ctx)
       const t = resolveTarget(list, sctxOf(ctx.caller), opts.project, { create: true })

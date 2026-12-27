@@ -10,7 +10,9 @@
  *   (REPOSITORY)` after success. A missing
  *   environment: on a TTY `"E" doesn't exist in PROJECT yet. Create it? [y/N]` (y → `create.env`), else the
  *   `unknown_env` error (exit 2).
- * - `add` refuses an existing entry, `edit` a missing one, before the value is read.
+ * - `add` refuses an existing entry, `edit` a missing one, before the value is read. `add` and `mv` refuse a denied
+ *   variable name (denied-names.ts, such as PATH or NODE_OPTIONS) before anything else; `edit` and `rm` of an entry
+ *   that already has one still work.
  * - `rm`/`mv` without `--env` use the default environment and confirm on a TTY (`Remove NAME from PROJECT [ENV] (the
  *   default environment)? [y/N]`); without a TTY `rm` needs `--yes` and `mv` needs `--env` (`no_env`, exit 3).
  * - `get --copy` over SSH fails before any request; the value comes back and clipboard.ts writes it (the window's
@@ -27,7 +29,7 @@ import { table, truncate } from '../format.js'
 import { ui } from '../../ui.js'
 import type { Target } from './shared.js'
 import {
-  base, chooseEnv, createdProjectLine, entryIn, fetchList, invalidNameError, isValidName, noEntryError,
+  base, chooseEnv, createdProjectLine, deniedNameError, entryIn, fetchList, invalidNameError, isValidName, noEntryError,
   placeText, projectArgs, resolveTarget, sctxOf, repositoryText, targetFields, usage,
 } from './shared.js'
 import { reportOutcome } from '../unlock.js'
@@ -68,6 +70,8 @@ async function setValue(deps: CliDeps, cmd: Command, verb: 'add' | 'edit', name:
   rejectPositionalValue(cmd, verb, name, opts.env)
   if (!isValidName(name)) throw invalidNameError(name)
   const replace = verb === 'edit'
+  const denied = replace ? null : deniedNameError(name)   // `edit` of an entry that already has such a name works
+  if (denied !== null) throw denied
   const ctx = await deps.cliContext()
   const list = await fetchList(deps, ctx)
   const t = resolveTarget(list, sctxOf(ctx.caller), opts.project, { create: !replace })
@@ -244,6 +248,8 @@ export function register(program: Command, deps: CliDeps): void {
     .option('--project <name>', 'project (default: the one this directory belongs to)')
     .action(async (from: string, to: string, opts: { env?: string; project?: string }) => {
       if (!isValidName(to)) throw invalidNameError(to)
+      const denied = deniedNameError(to)
+      if (denied !== null) throw denied
       const ctx = await deps.cliContext()
       const list = await fetchList(deps, ctx)
       const t = resolveTarget(list, sctxOf(ctx.caller), opts.project)

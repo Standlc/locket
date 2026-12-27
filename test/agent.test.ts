@@ -17,11 +17,12 @@ import type { AgentHandle } from '../src/agent/server.js'
 import { readAudit } from '../src/agent/audit.js'
 import { pathsFor } from '../src/paths.js'
 import { detectRepo } from '../src/repo.js'
-import { SCRYPT_TEST } from '../src/crypto/index.js'
+import { SCRYPT_TEST, computeMac, deriveSubkeys, zero } from '../src/crypto/index.js'
 import type { Request, Response } from '../src/protocol.js'
 import { IDENTIFIED_REQUESTS } from '../src/protocol.js'
 import type { VaultFile } from '../src/types.js'
 import { DEFAULT_SETTINGS, exitCodeFor } from '../src/types.js'
+import { Vault } from '../src/vault/index.js'
 import {
   IDENTITY, PW, REPO_API, REPO_NEW, RULE_GLOBAL, RULE_API, SENSITIVE, T0, V, VALUES, WRITTEN,
   WRONG_PW, assertNoLeaks, b64, buildWorld, callerFor, cleanup, expectError, expectType, harness, homeWith, human,
@@ -558,6 +559,116 @@ describe('combined entry edits', () => {
     expect(JSON.stringify(response)).not.toContain(b64(WRITTEN.NEW_VALUE))
     const read = expectType(await h.core.handle({ ...rq('get', { name: 'MOVED_DB', env: 'prod', purpose: 'reveal' }, human()), auth: { passphrase: PW } }), 'value')
     expect(unb64(read.value)).toBe(WRITTEN.NEW_VALUE)
+  })
+})
+
+describe('denied variable names (§3): the agent refuses to create them and never hands them to a run', () => {
+  const RULE = 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust'
+  let legacy: World
+  let legacyDir: string
+
+  /** The world as a vault written before the list existed: api [prod] API_KEY is now PATH, api [dev] injects BASH_ENV. */
+  beforeAll(async () => {
+    legacyDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ls-legacy-'))
+    legacy = await buildWorld(legacyDir)
+    const f = JSON.parse(await fs.readFile(legacy.file, 'utf8')) as VaultFile
+    const key = (await new Vault(f, { now: () => T0 }).tryPassphrase(Buffer.from(PW)))!
+    const p = f.projects.find(x => x.name === 'api')!
+    p.entries.find(e => e.env === 'prod' && e.name === 'API_KEY')!.name = 'PATH'
+    p.environments.find(e => e.name === 'dev')!.inject_as = 'BASH_ENV'
+    const { mac: _m, ...body } = f
+    f.mac = computeMac(deriveSubkeys(key, f.id).mac, body)
+    zero(key)
+    await fs.writeFile(legacy.file, JSON.stringify(f, null, 2) + '\n')
+  })
+  afterAll(async () => {
+    await fs.rm(legacyDir, { recursive: true, force: true })
+  })
+
+  it('creating one: set (add), import, rename, update_entry and env inject_as are refused before the passphrase is checked', async () => {
+    const h = await harness(world)
+    const before = await fs.readFile(pathsFor(h.home).vault, 'utf8')
+    const wrong = { auth: { passphrase: WRONG_PW } }
+    expectError(await h.core.handle(rq('set', { name: 'NODE_OPTIONS', value: b64('--require ./x.js'), ...wrong }, human())), 'invalid_name',
+      `NODE_OPTIONS cannot be a secret name: Node loads code from its --require and --import options\n${RULE}`)
+    expectError(await h.core.handle(rq('set', { name: 'DYLD_INSERT_LIBRARIES', value: b64('x'), env: 'prod', create: { env: true } }, inNewRepo('human'))), 'invalid_name')
+    expectError(await h.core.handle(rq('import', {
+      entries: [{ name: 'OK_KEY', value: b64('x') }, { name: 'PATH', value: b64('/tmp/evil') }, { name: 'GIT_CONFIG_COUNT', value: b64('1') }], ...wrong,
+    }, human())), 'invalid_name',
+      `PATH, GIT_CONFIG_COUNT cannot be secret names (nothing was imported)\nPATH: it chooses which programs run\n`
+      + `GIT_CONFIG_COUNT: git reads configuration from it, and configuration can make git run programs\n${RULE}`)
+    expectError(await h.core.handle(rq('rename', { from: 'DB_URL', to: 'LD_PRELOAD', ...wrong }, human())), 'invalid_name',
+      `LD_PRELOAD cannot be a secret name: the Linux loader loads the libraries it names into every program\n${RULE}`)
+    expectError(await h.core.handle(rq('update_entry', { name: 'DB_URL', toName: 'GIT_SSH_COMMAND', ...wrong }, human())), 'invalid_name')
+    expectError(await h.core.handle(rq('env_add', { name: 'qa', inject_as: 'PATH', ...wrong }, human())), 'invalid_request',
+      `PATH cannot be an inject_as variable: it chooses which programs run\n${RULE}`)
+    expectError(await h.core.handle(rq('env_update', { name: 'staging', inject_as: 'NODE_OPTIONS', ...wrong }, human())), 'invalid_request')
+    // The names added after review: home and configuration directories, pagers, git's external diff, and npm's
+    // script_shell / node_options settings in any letter case (as npm reads them).
+    expectError(await h.core.handle(rq('set', { name: 'npm_config_script_shell', value: b64('/tmp/x.sh'), ...wrong }, human())), 'invalid_name',
+      `npm_config_script_shell cannot be a secret name: npm reads it in any letter case and runs package scripts with the program it names\n${RULE}`)
+    expectError(await h.core.handle(rq('rename', { from: 'DB_URL', to: 'Npm_Config_Node_Options', ...wrong }, human())), 'invalid_name')
+    // npm's git and node_gyp programs and its TLS trust settings, also in any letter case.
+    expectError(await h.core.handle(rq('set', { name: 'NPM_CONFIG_GIT', value: b64('/tmp/x.sh'), ...wrong }, human())), 'invalid_name',
+      `NPM_CONFIG_GIT cannot be a secret name: npm reads it in any letter case and runs the program it names for git commands\n${RULE}`)
+    expectError(await h.core.handle(rq('import', { entries: [{ name: 'npm_config_node_gyp', value: b64('x') }, { name: 'npm_config_cafile', value: b64('x') }], ...wrong }, human())), 'invalid_name',
+      /^npm_config_node_gyp, npm_config_cafile cannot be secret names/)
+    expectError(await h.core.handle(rq('env_add', { name: 'qa', inject_as: 'npm_config_strict_ssl', ...wrong }, human())), 'invalid_request',
+      `npm_config_strict_ssl cannot be an inject_as variable: npm reads it in any letter case and stops checking TLS certificates when it is false\n${RULE}`)
+    expectError(await h.core.handle(rq('update_entry', { name: 'DB_URL', toName: 'NPM_CONFIG_CA', ...wrong }, human())), 'invalid_name')
+    expectError(await h.core.handle(rq('import', { entries: [{ name: 'PAGER', value: b64('x') }, { name: 'GIT_EXTERNAL_DIFF', value: b64('x') }], ...wrong }, human())), 'invalid_name',
+      /^PAGER, GIT_EXTERNAL_DIFF cannot be secret names/)
+    expectError(await h.core.handle(rq('env_add', { name: 'qa', inject_as: 'HOME', ...wrong }, human())), 'invalid_request',
+      `HOME cannot be an inject_as variable: zsh runs the .zshenv file there, and git reads the .gitconfig file there, which can make git run programs\n${RULE}`)
+    expectError(await h.core.handle(rq('env_update', { name: 'staging', inject_as: 'XDG_CONFIG_HOME', ...wrong }, human())), 'invalid_request')
+    expect(await fs.readFile(pathsFor(h.home).vault, 'utf8')).toBe(before)
+    expect(h.audits.every(a => a.outcome === 'error')).toBe(true)
+    // NODE_ENV is ordinary: asked for like any other name.
+    expectType(await h.core.handle(rq('set', { name: 'NODE_ENV', value: b64('production') }, human())), 'needs_unlock')
+    expectType(await h.core.handle(rq('env_update', { name: 'staging', inject_as: 'NODE_ENV' }, human())), 'needs_unlock')
+  })
+
+  it('an older vault opens; a run that would inject a denied entry is refused whole, before any approval, with the fix', async () => {
+    const h = await harness(legacy, { helper: true, mode: 'approve' })
+    const l = expectType(await h.core.handle(rq('list', {}, human())), 'list')
+    expect(l.projects.find(p => p.name === 'api')!.entries.some(e => e.env === 'prod' && e.name === 'PATH')).toBe(true)
+    // No auth: had validation let it through, the fake helper would show (and approve) a panel.
+    const e = expectError(await h.core.handle(run({ env: 'prod' })), 'invalid_name',
+      `PATH in api [prod] cannot be injected by locket run (nothing was run)\nPATH: it chooses which programs run\n${RULE}`)
+    expect(e.hints).toEqual(['locket mv PATH NEW_NAME --env prod  # rename it', 'locket rm PATH --env prod  # or remove it'])
+    expect(exitCodeFor('invalid_name')).toBe(2)
+    expect(await fs.readFile(h.helperLog, 'utf8').catch(() => '')).not.toContain('se-agree')   // no panel was shown
+    expect(h.core.grantCount).toBe(0)
+    // --only without it runs; so does --only naming another entry of an environment without a denied inject_as.
+    const ok = expectType(await h.core.handle(run({ env: 'prod', only: ['DB_URL'], auth: { passphrase: PW } })), 'run')
+    expect(ok.values.map(v => v.name)).toEqual(['DB_URL'])
+    // An environment that injects a denied variable: refused even for one ordinary entry.
+    const ia = expectError(await h.core.handle(run({ env: 'dev', auth: { passphrase: PW } })), 'invalid_request',
+      `environment dev of api sets BASH_ENV (inject_as), which locket run does not set (nothing was run)\nBASH_ENV: bash runs the file it names before every script\n${RULE}`)
+    expect(ia.hints).toEqual(['locket env add dev --inject-as APP_ENV  # another variable', 'locket env add dev --no-inject-as'])
+    expect(h.audits.filter(a => a.op === 'run').map(a => a.outcome)).toEqual(['error', 'prompt', 'error'])
+  })
+
+  it('a token run is refused the same way, without a prompt', async () => {
+    const h = await harness(legacy, { helper: true })
+    const token = await makeToken(h, 'claude', { env: 'dev', names: ['DB_URL'] })
+    expectError(await h.core.handle(rq('run', { env: 'dev', token }, callerFor('claude'))), 'invalid_request', /sets BASH_ENV \(inject_as\)/)
+  })
+
+  it('such an entry can still be fixed: edited in place, renamed away, removed; it cannot be moved or copied as is', async () => {
+    const h = await harness(legacy)
+    const auth = { auth: { passphrase: PW } }
+    expectType(await h.core.handle(rq('update_entry', { name: 'PATH', env: 'prod', notes: 'rename me', ...auth }, human())), 'project')
+    expectType(await h.core.handle(rq('set', { name: 'PATH', env: 'prod', value: b64(WRITTEN.EDIT_VALUE), replace: true, ...auth }, human())), 'project')
+    expectError(await h.core.handle(rq('update_entry', { name: 'PATH', env: 'prod', toEnv: 'staging', ...auth }, human())), 'invalid_name')
+    expectError(await h.core.handle(rq('copy_value', { name: 'PATH', from: 'prod', to: 'staging', ...auth }, human())), 'invalid_name')
+    const mv = expectType(await h.core.handle(rq('rename', { from: 'PATH', to: 'OLD_PATH', env: 'prod', ...auth }, human())), 'project')
+    expect(mv.project.entries.find(x => x.env === 'prod' && x.name === 'OLD_PATH')?.id).toBe(legacy.entryIds['api/prod/API_KEY'])
+    expectType(await h.core.handle(rq('remove', { name: 'OLD_PATH', env: 'prod', ...auth }, human())), 'project')
+    expectType(await h.core.handle(rq('env_update', { name: 'dev', inject_as: null, ...auth }, human())), 'project')
+    const r = expectType(await h.core.handle(run({ env: 'dev', ...auth })), 'run')
+    expect(r.environment.inject_as).toBeUndefined()
+    expectType(await h.core.handle(run({ env: 'prod', ...auth })), 'run')
   })
 })
 

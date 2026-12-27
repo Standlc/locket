@@ -21,6 +21,7 @@ import type { ScopeContext } from '../../scopes.js'
 import { displayPath } from '../../scopes.js'
 import type { CallerContext, ProjectRef, ScopeRule } from '../../types.js'
 import { NAME_RE, RESERVED_NAME_PREFIX, SEEDED_ENVIRONMENTS, SecretsError } from '../../types.js'
+import { deniedEnvName, deniedNameMessage } from '../../denied-names.js'
 import { ui } from '../../ui.js'
 import { table } from '../format.js'
 
@@ -57,6 +58,16 @@ export function invalidNameError(name: string): SecretsError {
     'invalid_name',
     `invalid secret name ${JSON.stringify(name)}\nnames match [A-Za-z_][A-Za-z0-9_]* and may not start with ${RESERVED_NAME_PREFIX}`,
   )
+}
+
+/**
+ * A name the agent refuses to create an entry under, or to set as inject_as (denied-names.ts), checked here before a
+ * value is read or a panel shown: the agent's own error, or null when the name is allowed. The agent still decides.
+ */
+export function deniedNameError(name: string, what: 'secret name' | 'inject_as variable' = 'secret name'): SecretsError | null {
+  const why = deniedEnvName(name)
+  if (why === null) return null
+  return new SecretsError(what === 'secret name' ? 'invalid_name' : 'invalid_request', deniedNameMessage(name, why, what))
 }
 
 /** `[staging]` with the environment in colour. */

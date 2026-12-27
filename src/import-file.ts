@@ -1,6 +1,11 @@
-/** Browser-safe import parsing shared by the CLI and the native app's file preview. */
+/**
+ * Browser-safe import parsing shared by the CLI and the native app's file preview. A file is refused whole when a
+ * line's name is invalid (its text is not shown: it may be part of a value) or denied (denied-names.ts, such as PATH or
+ * NODE_OPTIONS; the name is shown, it is one of that fixed list): nothing is skipped silently.
+ */
 import { parseDotenvLines, type DotenvEntry, type DotenvLine } from './dotenv.js'
 import { NAME_RE, RESERVED_NAME_PREFIX, SecretsError } from './types.js'
+import { DENIED_NAME_RULE, deniedEnvName } from './denied-names.js'
 
 /** Match the native import file picker and import_values bridge limits. */
 export const MAX_IMPORT_FILE_BYTES = 1024 * 1024
@@ -17,6 +22,17 @@ function validatedEntries(parsed: DotenvLine[], what: string): DotenvEntry[] {
       'invalid_name',
       `invalid secret name${bad.length > 1 ? 's on lines' : ' on line'} ${shown} (nothing was imported)\n`
         + `names match [A-Za-z_][A-Za-z0-9_]* and may not start with ${RESERVED_NAME_PREFIX}; the text is not shown, it may be part of a value`,
+    )
+  }
+  const denied = parsed.filter(e => deniedEnvName(e.name) !== null)
+  if (denied.length > 0) {
+    const names = [...new Set(denied.map(e => e.name))]
+    const lines = [...new Set(denied.map(e => e.line))]
+    const shown = lines.length > 10 ? `${lines.slice(0, 10).join(', ')}, …` : lines.join(', ')
+    throw new SecretsError(
+      'invalid_name',
+      `${names.join(', ')} on line${lines.length > 1 ? 's' : ''} ${shown} cannot be imported (nothing was imported)\n`
+        + `${names.map(n => `${n}: ${deniedEnvName(n)}`).join('\n')}\n${DENIED_NAME_RULE}; remove ${lines.length > 1 ? 'those lines' : 'that line'} or rename the variable`,
     )
   }
   return parsed.map(e => ({ name: e.name, value: e.value }))

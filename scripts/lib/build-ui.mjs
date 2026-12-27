@@ -34,7 +34,7 @@ function checkHtml(html, script, name) {
 
 /** Nothing Node-only may be bundled into a page: only the UI (and the sheets), contract files and node_modules. */
 function checkInputs(metafile, extraRoots) {
-  const shared = new Set(['types.ts', 'protocol.ts', 'dotenv.ts', 'import-file.ts'].map(name => path.join(ROOT, 'src', name)))
+  const shared = new Set(['types.ts', 'protocol.ts', 'dotenv.ts', 'import-file.ts', 'denied-names.ts'].map(name => path.join(ROOT, 'src', name)))
   shared.add(path.join(ROOT, 'src', 'app', 'contracts.ts'))
   const roots = [UI, ...extraRoots, path.join(ROOT, 'node_modules')]
   for (const input of Object.keys(metafile.inputs)) {

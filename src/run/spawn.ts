@@ -35,6 +35,9 @@
  *   not reach the auto-started agent, pbcopy, the clipboard clearer or `ps`; nor does any NODE_* variable.
  * - The packaged launcher moves NODE_*, OPENSSL_*, DYLD_* and ICU_DATA into LOCKET_CHILD_<name>.
  *   takeLauncherEnv removes those from the CLI environment and restores them only for the user's command.
+ * - Never sets a denied variable (denied-names.ts): an injected entry or an inject_as with such a name (an agent of an
+ *   older version could return one) → SecretsError before anything is printed or spawned; the agent refuses such a run
+ *   itself before asking for approval.
  * - Zero every injected Buffer right after spawn returns.
  * - Output (stderr, unless quiet), before spawning. This is the only place missing-entry warnings are printed (the
  *   unlock header in cli/unlock.ts does not repeat them), so `run -q` suppresses them here:
@@ -51,6 +54,7 @@ import tty from 'node:tty'
 import type { ProjectLabel } from '../protocol.js'
 import type { Environment, InjectedValue, MissingEntry } from '../types.js'
 import { MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, NESTED_MARKER, SecretsError, TOKEN_ENV } from '../types.js'
+import { DENIED_NAME_RULE, deniedEnvName } from '../denied-names.js'
 import { ui } from '../ui.js'
 import { shellJoin } from '../resolve.js'
 import { Masker, maskPatterns } from './mask.js'
@@ -381,6 +385,26 @@ function spawnAndWait(
   })
 }
 
+/** The CLI's own guard (module header): never set a denied variable, whatever the agent returned. */
+function refuseDeniedVariables(injected: InjectedValue[], opts: RunOptions): void {
+  const names = injected.map(i => i.name).filter(n => deniedEnvName(n) !== null)
+  if (names.length > 0) {
+    throw new SecretsError(
+      'invalid_name',
+      `${names.join(', ')} in ${opts.project.name} [${opts.env}] cannot be injected by locket run (nothing was run)\n${DENIED_NAME_RULE}`,
+      [`locket mv ${shellJoin([names[0]!])} NEW_NAME --env ${opts.env}  # rename it`, `locket rm ${shellJoin([names[0]!])} --env ${opts.env}  # or remove it`],
+    )
+  }
+  const injectAs = opts.environment.inject_as
+  if (injectAs !== undefined && injectAs !== '' && deniedEnvName(injectAs) !== null) {
+    throw new SecretsError(
+      'invalid_request',
+      `environment ${opts.env} of ${opts.project.name} sets ${injectAs} (inject_as), which locket run does not set (nothing was run)\n${DENIED_NAME_RULE}`,
+      [`locket env add ${opts.env} --no-inject-as`],
+    )
+  }
+}
+
 /**
  * process.env without TOKEN_ENV (a token presented to `locket run` never reaches the child), with the NODE_*
  * variables the launcher handed over (takeLauncherEnv) back under their own names.
@@ -396,6 +420,7 @@ export async function runWithSecrets(command: string[], injected: InjectedValue[
 
   try {
     if (command.length === 0) throw noCommand()
+    refuseDeniedVariables(injected, opts)
 
     const isatty = opts.stdio?.isatty ?? ((fd: 1 | 2) => tty.isatty(fd))
     const mask = opts.mask !== false

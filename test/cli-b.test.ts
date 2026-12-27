@@ -154,6 +154,12 @@ describe('env', () => {
     expect(await g.run(['env', 'add', 'staging', '--no-inject-as'])).toBe(0)
     expect(g.requests[1]).toMatchObject({ type: 'env_update', name: 'staging', inject_as: null })
     resetOutput()
+    // A denied variable is refused before any request (the agent would refuse it too).
+    const d = fake({ respond: () => projectResponse(API, IN_API) })
+    expect(await d.run(['env', 'add', 'staging', '--inject-as', 'PATH'])).toBe(2)
+    expect(stderr().split('\n')[0]).toBe('error: PATH cannot be an inject_as variable: it chooses which programs run')
+    expect(d.requests).toEqual([])
+    resetOutput()
     const h = fake({ respond: () => ({ type: 'error', code: 'exists', message: 'environment staging already exists in api' }) })
     expect(await h.run(['env', 'add', 'staging'])).toBe(1)
     expect(h.requests[1]).toMatchObject({ type: 'env_add', name: 'staging' })

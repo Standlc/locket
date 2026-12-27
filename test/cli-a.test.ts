@@ -443,6 +443,36 @@ describe('add / edit', () => {
     expect(stderr().split('\n')[0]).toBe('error: invalid secret name "bad-name"')
   })
 
+  it('add and mv refuse a denied variable name before reading a value or sending anything; edit of one still works', async () => {
+    const f = fake({ stdin: '--require ./evil.js' })
+    expect(await f.run(['add', 'NODE_OPTIONS', '--env', 'prod'])).toBe(2)
+    expect(stderr()).toBe(errorText('NODE_OPTIONS cannot be a secret name: Node loads code from its --require and --import options\n'
+      + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust'))
+    expect(f.requests).toEqual([])
+    expect(f.prompts).toEqual([])
+    resetOutput()
+    const g = fake()
+    expect(await g.run(['mv', 'DB_URL', 'PATH', '--env', 'prod'])).toBe(2)
+    expect(stderr().split('\n')[0]).toBe('error: PATH cannot be a secret name: it chooses which programs run')
+    expect(g.requests).toEqual([])
+    resetOutput()
+    // npm reads its settings in any letter case, so every case of npm_config_node_options is refused.
+    const n = fake({ stdin: '--require ./evil.js' })
+    expect(await n.run(['add', 'Npm_Config_Node_Options', '--env', 'prod'])).toBe(2)
+    expect(stderr().split('\n')[0]).toBe('error: Npm_Config_Node_Options cannot be a secret name: npm reads it in any letter case and passes it to package scripts as NODE_OPTIONS, which can load code')
+    expect(n.requests).toEqual([])
+    expect(n.prompts).toEqual([])
+    resetOutput()
+    // An entry that already has such a name (an older vault) can still be edited: the agent decides.
+    const h = fake({ stdin: 'value', respond: () => projectResponse(API, IN_API) })
+    await h.run(['edit', 'PATH', '--env', 'prod'])
+    expect(stderr()).not.toContain('cannot be a secret name')
+    resetOutput()
+    const ok = fake({ stdin: 'production', respond: () => projectResponse(API, IN_API) })
+    expect(await ok.run(['add', 'NODE_ENV', '--env', 'prod'])).toBe(0)
+    expect(ok.requests.at(-1)).toMatchObject({ type: 'set', name: 'NODE_ENV', replace: false })
+  })
+
   it.each(['add', 'edit'])('%s rejects the removed --file option before reading or requesting anything', async verb => {
     const f = fake()
     expect(await f.run([verb, 'SA', '--env', 'prod', '--file', './sa.json'])).toBe(2)
