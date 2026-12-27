@@ -349,6 +349,19 @@ describe('the header (§13 step 3)', () => {
     ])
   })
 
+  it('what the caller chose (its command, the agent name, the reason) shows as text, never as terminal controls', () => {
+    const rlo = String.fromCodePoint(0x202e)
+    const hostile: Request = { type: 'run', v: PROTOCOL_VERSION, caller: { ...caller, command: ['npm', `test\x1b[1A\x1b[2K${rlo}`] } }
+    const lines = unlockHeader(need({ agent: `claude\x1b[8m${rlo} (4242)`, verified: true, whyUnverified: undefined, detail: 'line one\nline\x07two' }), hostile)
+    expect(lines.map(plain)).toEqual([
+      `locket: npm 'test�[1A�[2K�' needs 2 secrets from api [staging]`,
+      'line one↵line�two',
+      'requested by an AI agent: claude�[8m� (4242); this approval covers this request only',
+    ])
+    expect(unlockHeader(need({ whyUnverified: `odd\x1b[2J${rlo}` }), runReq).map(plain)[1]).toBe('this approval covers this request only: odd�[2J�')
+    for (const l of lines.map(plain)) expect(l).not.toMatch(/[\x00-\x1f\x7f-\x9f]/)
+  })
+
   it('verified: false says why', () => {
     expect(unlockHeader(need({ whyUnverified: 'the native helper could not read the calling process' }), runReq).map(plain)[1])
       .toBe('this approval covers this request only: the native helper could not read the calling process')

@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { run, splitRunArgv } from '../src/cli/main.js'
-import { clock, count, table, truncate, when } from '../src/cli/format.js'
+import { clock, count, displaySafe, table, truncate, when } from '../src/cli/format.js'
 import { COMMAND_SUMMARY, HELP_FIRST_LINE, NO_GUI_MESSAGE, SSH_LINE } from '../src/cli/commands/window.js'
 import { parseDuration, tokenLines } from '../src/cli/commands/request.js'
 import { TOKEN_NEEDS_UNLOCK } from '../src/cli/unlock.js'
@@ -65,6 +65,27 @@ describe('format', () => {
     expect(count(2, 'entry', 'entries')).toBe('2 entries')
     expect(truncate('abcdef', 4)).toBe('abc…')
     expect(truncate('abc', 4)).toBe('abc')
+  })
+  it('displaySafe: ↵ for a line break, a space for a tab, � for every other control, format or separator character', () => {
+    const cp = (...codes: number[]): string => String.fromCodePoint(...codes)
+    expect(displaySafe('a\nb\r\nc\td')).toBe('a↵b↵↵c d')
+    expect(displaySafe('\x1b[2J\x1b]0;t\x07')).toBe('�[2J�]0;t�')
+    for (const c of [0x00, 0x08, 0x0b, 0x1b, 0x7f, 0x80, 0x85, 0x9b, 0x9f]) expect(displaySafe(cp(c))).toBe('�')
+    const invisible = [0x00ad, 0x061c, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d,
+      0x202e, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff, 0xfff9, 0xd800]
+    for (const c of invisible) expect(displaySafe(`x${cp(c)}y`)).toBe('x�y')
+    // Printable text, including other scripts, emoji and the arrows of a chain, is unchanged.
+    for (const s of ['locket ← zsh ← iTerm2', 'café 名前 🎉 ↵', 'github.com/acme/api', '']) expect(displaySafe(s)).toBe(s)
+    // Format characters that only shape text are replaced too (documented side effect): the joiner in an emoji
+    // sequence, the non-joiner in a Persian word, a soft hyphen.
+    expect(displaySafe(cp(0x1f469, 0x200d, 0x1f4bb))).toBe(cp(0x1f469) + '�' + cp(0x1f4bb))
+    expect(displaySafe(`می${cp(0x200c)}خواهم`)).toBe('می�خواهم')
+    expect(displaySafe(`co${cp(0x00ad)}operate`)).toBe('co�operate')
+    // One code point in, one out: widths and truncate stay what they were.
+    const hostile = `ab\x1bc${cp(0x202e)}de\nf`
+    expect(Array.from(displaySafe(hostile))).toHaveLength(Array.from(hostile).length)
+    expect(truncate(displaySafe(hostile), 5)).toBe('ab�c…')
+    expect(table([[displaySafe('a\x1bb'), 'x'], ['abc', 'y']])).toBe('a�b  x\nabc  y')
   })
 })
 
