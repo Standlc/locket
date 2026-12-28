@@ -2,9 +2,13 @@
  * The home the app serves (0.4 HomePaths in Options.swift) and Electron's userData inside it (docs/electron-app.md
  * §7.2). No `electron` import: unit-tested under vitest.
  *
- * - The default home is `~/Library/Application Support/locket`, `~` being $HOME when it is absolute, else the
- *   user's home directory (as Node's os.homedir() and the CLI read it). LOCKET_HOME is not consulted: the app
- *   takes its home from --home only.
+ * - The default home is `~/Library/Application Support/locket`. Without --home (a Finder or Dock launch, a Squirrel
+ *   relaunch), the app opens it with `~` the user's home directory from the user database (accountDefaultHome),
+ *   never $HOME: `open --env HOME=/tmp/x -a Locket` must not move the app to another vault. LOCKET_HOME is not
+ *   consulted: the app takes any other home from --home only (the CLI passes it, from LOCKET_HOME or $HOME).
+ * - shownVault: the account's default home (by real path) is not named on screen; any other home is, by its real path
+ *   (contracts.ts shownText), in the window title, a badge in the window and the unlock and setup screens
+ *   and sheets (main.ts passes it on).
  * - isDefaultHome compares canonical paths (0.4 compared realpath(3) results): realpath(3) of the path as given, which
  *   gives the on-disk case (Node's JS realpath keeps the typed case) and resolves a link before the `..` after it, as
  *   the kernel does; for a path that does not exist yet, realpath(3) of its nearest existing prefix (the path as given,
@@ -24,6 +28,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { defaultVaultHome } from '../../paths.js'
+import { shownText } from '../contracts.js'
 
 export class HomeError extends Error {}
 
@@ -35,17 +40,37 @@ function userHome(): string {
   return env.startsWith('/') ? env : os.userInfo().homedir
 }
 
+/** The default home under $HOME when it is absolute (as the CLI's paths.ts homeDir finds it); isDefaultHome counts it. */
 export function defaultHome(): string {
   return defaultVaultHome(userHome())
 }
 
-/** Squirrel relaunches without --home. Only the vault opened by a normal Finder launch owns updates. */
-export function isUpdateHome(preparedHome: string): boolean {
+/** The default home under the user database's home directory: what the app opens without --home. Throws without one. */
+export function accountDefaultHome(): string {
+  return defaultVaultHome(os.userInfo().homedir)
+}
+
+/** The prepared (real) home is the account's default home: the vault a normal Finder launch opens. */
+export function isAccountDefaultHome(preparedHome: string): boolean {
   try {
-    return fs.realpathSync.native(defaultVaultHome(os.userInfo().homedir)) === preparedHome
+    return fs.realpathSync.native(accountDefaultHome()) === preparedHome
   } catch {
     return false
   }
+}
+
+/** Squirrel relaunches without --home. Only the vault opened by a normal Finder launch owns updates. */
+export function isUpdateHome(preparedHome: string): boolean {
+  return isAccountDefaultHome(preparedHome)
+}
+
+/**
+ * What the window names of the vault it serves: null for the account's default home, else the real path as
+ * contracts.ts shownText shows it, so the path cannot hide or reorder characters. Two separate paths can still look
+ * alike (look-alike letters, combining marks), but every vault other than the default one is named as separate.
+ */
+export function shownVault(preparedHome: string): string | null {
+  return isAccountDefaultHome(preparedHome) ? null : shownText(preparedHome)
 }
 
 /** The kernel's limit on links followed in one lookup (MAXSYMLINKS). */

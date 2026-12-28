@@ -9,8 +9,10 @@
  * - One JSON line each way per connection: at most 64 KiB in, 5 s to send it, then one reply line and the end.
  * - WindowShow v1 (`{v: 1, type: 'show', selection, agentCommand}`, validated as Host.swift does) saves the agent
  *   command (the store keeps it in development only), hands the selection to the bridge and brings the window forward
- *   → `{type: 'ok', pid}`. Anything else → `{type: 'error', message}`. Test hooks never go through the socket
- *   (test-hooks.ts).
+ *   → `{type: 'ok', pid}`. The sender is not identified, so any process of this user can choose the selection: a
+ *   `create` selection is only a draft, which shows its name and repository scope until the user saves it
+ *   (ProjectPane.tsx). One for another scope closes the draft's open form (App.tsx nextDraft). Anything else →
+ *   `{type: 'error', message}`. Test hooks never go through the socket (test-hooks.ts).
  * - close() unlinks the socket only while it is still the one this process bound.
  */
 import fs from 'node:fs'

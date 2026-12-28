@@ -446,7 +446,7 @@ export interface ImportEntry { name: string; value: string }
 
 /** UI → native, through the script message handler with reply named `locket` (WKScriptMessageHandlerWithReply). */
 export type BridgeCall =
-  | { call: 'ready' }                                                   // reply: selection
+  | { call: 'ready' }                                                   // reply: selection, and vault when not the default
   /** Install the staged release offered by the host and restart the app. */
   | { call: 'install_update'; version: string }
   /** Native app authentication/status. No passphrase or reusable credential crosses this bridge. */
@@ -491,7 +491,8 @@ export type BridgeCall =
   | { call: 'remember_selection'; projectId: string | null }
 
 export type BridgeReply =
-  | { ok: true; response?: WindowResponse; selection?: WindowSelection; clearsInSeconds?: number; session?: WindowSessionState; importFile?: ImportFile; editValue?: string; revealedValue?: string; hidesInSeconds?: number }
+  /** `vault` (the `ready` reply only): the vault's path when it is not the account's default one; the page shows it. */
+  | { ok: true; response?: WindowResponse; selection?: WindowSelection; vault?: string; clearsInSeconds?: number; session?: WindowSessionState; importFile?: ImportFile; editValue?: string; revealedValue?: string; hidesInSeconds?: number }
   | { ok: false; error: { code: ErrorCode; message: string; hints: string[] } }
   | { ok: false; cancelled: true }
 

@@ -93,6 +93,13 @@ their saved contents are preserved. Commands receive the contents directly, inst
 
     $ cd ~/src/web && locket          # opens the window on a draft: Create project "web" (github.com/acme/web)
 
+A draft shows the repository or folder it will be tied to, beside its name and in its Add secret and Add an
+environment forms. Check it before you create the project. Control and format characters, line and paragraph
+separators, and blank Hangul fillers in it show as �. If `locket` suggests a draft for another repository or folder
+(another scope), the new draft replaces the old one. A suggestion for the same repository or folder keeps the draft as
+you left it. While one of these forms is open, the window shows what `locket` asks for only after you close the form,
+so the form keeps what you typed.
+
 Unlock the app, choose a project, and select its environment tab. To create an environment, click
 **+ Environment**, enter its name, and click **Add**. Choose **Add secret**, enter a name and value,
 and click **Save secret**. Each row shows the date the entry was last updated, or its creation date
@@ -408,6 +415,10 @@ name, command or path shows as `↵`, and in `ls` notes as a space. Error messag
 a name or path that one quotes can start a new line. A no-project or ambiguous-project error shows a newline in the
 folder and repositories it lists as `↵`. The `locket run` banner prints the command as you gave it. An error about an
 unknown option or command quotes it as you typed it.
+
+Opened from Finder or the Dock, the app always uses this folder in your account's home folder, even when `HOME`
+points elsewhere. A window on any other vault, opened with `--home` or `LOCKET_HOME`, says so. Its title, a badge at
+the top of the window, and the unlock, setup and passphrase prompts show the vault's folder.
 
 ## From a checkout
 

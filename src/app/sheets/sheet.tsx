@@ -5,6 +5,7 @@
  *
  * Password fields are type=password (Chromium turns on secure keyboard entry while one has focus), with no
  * autocomplete, spellcheck or reveal. Return approves, Escape cancels. The rules and messages are model.ts's.
+ * A vault other than the account's default one (`vault` in the ask) is named under the heading of both sheets.
  */
 import { StrictMode, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -12,6 +13,7 @@ import { createRoot } from 'react-dom/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { PassphraseAsk, SheetAnswer, SheetAsk } from '../contracts.js'
+import { separateVault } from '../contracts.js'
 import { attemptsText, CUSTOM, durationItems, maxLabel, MIN_NEW_PASSPHRASE, ONCE, passphraseAnswer, setupAnswer } from './model.js'
 import type { CustomUnit } from './model.js'
 
@@ -36,6 +38,10 @@ function Heading({ title, subtitle }: { title: string; subtitle: string }): Reac
   </div>
 }
 
+function Vault({ vault }: { vault: string | undefined }): React.JSX.Element | null {
+  return vault === undefined ? null : <p className="note warn ui-m-0" data-testid="sheet-vault">{separateVault(vault)}</p>
+}
+
 function Field({ label, hint, htmlFor, children }: { label: string; hint?: string; htmlFor: string; children: React.ReactNode }): React.JSX.Element {
   return <div className="field">
     <label htmlFor={htmlFor}>{label}</label>
@@ -58,7 +64,7 @@ function Buttons({ approve, onCancel }: { approve: string; onCancel(): void }): 
   </>
 }
 
-function PassphraseSheet({ ask, host }: { ask: PassphraseAsk; host: SheetHost }): React.JSX.Element {
+function PassphraseSheet({ ask, vault, host }: { ask: PassphraseAsk; vault: string | undefined; host: SheetHost }): React.JSX.Element {
   const [passphrase, setPassphrase] = useState('')
   const [item, setItem] = useState(ONCE)
   const [amount, setAmount] = useState('30')
@@ -73,6 +79,7 @@ function PassphraseSheet({ ask, host }: { ask: PassphraseAsk; host: SheetHost })
   }
   return <form className="sheet ui-flex ui-flex-col ui-gap-3.5 ui-p-5" data-sheet="passphrase" onSubmit={submit}>
     <Heading title="Approve with your passphrase" subtitle={ask.title} />
+    <Vault vault={vault} />
     {ask.lines.map((line, i) => <p key={i} className="muted ui-m-0" data-testid="sheet-line">{line}</p>)}
     <Field label="Vault passphrase" htmlFor="passphrase" hint="Touch ID is unavailable. Use your vault passphrase to continue.">
       <Input {...secret} id="passphrase" type="password" placeholder="Vault passphrase" autoFocus value={passphrase}
@@ -99,7 +106,7 @@ function PassphraseSheet({ ask, host }: { ask: PassphraseAsk; host: SheetHost })
   </form>
 }
 
-function SetupSheet({ host }: { host: SheetHost }): React.JSX.Element {
+function SetupSheet({ vault, host }: { vault: string | undefined; host: SheetHost }): React.JSX.Element {
   const [first, setFirst] = useState('')
   const [second, setSecond] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
@@ -117,6 +124,7 @@ function SetupSheet({ host }: { host: SheetHost }): React.JSX.Element {
   }
   return <form className="sheet ui-flex ui-flex-col ui-gap-3.5 ui-p-5" data-sheet="setup" onSubmit={submit}>
     <Heading title="Create your vault" subtitle="A private home for your development secrets." />
+    <Vault vault={vault} />
     <Field label="Passphrase" htmlFor="first" hint={`Use at least ${MIN_NEW_PASSPHRASE} characters. Keep it somewhere safe.`}>
       <Input {...secret} id="first" type="password" placeholder="New passphrase" autoFocus value={first}
         onChange={e => setFirst(e.target.value)} data-testid="sheet-new-passphrase" />
@@ -146,7 +154,8 @@ function Sheet({ host }: { host: SheetHost }): React.JSX.Element | null {
     return () => document.removeEventListener('keydown', escape, true)
   }, [host])
   if (ask === null) return null
-  return ask.kind === 'passphrase' ? <PassphraseSheet ask={ask.ask} host={host} /> : <SetupSheet host={host} />
+  const vault = typeof ask.vault === 'string' && ask.vault !== '' ? ask.vault : undefined
+  return ask.kind === 'passphrase' ? <PassphraseSheet ask={ask.ask} vault={vault} host={host} /> : <SetupSheet vault={vault} host={host} />
 }
 
 for (const t of ['contextmenu', 'dragstart', 'dragover', 'drop'] as const) {

@@ -339,6 +339,10 @@ details[open] > .settings-summary::after { transform: rotate(-90deg); }
 .empty-cli > svg { width: 15px; height: 15px; margin-top: 2px; }
 .empty-cli code { display: block; font-size: 11px; background: transparent; padding: 3px 0; color: var(--fg); }
 .loading-state { display: flex; flex-direction: column; align-items: center; gap: 13px; color: var(--muted); font-size: 12px; }
+/* A vault other than the account's default one, centred in the title-bar band over every screen, dialog and overlay
+   (below only the drag region, which takes its clicks). Long paths end in an ellipsis; the unlock and setup screens
+   show them whole. */
+.vault-badge { position: fixed; top: 3px; left: 50%; transform: translateX(-50%); z-index: 2147483646; max-width: calc(100% - 200px); height: 18px; padding: 0 8px; border-radius: 9px; background: var(--warn-bg); color: var(--warn); font-size: 11px; font-weight: 500; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .banner { margin: 18px 34px 0; padding: 13px 15px; border: 1px solid hsl(var(--ui-destructive) / 0.15); border-radius: 9px; background: var(--warn-bg); }
 .connection-banner { display: flex; gap: 10px; align-items: flex-start; }
 .connection-banner > svg { color: var(--warn); }

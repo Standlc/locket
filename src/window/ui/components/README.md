@@ -15,6 +15,8 @@ The interface puts projects in the sidebar, environments in keyboard-navigable t
 project header. The native window has a transparent, untitled title bar: the page fills the window, with the
 standard macOS controls above the sidebar and an invisible native drag region across the top 24px. Reserve 40px above the sidebar
 content and at least 24px above pane controls, including at compact widths.
+A window on a vault other than the account's default one shows `Separate vault: PATH` in a warning-coloured badge
+centred in that band, above every screen and dialog, and the unlock and setup screens name the path in full.
 The sidebar starts with the Projects label and add button, followed by text-only project rows;
 it has no brand header, search field, or project-total count. Per-project secret counts remain. The section label
 and add button align with the project rows. Project and Sessions navigation share the same 24px row style as inputs.
@@ -55,6 +57,12 @@ keep normal environment management available.
 The project header shows the repository scope in a round badge beside the title, followed by an icon-only settings
 button with a tooltip and accessible name. The badge reuses the sidebar's scope summary, truncates long labels and
 shows the full summary on hover or keyboard focus. There is no metadata row below the title or default-environment badge.
+A draft suggested by the CLI shows the same badge beside its name field, and its empty environment names the whole
+scope, so the folder or repository is visible before the project is created. Its Add-secret and new-environment
+dialogs name the whole scope too. While one of those dialogs is open, a selection from the CLI waits until it
+closes. A suggestion for another scope remounts the draft pane.
+Scope text, saved or draft, shows control, invisible format, line and paragraph separator and Hangul filler
+characters as U+FFFD (contracts.ts shownText).
 Environment tabs have an 8px gap and no secret counts.
 Text inputs, password inputs, textareas and selects share a borderless field fill. In light mode it is zinc-100.
 In dark mode it blends 7% of the foreground color over the surface beneath each field.
