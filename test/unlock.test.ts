@@ -409,6 +409,15 @@ describe('rememberedLine, reportOutcome, expect', () => {
     expect(when(lock.expires_at, now)).toBe('Nov 9 10:00')
   })
 
+  it('names the session the grant is bound to (left out when an older agent sends no root)', () => {
+    const now = new Date(2026, 10, 8, 22, 0).getTime()
+    const g: GrantView = {
+      id: 'g', kind: 'write', project: { id: 'p', name: 'api' }, env: 'staging', names: 'all', until: 'time', created_at: now,
+      expires_at: now + 60 * 60_000, requester: 'locket ← zsh (4242) ← iTerm2', root: { pid: 4242, name: 'zsh', path: '/bin/zsh' },
+    }
+    expect(plain(rememberedLine(g, now))).toBe('remembered until 23:00 for api [staging] (writes) from zsh (4242)  (locket grants ls)')
+  })
+
   it('reportOutcome prints a run response\'s grant too', () => {
     const g: GrantView = { id: 'g', kind: 'run', project: { id: 'p', name: 'api' }, env: 'staging', names: ['A'], until: 'time', created_at: 0, expires_at: Date.now() + 60_000, requester: 'x' }
     reportOutcome(runOk({ grant: g }))

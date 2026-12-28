@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import {
-  agentLabel, chainText, detectAgent, insideSession, isInterpreter, parseAgentRule, processNames, unverifiedText,
+  agentLabel, chainText, detectAgent, grantRootOf, insideSession, isInterpreter, parseAgentRule, processNames, unverifiedText,
 } from '../src/agent/detect.js'
 import { validatePeerAnswer } from '../src/native/peer.js'
 import { DEFAULT_SETTINGS } from '../src/types.js'
@@ -209,6 +209,122 @@ describe('detectAgent: no agent', () => {
   it('a process without a path shows its comm', () => {
     const d = detectAgent(verified([cli(10), { pid: 11, comm: 'mystery', path: null }]), S)
     expect(chainText(d.chain)).toBe('locket ← mystery (11)')
+  })
+})
+
+describe('grantRootOf (where a user grant is bound, §9.3)', () => {
+  const TMUX = { pid: 5299, name: 'tmux', comm: 'tmux', path: '/opt/homebrew/Cellar/tmux/3.5a/bin/tmux', argv0: 'tmux', env: 'read' as const }
+  const LAUNCHER = { pid: 5460, name: 'locket-helper', comm: 'locket-helper', path: '/Applications/Locket.app/Contents/MacOS/locket-helper' }
+  const SH = { pid: 5520, name: 'sh', comm: 'sh', path: '/bin/sh', argv0: 'sh', env: 'hidden' as const }
+  const rootOf = (id: Verified) => grantRootOf(id, detectAgent(id, S))
+
+  it('a shell in a terminal tab or a tmux pane: the shell, whose parent is login, the terminal app or the tmux server', () => {
+    expect(rootOf(HUMAN_API)).toMatchObject({ pid: 5100, name: 'zsh' })
+    expect(rootOf(HUMAN_WORKTREE)?.pid).toBe(5200)
+    expect(rootOf(HUMAN_TMUX)).toMatchObject({ pid: 5300, name: 'zsh' })
+    // Only the root's own parent counts: a terminal app that launchd started is fine as that parent.
+    const alacritty = verified([cli(5401), { pid: 5400, name: 'zsh', comm: 'zsh', path: '/bin/zsh', argv0: '-zsh', env: 'hidden' },
+      { pid: 5399, name: 'alacritty', comm: 'alacritty', path: '/Applications/Alacritty.app/Contents/MacOS/alacritty' }])
+    expect(rootOf(alacritty)?.pid).toBe(5400)
+    // The packaged CLI from that shell: the root is behind the launcher, and so is the parent that is checked.
+    expect(rootOf({ ...verified([cli(5461), LAUNCHER, { pid: 5100, name: 'zsh', comm: 'zsh', path: '/bin/zsh' },
+      { pid: 5099, name: 'login', comm: 'login', path: '/usr/bin/login' }]), trustedCLI: true })?.pid).toBe(5100)
+    // A script the shell runs: the script is the root, and its parent is the shell.
+    expect(rootOf(verified([cli(5451), { pid: 5450, name: 'bash', comm: 'bash', path: '/bin/bash' }, { pid: 5100, name: 'zsh', comm: 'zsh', path: '/bin/zsh' }]))?.pid).toBe(5450)
+    // `npm run dev:cli` (README "From a checkout"): scripts/dev-cli.mjs spawns the CLI, so that per-invocation wrapper
+    // is the root, and the grant ends with the command.
+    const node = '/opt/homebrew/bin/node'
+    const devCli = verified([cli(5481), { pid: 5480, name: 'node', comm: 'node', path: node, script: '/Users/me/src/locket/scripts/dev-cli.mjs' },
+      { pid: 5479, name: 'node', comm: 'node', path: node, script: '/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js' },
+      { pid: 5100, name: 'zsh', comm: 'zsh', path: '/bin/zsh' }])
+    expect(rootOf(devCli)?.pid).toBe(5480)
+  })
+
+  it("a root whose parent is launchd gets none: a tmux server running `tmux new-window 'locket add X'`, an adopted sh, an app running locket itself", () => {
+    // `zsh -c 'locket add X'` execs locket, so the tmux server itself ran it; launchd adopted the server.
+    const tmuxServer = verified([cli(5701), { ...TMUX, adopted: true }])
+    expect(tmuxServer.chain.map(p => [p.pid, p.link])).toEqual([[5701, 'peer'], [5299, 'parent'], [1, 'adopted']])
+    expect(detectAgent(tmuxServer, S)).toMatchObject({ agent: null, root: { pid: 5299, name: 'tmux' } })
+    expect(rootOf(tmuxServer)).toBeNull()
+    expect(rootOf({ ...verified([cli(5711), LAUNCHER, { ...TMUX, adopted: true }]), trustedCLI: true }), 'packaged CLI').toBeNull()
+    // `nohup sh -c 'locket add X' &` from a shell that then exited: launchd adopted the sh.
+    const adoptedSh = verified([cli(5521), { ...SH, adopted: true }])
+    expect(adoptedSh.chain.at(-1)).toMatchObject({ pid: 1, link: 'adopted' })
+    expect(detectAgent(adoptedSh, S).root?.pid).toBe(5520)
+    expect(rootOf(adoptedSh)).toBeNull()
+    // Started by launchd directly (`launchctl submit -- sh -c 'locket …'`): a plain `parent` link to launchd.
+    expect(rootOf(verified([cli(5531), { ...SH, pid: 5530 }]))).toBeNull()
+    // An app's main process that runs locket itself (a launcher app): the app is the root and launchd its parent.
+    const app = verified([cli(5541), { pid: 5540, name: 'Launcher', comm: 'Launcher', path: '/Applications/Launcher.app/Contents/MacOS/Launcher' }])
+    expect(detectAgent(app, S)).toMatchObject({ agent: null, root: { pid: 5540 } })
+    expect(rootOf(app)).toBeNull()
+  })
+
+  // The chains observed with `ps` for VS Code: terminals and tasks run from a Code Helper whose parent is Code.
+  const CODE = { pid: 49117, name: 'Code', comm: 'Code', path: '/Applications/Visual Studio Code.app/Contents/MacOS/Code' }
+  const CODE_HELPER = {
+    pid: 56688, name: 'Code Helper', comm: 'Code Helper',
+    path: '/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper',
+  }
+  const shellAt = (pid: number, path = '/bin/zsh') => {
+    const n = path.slice(path.lastIndexOf('/') + 1)
+    return { pid, name: n, comm: n, path, argv0: `-${n}`, env: 'hidden' as const }
+  }
+
+  it('an app bundle process as the root gets none: a VS Code or Cursor task runs from the helper that hosts every terminal', () => {
+    // A VS Code task: `zsh -c 'locket add X'` execs locket (a `process` task runs it directly), so Code Helper ran it.
+    const task = verified([cli(5801), CODE_HELPER, CODE])
+    expect(detectAgent(task, S)).toMatchObject({ agent: null, root: { pid: 56688, name: 'Code Helper' } })
+    expect(rootOf(task)).toBeNull()
+    expect(rootOf({ ...verified([cli(5811), LAUNCHER, CODE_HELPER, CODE]), trustedCLI: true }), 'packaged CLI').toBeNull()
+    // The extension host, and Cursor's helper.
+    const plugin = { pid: 56746, name: 'Code Helper (Plugin)', comm: 'Code Helper (Plu', path: '/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)' }
+    expect(rootOf(verified([cli(5821), plugin, CODE]))).toBeNull()
+    const cursor = { pid: 30000, name: 'Cursor', comm: 'Cursor', path: '/Applications/Cursor.app/Contents/MacOS/Cursor' }
+    expect(rootOf(verified([cli(5831), { pid: 30010, name: 'Cursor Helper', comm: 'Cursor Helper', path: '/Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper' }, cursor]))).toBeNull()
+    // A session server inside a terminal app's bundle (modelled on iTerm2's iTermServer) that runs locket itself; any
+    // letter case of `.app/Contents/`.
+    const ITERM = { pid: 5000, name: 'iTerm2', comm: 'iTerm2', path: '/Applications/iTerm.app/Contents/MacOS/iTerm2' }
+    expect(rootOf(verified([cli(5841), { pid: 5010, name: 'iTermServer', comm: 'iTermServer', path: '/Applications/iTerm.app/Contents/MacOS/iTermServer' }, ITERM]))).toBeNull()
+    expect(rootOf(verified([cli(5851), { pid: 5020, name: 'host', comm: 'host', path: '/Applications/Some.APP/contents/MacOS/host' }, ITERM]))).toBeNull()
+    // A root whose path cannot be read could be such a host: none.
+    expect(rootOf(verified([cli(5861), { ...shellAt(5860), path: null }, CODE_HELPER, CODE]))).toBeNull()
+    // Other tools inside an app bundle count too, such as Xcode's make when Xcode is the selected developer directory.
+    expect(rootOf(verified([cli(5871), { pid: 5870, name: 'make', comm: 'make', path: '/Applications/Xcode.app/Contents/Developer/usr/bin/make' }, shellAt(5100)]))).toBeNull()
+    // Only Python is left out: a node inside an app bundle counts.
+    expect(rootOf(verified([cli(5881), { pid: 5880, name: 'node', comm: 'node', path: '/Applications/Some.app/Contents/Resources/node' }, shellAt(5100)]))).toBeNull()
+  })
+
+  it('shells keep durations, whatever app hosts them: a VS Code terminal, Terminal or iTerm2, Homebrew shells; so does Python from Python.app', () => {
+    // A VS Code terminal's zsh ran locket; its parent, Code Helper, is in a bundle, but the root is zsh.
+    expect(rootOf(verified([cli(5901), shellAt(5900), CODE_HELPER, CODE]))).toMatchObject({ pid: 5900, name: 'zsh' })
+    expect(rootOf({ ...verified([cli(5911), LAUNCHER, shellAt(5910), CODE_HELPER, CODE]), trustedCLI: true })?.pid).toBe(5910)
+    // iTerm2: zsh ← login ← iTerm2 (HUMAN_API), or ← an iTermServer outside the bundle that launchd adopted.
+    expect(rootOf(HUMAN_API)?.pid).toBe(5100)
+    const LOGIN = { pid: 5929, name: 'login', comm: 'login', path: '/usr/bin/login', env: 'unreadable' as const, uid: 0 }
+    const server = { pid: 5928, name: 'iTermServer-3.5.4', comm: 'iTermServer-3.5.', path: '/Users/me/Library/Application Support/iTerm2/iTermServer-3.5.4', adopted: true }
+    expect(rootOf(verified([cli(5931), shellAt(5930), LOGIN, server]))?.pid).toBe(5930)
+    // Terminal, /bin/bash, and Homebrew shells (real paths under the Cellar).
+    const terminal = { pid: 5940, name: 'Terminal', comm: 'Terminal', path: '/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal' }
+    expect(rootOf(verified([cli(5951), { pid: 5950, name: 'bash', comm: 'bash', path: '/bin/bash' }, { ...LOGIN, pid: 5949 }, terminal]))?.pid).toBe(5950)
+    for (const path of ['/opt/homebrew/Cellar/zsh/5.9/bin/zsh', '/opt/homebrew/Cellar/bash/5.2.37/bin/bash', '/opt/homebrew/Cellar/fish/3.7.1/bin/fish']) {
+      expect(rootOf(verified([cli(5961), shellAt(5960, path), { ...LOGIN, pid: 5959 }, terminal]))?.pid, path).toBe(5960)
+    }
+    // A Python script: the python3 of Apple's command line tools (and every framework build) runs from Python.app.
+    const python = {
+      pid: 5970, name: 'Python', comm: 'Python', script: '/Users/me/deploy.py',
+      path: '/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python',
+    }
+    expect(rootOf(verified([cli(5971), python, shellAt(5100)]))?.pid).toBe(5970)
+  })
+
+  it('none for an agent, a chain without a root, or a detection of another chain', () => {
+    expect(rootOf(CLAUDE_NATIVE)).toBeNull()
+    expect(rootOf(CLAUDE_NPM)).toBeNull()
+    expect(rootOf(MARKER_ONLY)).toBeNull()
+    expect(rootOf(LAUNCHD_CHILD)).toBeNull()
+    expect(rootOf(WINDOW)).toBeNull()
+    expect(grantRootOf(HUMAN_WORKTREE, detectAgent(HUMAN_API, S))).toBeNull()
   })
 })
 

@@ -77,8 +77,8 @@ Touch ID later.
       waiting for approval in the Locket panel…      # Add PSQL_URL · api [staging] · Once ▾ → 15 minutes
       created project api for this repo (github.com/acme/api)
       added PSQL_URL to api [staging]
-      remembered until 14:37 for api [staging] (writes)  (locket grants ls)
-    $ pbpaste | locket add STRIPE_KEY --env staging       # covered by the write grant: no panel
+      remembered until 14:37 for api [staging] (writes) from zsh (4242)  (locket grants ls)
+    $ pbpaste | locket add STRIPE_KEY --env staging       # same shell, covered by the write grant: no panel
     $ locket env default staging                          # remember staging for api (asks: environment change)
 
 Adding the first secret creates a project named after the repo (`api`), shared across its worktrees.
@@ -210,14 +210,14 @@ Then, inside the same agent session:
   An agent recognised only by an environment marker (Cursor's IDE agent) has no process of its own to bind to and
   gets no token (exit 5); each of its runs asks instead.
 
-`locket grants ls` lists your grants and the agents' tokens; `locket grants revoke ID` (or `--all`) ends them, and
-so does the window's Sessions view.
+`locket grants ls` lists your grants, with the shell each one is bound to, and the agents' tokens;
+`locket grants revoke ID` (or `--all`) ends them, and so does the window's Sessions view.
 
 ### Inspect
 
     $ locket ls                   # api  github.com/acme/api  default staging, then names × environments
     $ locket project ls           # every project; * marks the one this directory loads
-    $ locket grants ls            # run, write and token grants: who, what, until when
+    $ locket grants ls            # run, write and token grants: which session, what, until when
     $ locket log -n 5             # the audit log, with the process chain and agent of each request
     $ locket doctor               # includes how the daemon sees this process: chain, agent, where a token would bind
     $ locket lock                 # ends every grant and token
@@ -228,9 +228,9 @@ The same in every environment, prod included:
 
 | Action | Needs |
 |---|---|
-| `run` | a fresh approval, or your grant for that project, environment and entries, or an agent token covering them |
+| `run` | a fresh approval, or your grant for that project, environment and entries from the same shell, or an agent token covering them |
 | `get --reveal`, `get --copy`, `export`, reveal and copy in the window | a fresh approval every time; no grant or token ever covers them |
-| CLI `add`, `edit`, `rm`, `mv`, `import` | a fresh approval, or your write grant for that project and environment |
+| CLI `add`, `edit`, `rm`, `mv`, `import` | a fresh approval, or your write grant for that project and environment from the same shell |
 | CLI `cp`, environment and project changes | a fresh approval |
 | adding, editing, deleting, moving and organizing in the native app | the app's authenticated edit session |
 | security settings, protectors | a fresh approval |
@@ -241,11 +241,26 @@ Its edit session belongs to that running signed app only; terminal commands and 
 If lifecycle monitoring is unavailable, the session is limited to 15 minutes.
 
 The CLI uses the approval window for fresh run permissions. Commands such as `get` and `add` can also ask for the
-passphrase on the terminal when the panel is unavailable. An eligible write approval offers a duration (Once, 15 minutes, 1 hour, 4 hours, Until the screen locks,
-Custom… up to 12 hours). Choosing a longer duration creates a write grant. **Your grants never cover a process chain that contains
-an AI agent, or one that cannot be verified**: those requests get Once only, and agents use tokens. Grants and tokens
-live in the daemon's memory and end when the vault locks (screen lock, sleep, `locket lock`), when the daemon exits,
-on revoke, and when their project or environment is removed.
+passphrase on the terminal when the panel is unavailable. An eligible write approval offers a duration (Once, 15
+minutes, 1 hour, 4 hours, Until the screen locks, Custom… up to 12 hours). Choosing a longer duration creates a write
+grant.
+
+A grant is bound to the process that ran the approved `locket` command, usually your shell. It covers later
+commands from that process and the programs it starts, such as a script. When a script runs the approved command,
+the grant is bound to that script and ends with it. Another terminal tab is asked again. So is a process that left
+that shell's session, for example through a double fork, `launchctl submit`, `open -a Terminal` or a new tmux window.
+
+The approval is Once only when the process that ran `locket` is launchd, when its own parent is launchd, or when its
+executable is inside an app bundle (its path contains `.app/Contents/`). Examples are a tmux server running
+`tmux new-window 'locket add KEY'`, an app that runs `locket` itself, a shell that launchd adopted after its parent
+exited, and a VS Code task, which runs from the VS Code helper process that also hosts every VS Code terminal. A grant
+bound to such a process could cover commands that do not come from your shell. A shell in a VS Code terminal still
+gets durations, because the shell ran `locket`. So does Python, which often runs from inside `Python.app`. Other
+tools inside an app bundle, such as Xcode's `make`, get Once only, and so does a process whose executable path cannot
+be read. **Your grants never cover a process chain that contains an AI agent, or one that cannot be verified**:
+those requests get Once only, and agents use tokens. Grants and tokens live in the daemon's memory. They end when the
+vault locks (screen lock, sleep, `locket lock`), when the daemon exits, on revoke, and when their project or
+environment is removed. A grant also ends when the process it is bound to exits.
 
 ## Commands
 
@@ -295,8 +310,13 @@ seconds after its last request while nothing is live. A tmux session last attach
 - **A token covers commands in one session.** Any process in that agent’s session that obtains the token can
   use it, including a subagent or a test script. Choose the names and duration with those commands in mind.
 - **Agent detection is a heuristic.** Locket looks for known executables and environment markers in the process
-  chain. An unrecognized agent can look like an ordinary shell and qualify for your grants. Inspect detection with
-  `locket doctor`. A verified shell outside an agent session can change the lists with `locket settings`.
+  chain. An unrecognized agent can look like an ordinary shell. If you start it from a shell that holds a grant, that
+  grant covers it. Inspect detection with `locket doctor`. A verified shell outside an agent session can change the
+  lists with `locket settings`.
+- **A grant covers everything that runs in its shell.** That includes code you run there after an agent changed it,
+  such as a script or a file watcher like `npm run dev`. A process that can type into that terminal can also use the
+  grant, for example AppleScript `do script` into that tab or `tmux send-keys` into that pane. Keep grants short, and
+  run `locket lock` when you leave such a session.
 - **Repository associations select the project.** A caller can select another with `--project`. Review the
   project and environment in the approval window. Both appear in the audit log.
 - **Local agent connections.** In signed builds with authenticated connections, the app and bundled CLI
@@ -364,7 +384,8 @@ Set up the dev vault once in the window. It persists at `.tmp-dist/locket-dev/` 
 
 To use another port or dev vault, run `npm run dev -- --port 5174 --home /tmp/lsdev`.
 Point the CLI at that same vault with `LOCKET_HOME=/tmp/lsdev npm run dev:cli -- ls --all`.
-The CLI prints its vault path before running.
+The CLI prints its vault path before running. `npm run dev:cli` runs the CLI from a wrapper process, and a grant
+is bound to that wrapper. So a grant approved through `npm run dev:cli` ends when that command ends.
 
 The UI has shadcn Button, Input, Textarea and Badge components with Lucide icons. See
 [the component guide](src/window/ui/components/README.md) to add more.

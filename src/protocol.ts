@@ -73,10 +73,10 @@ interface Base {
    */
   auth?: ClientAuth
   /**
-   * The grant to create once this request has been freshly approved: honoured only where needs_unlock said
-   * `canGrant` (validated: minutes 1..MAX_GRANT_MINUTES, `until-lock` only while lock notifications run, else
-   * `error invalid_request` before the passphrase is checked); ignored without validation elsewhere. On the Touch ID
-   * path the panel's choice replaces it.
+   * The grant to create once this request has been freshly approved, bound to this request's session root: honoured
+   * only where needs_unlock said `canGrant` (validated: minutes 1..MAX_GRANT_MINUTES, `until-lock` only while lock
+   * notifications run, else `error invalid_request` before the passphrase is checked); ignored without validation
+   * elsewhere. On the Touch ID path the panel's choice replaces it.
    */
   grant?: GrantChoice
 }
@@ -261,6 +261,11 @@ export interface GrantView {
   created_at: number
   expires_at: number
   requester: string
+  /**
+   * The session the grant is bound to (ARCHITECTURE "User grants"): it covers only requests from inside that
+   * process's session. Always sent by this agent; absent from an older protocol-2 agent, whose grants are unbound.
+   */
+  root?: { pid: number; name: string; path: string | null }
 }
 
 export interface TokenView {
@@ -291,7 +296,11 @@ export type NeedsUnlock = {
   env: string | null
   names: string[]
   missing: MissingEntry[]
-  /** A duration other than once may be chosen (never for agents, unverified requesters, reveals, admin ops). */
+  /**
+   * A duration other than once may be chosen (never for agents, unverified requesters, a requester without a session
+   * root to bind the grant to (the process that ran `locket` is launchd, its own parent is launchd, or it runs from
+   * inside an app bundle: detect.ts grantRootOf), reveals, admin ops).
+   */
   canGrant: boolean
   /** Present when canGrant: what kind of grant the choice creates. */
   grantKind?: 'run' | 'write'

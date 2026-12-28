@@ -17,16 +17,18 @@
  *   provider → every identified request is `{verified: false, reason: 'no_helper'}` (fail closed: no user grant, no
  *   token). Other types never call it (`list` stays free).
  * - Detection (§8.3) runs once per request on a verified identity, with the settings in force. Grant-eligible =
- *   verified and no agent in the chain; it is checked at EVERY grant lookup and creation (the stores do not know who
- *   asks).
+ *   verified and no agent in the chain; it is checked at EVERY grant lookup and creation (the store checks only the
+ *   session binding).
  *
  * Authorization (§9): one rule, the table of §9.1, the same in every environment.
  * - Validation and resolution first (the user never approves a request that then fails); a `run --strict` with missing
  *   entries is audited `missing` before any authorization; a run of zero entries needs none.
  * - Fresh approval (§9.2): `auth.passphrase` (always verified when present) → a covering grant (eligible requesters
- *   only) → the approval panel through the helper (se protector, caller.gui, helper `se && gui`, queued ≤ 45 s) →
- *   needs_unlock. Grants are created only after the op succeeded, never for a gone client, never for a requester that
- *   is not grant-eligible; a client's `grant` is validated (minutes, until-lock availability) before the passphrase.
+ *   inside the grant's session only) → the approval panel through the helper (se protector, caller.gui, helper
+ *   `se && gui`, queued ≤ 45 s) → needs_unlock. Grants are created only after the op succeeded, never for a gone
+ *   client, never for a requester that is not grant-eligible or has no session root to bind to (none, one whose
+ *   parent is launchd, or one inside an app bundle: it gets Once only), and are bound to that root like a token; a
+ *   client's `grant` is validated (minutes, until-lock availability) before the passphrase.
  * - Tokens (§9.5): token_request always goes through the token panel (never a passphrase); `run` with a token is
  *   checked in the order of §9.5 and never falls back to a prompt. Tokens cover `run` only, by entry id.
  * - Native app edits: explicit window_session authenticates once and binds an edit-only authorization to the
@@ -37,8 +39,9 @@
  * Vault key lifetime: K is held exactly while a grant, token, or native app edit session is live; helper `watch` runs while K is
  * held; screen_locked / session_resigned (always) and will_sleep (with lock_on_sleep) revoke every grant and token
  * and zero K. App sessions always end on sleep, and at app exit, explicit lock, or daemon restart; if lock/exit
- * watching is unavailable or lost, a bounded fallback expiry applies. Session roots are watched through the exit
- * watcher (one watch per distinct root). The idle timer never closes the agent while any authorization is live.
+ * watching is unavailable or lost, a bounded fallback expiry applies. Session roots of tokens, grants and app sessions
+ * are watched through the exit watcher (one watch per distinct root); a root's exit ends its tokens and grants. The
+ * idle timer never closes the agent while any authorization is live.
  *
  * Request handling (§10, §11): strictly serialized (FIFO mutex). Before each request the vault file is stat'ed and
  * re-read when it changed; K re-verified; a lower revision → tampered (the highest revision verified with K is kept
@@ -100,7 +103,7 @@ import {
   tokenWaitedTooLong, validateTokenRequest,
 } from './tokens.js'
 import type { TokenHintContext } from './tokens.js'
-import { agentLabel, chainText, detectAgent, unverifiedText } from './detect.js'
+import { agentLabel, chainText, detectAgent, grantRootOf, unverifiedText } from './detect.js'
 import { appendAudit } from './audit.js'
 import { ProjectDirectories } from './project-directories.js'
 import type { DenialReason, HelperAvailability, HelperOptions, HelperWatch, ReasonParts, WatchEvent } from '../native/helper.js'
@@ -268,9 +271,9 @@ interface Need {
   env: string | null
   names: string[]
   missing: MissingEntry[]
-  /** §9.1 "A fresh approval may create": the grant kind, or null. canGrant = this and grant-eligible. */
+  /** §9.1 "A fresh approval may create": the grant kind, or null. canGrant = this, grant-eligible and a session root. */
   grantKind: 'run' | 'write' | null
-  /** A live grant that covers the request (looked up only for a grant-eligible requester), or null. */
+  /** A live grant of the requester's session that covers the request (looked up only when grant-eligible), or null. */
   covered: Grant | null
   detail?: string
   /** The panel title (§12.3). */
@@ -647,7 +650,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     ? defaultPeerIdentityProvider({ helper: new Helper(attestorPath) }) : peerProvider
   const helperExit: HelperExitWatcher | null = opts.exitWatcher === undefined ? helperExitWatcher(() => watch) : null
   const exitWatcher: ProcessExitWatcher | null = opts.exitWatcher === undefined ? helperExit : opts.exitWatcher
-  /** One exit watch per distinct session root of a live token. */
+  /** One exit watch per distinct session root of a live token, grant or native app edit session. */
   const rootWatches = new Map<string, { ref: ProcessRef; stop: () => void }>()
   const copyHelperPath = clipboardHelperPath(PACKAGED, attestorPath, helperPath)
   const copier = opts.copyToClipboard
@@ -696,9 +699,9 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     }
   }
 
-  /** Stop the watches of roots that no live token has any more. */
+  /** Stop the watches of roots that no live token, grant or app edit session has any more. */
   function syncRootWatches(): void {
-    const live = [...tokens.roots(), ...[...windowSessions.values()].map(s => s.ref)]
+    const live = [...tokens.roots(), ...grants.roots(now()), ...[...windowSessions.values()].map(s => s.ref)]
     for (const [k, w] of [...rootWatches]) {
       if (live.some(r => sameRef(r, w.ref))) continue
       rootWatches.delete(k)
@@ -706,25 +709,36 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     }
   }
 
-  /** A session root exited: its tokens end (`session_ended`), each audited as token_end. Serialized. */
+  /**
+   * A session root exited: its tokens end (`session_ended`), each audited as token_end; its grants end, each audited
+   * as grant_end (they could not cover anything any more: the root cannot appear in a later chain). Serialized.
+   */
   function onRootExit(ref: ProcessRef): void {
     void serialized(async () => {
       rootWatches.delete(refKey(ref))
       if (closedFlag) return
       const t = now()
       const ending = tokens.list(t).filter(x => sameRef(x.root, ref))
+      grants.prune(t)
+      const grantsEnded = grants.endSession(ref)
       let windowsEnded = 0
       for (const [id, session] of windowSessions) {
         if (sameRef(session.ref, ref)) { windowSessions.delete(id); windowsEnded++ }
       }
-      if (ending.length === 0 && windowsEnded === 0) return
+      if (ending.length === 0 && grantsEnded.length === 0 && windowsEnded === 0) return
       tokens.endSession(ref, t)
       for (const tok of ending) {
         await recordAgent('token_end', 'none', 'session_ended', {
           token_id: tok.id, project: labelFor(tok.projectId).name, env: tok.env, names: [...tok.names],
         })
       }
-      await log(`token_end session_ended ${ending.length}`)
+      if (ending.length > 0) await log(`token_end session_ended ${ending.length}`)
+      for (const g of grantsEnded) {
+        await recordAgent('grant_end', 'none', 'session_ended', {
+          grant_id: g.id, project: labelFor(g.projectId).name, env: g.env, names: g.names === 'all' ? [] : [...g.names],
+        })
+      }
+      if (grantsEnded.length > 0) await log(`grant_end session_ended ${grantsEnded.length}`)
       if (windowsEnded > 0) await recordAgent('window_session_end', 'none', 'app_exited')
       syncLockState()
       rearmExpiry()
@@ -1226,12 +1240,13 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   }
 
   /** An entry the agent writes on its own behalf (lock notification, session end): the agent's pid and `/`. */
-  async function recordAgent(op: string, outcome: AuditOutcome, detail: string, extra: { token_id?: string; project?: string; env?: string; names?: string[] } = {}): Promise<void> {
+  async function recordAgent(op: string, outcome: AuditOutcome, detail: string, extra: { token_id?: string; grant_id?: string; project?: string; env?: string; names?: string[] } = {}): Promise<void> {
     const entry: AuditEntry = {
       ts: new Date(now()).toISOString(), op, pid: process.pid, project: extra.project ?? null, env: extra.env ?? null,
       cwd: '/', repo: null, command: [], names: extra.names ?? [], outcome, detail,
     }
     if (extra.token_id !== undefined) entry.token_id = extra.token_id
+    if (extra.grant_id !== undefined) entry.grant_id = extra.grant_id
     await writeAudit(entry)
   }
 
@@ -1406,12 +1421,22 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   }
 
   /**
+   * §9.3: the session root a grant approved by this request would be bound to, only for a grant-eligible requester:
+   * grantRootOf (with no agent, the process that ran `locket`, unless its parent is launchd or it runs from inside an
+   * app bundle). null: no grant can be created, and durations are not offered (Once only).
+   */
+  function grantRoot(st: ReqState): Grant['root'] | null {
+    if (!st.eligible || st.det === null || st.identity === null || !st.identity.verified) return null
+    return grantRootOf(st.identity as VerifiedIdentity, st.det)
+  }
+
+  /**
    * §9.2 for an op that went through validation and resolution: the passphrase in `auth` (always verified when
    * present), a covering grant, the approval panel, else needs_unlock. A client's `grant` is validated before the
-   * passphrase, only where a grant may be created for this requester (canGrant).
+   * passphrase, only where a grant may be created for this requester (canGrant: grant-eligible with a session root).
    */
   async function authorize(req: AuthedRequest, st: ReqState, need: Need, src: KeySource = vaultKeys()): Promise<Authorization> {
-    const canGrant = need.grantKind !== null && st.eligible
+    const canGrant = need.grantKind !== null && grantRoot(st) !== null
     if (canGrant) validateGrantChoice(req.grant)
     if (WINDOW_EDIT_REQUESTS.has(req.type) && windowPeer(st) !== null && activeWindowSession(st) === null) {
       throw new SecretsError('denied', 'Unlock Locket before making changes in this app.')
@@ -1573,14 +1598,21 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     return { outcome: 'prompt', via: null, choice }
   }
 
-  /** Create the chosen grant after a fresh, successful op: eligible requesters only, never for a gone client. */
+  /**
+   * Create the chosen grant after a fresh, successful op: eligible requesters with a session root only, never for a
+   * gone client. The grant is bound to that root (§9.3) and its exit is watched.
+   */
   function maybeGrant(st: ReqState, authz: Authorization, kind: 'run' | 'write', projectId: string, env: string, entries: 'all' | { id: string; name: string }[]): Grant | undefined {
     if (authz.outcome !== 'prompt' || authz.choice === undefined || !st.eligible) return undefined
     if (st.signal?.aborted === true) return undefined
     // Detection ran before the approval, with detectionLists() when the file was not verified yet (§8.1). The
     // approval verified it: a requester that the user's own agent list names gets no grant either.
     if (!stillEligible(st)) return undefined
-    const g = grants.add(authz.choice, kind, projectId, env, entries, st.det !== null ? chainText(st.det.chain) : '', now())
+    // With no agent the root does not depend on the lists: the one found before the approval is the one to bind.
+    const root = grantRoot(st)
+    if (root === null || st.det === null) return undefined
+    const g = grants.add(authz.choice, kind, projectId, env, entries, { requester: chainText(st.det.chain), root }, now())
+    if (g !== null) watchRoot(g.root)
     rearmExpiry()
     return g ?? undefined
   }
@@ -1927,7 +1959,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       return runResponse(project, env, environment, [], res.missing, 'none', st)
     }
     const ids = res.chosen.map(e => e.id)
-    const covered = st.eligible ? grants.coveringRun(project.id, env, ids, now()) : null
+    const covered = st.eligible ? grants.coveringRun(project.id, env, ids, st.identity, now()) : null
     const command = shellJoin(req.caller.command)
     const program = truncateReason(path.basename(req.caller.command[0] ?? '')) || 'this command'
     const authz = await authorize(req, st, {
@@ -2100,7 +2132,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
         throw new SecretsError('not_found', base, [`locket add ${shellJoin([req.name])} --env ${env}${t.flag}`])
       }
       const creating = t.create !== null || createEnv
-      const covered = !creating && st.eligible && t.project !== null ? grants.coveringWrite(t.project.id, env, now()) : null
+      const covered = !creating && st.eligible && t.project !== null ? grants.coveringWrite(t.project.id, env, st.identity, now()) : null
       const detail = creationDetail(t, createEnv ? env : null).join('; ')
       const authz = await authorize(req, st, {
         reason: 'write', project: { id: t.project?.id ?? null, name: t.name }, env, names: [req.name], missing: [],
@@ -2148,7 +2180,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       const { env, create: createEnv } = writeEnv(t, req.env, req.create?.env, e => `locket import FILE --env ${e}${t.flag}`)
       st.env = env
       const creating = t.create !== null || createEnv
-      const covered = !creating && st.eligible && t.project !== null ? grants.coveringWrite(t.project.id, env, now()) : null
+      const covered = !creating && st.eligible && t.project !== null ? grants.coveringWrite(t.project.id, env, st.identity, now()) : null
       const detail = creationDetail(t, createEnv ? env : null).join('; ')
       const authz = await authorize(req, st, {
         reason: 'write', project: { id: t.project?.id ?? null, name: t.name }, env, names: st.names, missing: [],
@@ -2185,7 +2217,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     title: string, detail: string | undefined, mutate: (v: Vault) => void,
   ): Promise<Response> {
     const v = requireVault()
-    const covered = st.eligible ? grants.coveringWrite(project.id, env, now()) : null
+    const covered = st.eligible ? grants.coveringWrite(project.id, env, st.identity, now()) : null
     const authz = await authorize(req, st, {
       reason: 'write', project: label(project), env, names, missing: [], grantKind: 'write', covered, title,
       reason120: buildReason({ op: req.type, project: project.name, env, count: names.length }),

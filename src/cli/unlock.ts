@@ -26,9 +26,10 @@
  *    not null (for ops with a project ref; a pinned project drops `create.project`), and `env` = needs_unlock.env for
  *    ops whose `env` selects the environment (get, export, set, update_entry, remove, rename, import). Release
  *    the lock.
- * 6. A response with `grant` → `remembered until HH:MM for PROJECT [ENV] (KIND)  (locket grants ls)`; a `project`
- *    response's `warnings` → one `note: …` line each. Both always printed, by send() itself unless `report: false`
- *    (the command then prints them with reportOutcome() where its own lines put them).
+ * 6. A response with `grant` → `remembered until HH:MM for PROJECT [ENV] (KIND) from NAME (PID)  (locket grants ls)`
+ *    (NAME (PID): the session the grant is bound to); a `project` response's `warnings` → one `note: …` line each.
+ *    Both always printed, by send() itself unless `report: false` (the command then prints them with reportOutcome()
+ *    where its own lines put them).
  *
  * Passphrase strings are NFC-normalized; the Buffer from the prompt is zeroed after use. A `token_request` never gets
  * `needs_unlock` (the token panel has no passphrase path); if one arrives it is `internal`, nothing prompted.
@@ -256,13 +257,17 @@ export function unlockHeader(need: NeedsUnlock, req: Request): string[] {
   return lines
 }
 
-/** `remembered until HH:MM for PROJECT [ENV] (runs|writes)  (locket grants ls)` (§13 step 6). */
+/**
+ * `remembered until HH:MM for PROJECT [ENV] (runs|writes) from NAME (PID)  (locket grants ls)` (§13 step 6): NAME (PID)
+ * is the session the grant is bound to (left out when an older agent does not say).
+ */
 export function rememberedLine(grant: GrantView, now: number = Date.now()): string {
   const kind = grant.kind === 'run' ? 'runs' : 'writes'
   const until = grant.until === 'lock'
     ? `the screen locks (at most until ${when(grant.expires_at, now)})`
     : when(grant.expires_at, now)
-  return `remembered until ${until} for ${grant.project.name} [${ui.envLabel(grant.env)}] (${kind})  (locket grants ls)`
+  const from = grant.root !== undefined ? ` from ${displaySafe(grant.root.name)} (${grant.root.pid})` : ''
+  return `remembered until ${until} for ${grant.project.name} [${ui.envLabel(grant.env)}] (${kind})${from}  (locket grants ls)`
 }
 
 /** The `project` response's warnings (one `note:` line each), then the remembered line of a created grant. */

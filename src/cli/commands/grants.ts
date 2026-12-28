@@ -2,10 +2,11 @@
  * `locket grants ls | revoke (ID | --all)`, `locket lock`. Owner: CLI. User grants and agent tokens alike.
  *
  * `grants ls`: `KIND  PROJECT  ENV  NAMES  EXPIRES  WHO  ID`; kinds `run`, `write`, `token`; EXPIRES a time (`MMM D
- * HH:MM` when not today; `lock` for an until-lock grant), or `NAME (PID) exits` for a session token; WHO = the grant's
- * requester, or for a token `NAME (PID)` and its label in quotes; ID = the first 8 characters. Requesters, process names
- * and labels go through displaySafe (a label may hold bidi or zero-width characters; a process may name itself
- * anything). `revoke ID` resolves a unique prefix among grants and tokens from `grants_list`.
+ * HH:MM` when not today; `lock` for an until-lock grant), or `NAME (PID) exits` for a session token; WHO = for a grant
+ * the session it is bound to, `NAME (PID) session` (an older agent that sends no root: the requester's chain), or for a
+ * token `NAME (PID)` and its label in quotes; ID = the first 8 characters. Requesters, process names and labels go
+ * through displaySafe (a label may hold bidi or zero-width characters; a process may name itself anything).
+ * `revoke ID` resolves a unique prefix among grants and tokens from `grants_list`.
  */
 import type { Command } from 'commander'
 import type { CliDeps } from '../main.js'
@@ -21,8 +22,13 @@ function namesCell(names: 'all' | string[]): string {
   return names === 'all' ? 'all' : names.join(',')
 }
 
+/** `zsh (4242) session`: the session a grant is bound to (it covers only commands from inside it). */
+export function grantWho(g: GrantView): string {
+  return g.root !== undefined ? `${g.root.name} (${g.root.pid}) session` : g.requester
+}
+
 export function grantRow(g: GrantView, now: number): string[] {
-  return [g.kind, g.project.name, g.env, namesCell(g.names), g.until === 'lock' ? `lock (max ${when(g.expires_at, now)})` : when(g.expires_at, now), displaySafe(g.requester), g.id.slice(0, 8)]
+  return [g.kind, g.project.name, g.env, namesCell(g.names), g.until === 'lock' ? `lock (max ${when(g.expires_at, now)})` : when(g.expires_at, now), displaySafe(grantWho(g)), g.id.slice(0, 8)]
 }
 
 export function tokenWho(t: TokenView): string {

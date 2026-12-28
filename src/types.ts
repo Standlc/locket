@@ -271,11 +271,12 @@ export interface InjectedValue {
 }
 
 /**
- * A user grant (daemon memory only). Covers a request only when the requester's identity is kernel-verified and no
- * agent is in its process chain (ARCHITECTURE "Authorization"). `run`: covers `run` of (project, env) when every
- * injected entry is covered: `entryIds` 'all' = every entry of that project+env at the time of use; otherwise the ids
- * of the entries approved (a rename keeps the id, a new entry under a granted name has another id and is not
- * covered). `write`: covers the entry writes of ARCHITECTURE's table in (project, env); `names`/`entryIds` 'all'.
+ * A user grant (daemon memory only). Covers a request only when the requester's identity is kernel-verified, no
+ * agent is in its process chain, and its chain contains `root`, the session that approved the grant (ARCHITECTURE
+ * "Authorization"). `run`: covers `run` of (project, env) when every injected entry is covered: `entryIds` 'all' =
+ * every entry of that project+env at the time of use; otherwise the ids of the entries approved (a rename keeps the
+ * id, a new entry under a granted name has another id and is not covered). `write`: covers the entry writes of
+ * ARCHITECTURE's table in (project, env); `names`/`entryIds` 'all'.
  */
 export interface Grant {
   id: string                     // uuid
@@ -291,6 +292,13 @@ export interface Grant {
   expires_at: number             // epoch ms; until-lock: created_at + UNTIL_LOCK_MAX_MS
   /** Display only: the approving request's chain, nearest first ("locket ← zsh ← iTerm2"). */
   requester: string
+  /**
+   * The approving request's session root (its detection's root: the process that ran `locket`, such as the terminal
+   * shell). The grant covers only requests whose verified chain contains this process (insideSession), and ends when
+   * it exits. A request without a root, or whose root's parent is launchd or whose root runs from inside an app
+   * bundle, never creates a grant (grantRootOf).
+   */
+  root: ProcessRef & { name: string; path: string | null }
 }
 
 /** What the user picked in an approval (panel dropdown or terminal). minutes: integer 1..MAX_GRANT_MINUTES. */
@@ -461,7 +469,10 @@ export interface AgentDetection {
   agent: { name: string; pid: number | null; via: 'executable' | 'marker'; marker?: string } | null
   /**
    * Where a token from this requester would be bound: the agent's process (via executable); null for a marker-only
-   * agent; with no agent, the peer's parent unless it is launchd (then null).
+   * agent; with no agent, the process that ran `locket` (the peer's parent; for the packaged CLI, the parent of its
+   * launcher) unless it is launchd (then null). With no agent this is also where a user grant this requester approves
+   * is bound, unless the root's own parent is launchd or the root runs from inside an app bundle (detect.ts
+   * grantRootOf; then, as with no root, no grant).
    */
   root: (ProcessRef & { name: string; path: string | null }) | null
   chain: ChainItem[]
@@ -555,7 +566,7 @@ export type AuditOutcome =
 
 export interface AuditEntry {
   ts: string
-  op: string                // Request['type'], or 'lock' / 'token_end' for agent-initiated events
+  op: string                // Request['type'], or 'lock' / 'token_end' / 'grant_end' for agent-initiated events
   pid: number               // the peer's pid (verified when `verified`), else caller.pid
   client?: 'cli' | 'window' // caller.client (self-reported)
   project: string | null    // project name at the time

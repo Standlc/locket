@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { table, when } from '../src/cli/format.js'
 import { formatDotenv } from '../src/dotenv.js'
 import { requesterLines } from '../src/cli/commands/agent.js'
+import { outcomeCell } from '../src/cli/commands/log.js'
 import type { GrantView, Request, Response, StatusResponse, TokenView } from '../src/protocol.js'
 import type { AuditEntry } from '../src/types.js'
 import { DEFAULT_SETTINGS, NESTED_MARKER, TOKEN_ENV } from '../src/types.js'
@@ -219,9 +220,14 @@ describe('env', () => {
 
 const RUN_GRANT: GrantView = {
   id: 'aaaa1111-0000-4000-8000-000000000001', kind: 'run', project: { id: 'p-api', name: 'api' }, env: 'staging', names: 'all',
-  until: 'time', created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'locket ← zsh ← iTerm2',
+  until: 'time', created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'locket ← zsh (800) ← iTerm2',
+  root: { pid: 800, name: 'zsh', path: '/bin/zsh' },
 }
-const WRITE_GRANT: GrantView = { ...RUN_GRANT, id: 'bbbb2222-0000-4000-8000-000000000002', kind: 'write', until: 'lock', expires_at: NOW + 12 * 3_600_000 }
+/** From an older protocol-2 agent, which sends no root: WHO falls back to the requester's chain. */
+const WRITE_GRANT: GrantView = {
+  id: 'bbbb2222-0000-4000-8000-000000000002', kind: 'write', project: { id: 'p-api', name: 'api' }, env: 'staging', names: 'all',
+  until: 'lock', created_at: NOW, expires_at: NOW + 12 * 3_600_000, requester: 'locket ← zsh ← iTerm2',
+}
 const SESSION_TOKEN: TokenView = {
   id: 'cccc3333-0000-4000-8000-000000000003', project: { id: 'p-api', name: 'api' }, env: 'staging', names: ['PSQL_URL', 'STRIPE_KEY'],
   requested: ['PSQL_URL', 'STRIPE_KEY'], label: 'claude: fix the failing payment tests',
@@ -234,11 +240,11 @@ const TIMED_TOKEN: TokenView = {
 }
 
 describe('grants and lock', () => {
-  it('grants ls: KIND PROJECT ENV NAMES EXPIRES WHO ID, tokens included (golden)', async () => {
+  it('grants ls: KIND PROJECT ENV NAMES EXPIRES WHO ID, tokens included; WHO of a grant is the session it is bound to (golden)', async () => {
     const f = fake({ now: NOW, respond: () => ({ type: 'grants', grants: [RUN_GRANT, WRITE_GRANT], tokens: [SESSION_TOKEN, TIMED_TOKEN] }) })
     expect(await f.run(['grants', 'ls'])).toBe(0)
     expect(stdout()).toBe(table([
-      ['run', 'api', 'staging', 'all', when(NOW + 15 * 60_000, NOW), 'locket ← zsh ← iTerm2', 'aaaa1111'],
+      ['run', 'api', 'staging', 'all', when(NOW + 15 * 60_000, NOW), 'zsh (800) session', 'aaaa1111'],
       ['write', 'api', 'staging', 'all', `lock (max ${when(NOW + 12 * 3_600_000, NOW)})`, 'locket ← zsh ← iTerm2', 'bbbb2222'],
       ['token', 'api', 'staging', 'PSQL_URL,STRIPE_KEY', 'claude (4242) exits', 'claude (4242) "claude: fix the failing…"', 'cccc3333'],
       ['token', 'api', 'staging', 'DB_URL', when(NOW + 60 * 60_000, NOW), 'zsh (812)', 'abcd4444'],
@@ -303,6 +309,13 @@ describe('log', () => {
     expect(await fake().run(['log'])).toBe(0)
     expect(stderr()).toBe('no log entries\n')
   })
+
+  it('agent-initiated ends: a token or grant whose session exited, a lock event', () => {
+    const base = { ts: new Date(NOW).toISOString(), pid: 1, project: 'api', env: 'staging', cwd: '/', repo: null, command: [], names: [], outcome: 'none' as const }
+    expect(outcomeCell({ ...base, op: 'grant_end', grant_id: 'aaaa1111-x', detail: 'session_ended' })).toBe('none session_ended')
+    expect(outcomeCell({ ...base, op: 'token_end', token_id: 'cccc3333-x', detail: 'session_ended' })).toBe('none session_ended')
+    expect(outcomeCell({ ...base, op: 'lock', detail: 'screen_locked' })).toBe('none screen_locked')
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -338,15 +351,18 @@ describe('terminal-safe output', () => {
   })
 
   it('grants ls: requesters, process names and token labels show as text; the label is cut after cleaning', async () => {
-    const grant: GrantView = { ...RUN_GRANT, requester: 'locket ← zsh\x1b[2K\r ← iTerm2' }
+    // A bound grant shows its session root; one from an older agent (no root) falls back to the requester's chain.
+    const bound: GrantView = { ...RUN_GRANT, root: { ...RUN_GRANT.root!, name: 'zsh\x1b[2K\r' } }
+    const legacy: GrantView = { ...WRITE_GRANT, requester: 'locket ← zsh\x1b[2K\r ← iTerm2' }
     const token: TokenView = {
       ...SESSION_TOKEN, agent: null, label: `fix tests${RLO}${ZWSP} now\x1b[8m hidden`,
       root: { ...SESSION_TOKEN.root, name: 'cla\x1b[31mude' },
     }
-    const f = fake({ now: NOW, respond: () => ({ type: 'grants', grants: [grant], tokens: [token] }) })
+    const f = fake({ now: NOW, respond: () => ({ type: 'grants', grants: [bound, legacy], tokens: [token] }) })
     expect(await f.run(['grants', 'ls'])).toBe(0)
     expect(stdout()).toBe(table([
-      ['run', 'api', 'staging', 'all', when(NOW + 15 * 60_000, NOW), 'locket ← zsh�[2K↵ ← iTerm2', 'aaaa1111'],
+      ['run', 'api', 'staging', 'all', when(NOW + 15 * 60_000, NOW), 'zsh�[2K↵ (800) session', 'aaaa1111'],
+      ['write', 'api', 'staging', 'all', `lock (max ${when(NOW + 12 * 3_600_000, NOW)})`, 'locket ← zsh�[2K↵ ← iTerm2', 'bbbb2222'],
       ['token', 'api', 'staging', 'PSQL_URL,STRIPE_KEY', 'cla�[31mude (4242) exits', 'cla�[31mude (4242) "fix tests�� now�[8m hid…"', 'cccc3333'],
     ], { header: ['KIND', 'PROJECT', 'ENV', 'NAMES', 'EXPIRES', 'WHO', 'ID'] }) + '\n')
     expect(stdout()).not.toMatch(CONTROL)
