@@ -138,6 +138,13 @@ From the CLI, preview the names first, then import the file.
 
 When a run needs approval on this Mac, the app opens a standalone window showing the command, working directory,
 project, environment and secret names. Approval in this window covers one invocation.
+A long command says how many lines continue below it. Approve stays off until you scroll to the end of the command.
+It also waits until each of these has been fully on screen, at once or while scrolling: the title, the requesting
+processes, the working directory, the command box, the project and environment, and any warning about the requester. In
+a window that fits, they are on screen at once.
+In a token request, Allow waits the same way for the title, the count of secrets and the duration, with its custom
+amount and unit when shown. Neither waits for the lists of secret names. The run window's title and the token
+request's count say how many secrets are asked for.
 For repeated runs in an agent session, use `locket request` to choose the secrets and token duration.
 After you approve, macOS asks for Touch ID or your login password. If the window times out or can't open,
 `locket run` exits before starting the program. It never asks for permission in the terminal.
@@ -437,7 +444,8 @@ is bound to that wrapper. So a grant approved through `npm run dev:cli` ends whe
 The UI has shadcn Button, Input, Textarea and Badge components with Lucide icons. See
 [the component guide](src/window/ui/components/README.md) to add more.
 
-Run `npm run typecheck` and `npm test` for automated checks. To compile the standalone CLI into
+Run `npm run typecheck` and `npm test` for automated checks. On a Mac, `npm test` also lays out the
+approval windows in a hidden Electron, which shows nothing on screen. To compile the standalone CLI into
 `dist/`, run `npm run build`. The [manual test script](scripts/manual-test.sh) walks through
 Touch ID, approval windows, screen lock, and SSH on a Mac using temporary vaults.
 For the packaged app and its bundled CLI, follow [Publishing an update](#publishing-an-update).
