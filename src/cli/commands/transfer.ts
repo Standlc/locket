@@ -5,6 +5,8 @@
  * number, nothing written); `--dry-run` prints the names only, with no request. Then the project and environment as
  * `add` does (ARCHITECTURE §13): the repo's project is created when none of its own matches (`create.project: true`),
  * a missing environment is asked about on a TTY. One request; existing entries are replaced (they keep their ids).
+ * After importing ./.env the CLI suggests deleting it. Import skips comments, so when the file has a commented-out
+ * assignment (a setting Locket refused, perhaps) it first says to save what is still needed.
  * export: `--i-know` required; always a fresh approval; NAME=value lines on stdout.
  */
 import fs from 'node:fs/promises'
@@ -27,6 +29,9 @@ function errnoCode(e: unknown): string {
   if (typeof e === 'object' && e !== null && typeof (e as { code?: unknown }).code === 'string') return (e as { code: string }).code
   return 'unknown error'
 }
+
+/** A commented-out assignment (`# NODE_OPTIONS=…`), which import skips. */
+const COMMENTED_ASSIGNMENT = /^[ \t]*#[# \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=/m
 
 export const EXPORT_REFUSAL = 'export prints every value in plaintext; add --i-know to confirm'
 
@@ -71,7 +76,10 @@ export function register(program: Command, deps: CliDeps): void {
       const replaced = res.imported?.updated.length ?? 0
       ui.info(`imported ${added + replaced} into ${placeText(res.project.name, choice.env)} (${added} new, ${replaced} replaced)`)
       reportOutcome({ ...res, warnings: [] }, deps.now())
-      if (path.resolve(file) === path.resolve('.env')) ui.info('next: rm .env && echo .env >> .gitignore')
+      if (path.resolve(file) === path.resolve('.env')) {
+        if (COMMENTED_ASSIGNMENT.test(text)) ui.warn('.env has commented-out lines, which were not imported: save any you need before you delete it')
+        ui.info('next: rm .env && echo .env >> .gitignore')
+      }
     })
 
   program

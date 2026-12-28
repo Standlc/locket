@@ -631,6 +631,15 @@ describe('folders and import files', () => {
       const priv = await t.call({ call: 'choose_import_file', projectId: BILLING })
       expect(priv).toEqual({ ok: false, error: { code: 'invalid_request', message: 'Choose a .env file outside the app’s private data folder.', hints: [] } })
       expect(JSON.stringify(priv)).not.toContain(home)
+
+      // A denied setting: the whole advice reaches the page (it has no hints to show), never the value.
+      fs.writeFileSync(path.join(dir, '.env'), 'NODE_OPTIONS=FAKE-IMPORTED-DRAFT-51c2\n')
+      t.presenter.importFile = path.join(dir, '.env')
+      t.agent.handler = req => ok(req['type'] === 'project_directory' ? { type: 'project_directory', directory: dir } : session(true))
+      const denied = errorOf(await t.call({ call: 'choose_import_file', projectId: BILLING }))
+      expect(denied.message!.split('\n').at(0)).toBe('NODE_OPTIONS on line 1 cannot be imported (nothing was imported)')
+      expect(denied.message!.split('\n').at(-1)).toBe('the file may hold the only copy of a setting: save it before you remove that line, then import again')
+      expect(denied.message).not.toContain('FAKE-IMPORTED')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }

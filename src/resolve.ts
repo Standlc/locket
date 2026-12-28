@@ -5,6 +5,7 @@
  * Hint convention: a shell command, optionally followed by two spaces and `# note`. Detail lines go in the message
  * after a "\n".
  */
+import { DENIED_NAME_RULE, DENIED_NAME_SECRET, deniedEnvName, settingPlace } from './denied-names.js'
 import type { Entry, Environment, MissingEntry, Project } from './types.js'
 import { ENV_NAME_RE, RESERVED_ENV_NAMES, SecretsError } from './types.js'
 
@@ -143,6 +144,50 @@ export function resolveRun(
   chosen.sort(byName)
   missing.sort(byName)
   return { chosen, missing }
+}
+
+/**
+ * ARCHITECTURE §3 "Denied variable names": why a run may not inject `names` or set `injectAs`, or null when it may.
+ * Shared by the agent's `run` and the CLI's own guard (run/spawn.ts), so both say the same.
+ * - Denied entries: `invalid_name` "A, B in PROJECT [ENV] cannot be injected by locket run (nothing was run)", each
+ *   reason, and hints for every one of them, in the order that never loses a value: read it (`locket get --reveal`),
+ *   remove the entry, set it on the command; or rename the entry. `VALUE`, `CMD` and `NEW_NAME` are for the user to
+ *   fill in: no value is shown, and a pasted command must not lose the `--only` this run had.
+ * - A denied inject_as: `invalid_request`; its value is the environment's name, so there is nothing to keep.
+ * `flag` is the ` --project NAME` text (projectFlag), or ''.
+ */
+export function deniedRunError(
+  run: { project: string; env: string; flag: string; names: string[]; injectAs: string | undefined },
+): SecretsError | null {
+  const { project, env, flag, injectAs } = run
+  const denied = run.names.flatMap(n => { const why = deniedEnvName(n); return why === null ? [] : [{ n: shellJoin([n]), why }] })
+  if (denied.length > 0) {
+    const names = denied.map(d => d.n)
+    const at = `--env ${env}${flag}`
+    return new SecretsError(
+      'invalid_name',
+      `${names.join(', ')} in ${project} [${env}] cannot be injected by locket run (nothing was run)\n`
+        + `${denied.map(d => `${d.n}: ${d.why}`).join('\n')}\n${DENIED_NAME_RULE}\n`
+        + `keep a setting outside locket: save its value, remove the entry, then set it ${settingPlace(names)}\n${DENIED_NAME_SECRET}`,
+      [
+        ...names.map(n => `locket get ${n} ${at} --reveal  # for a setting: save the value it prints`),
+        ...names.map(n => `locket rm ${n} ${at}  # then remove the entry`),
+        `locket run ${at} -- env ${names.map(n => `${n}='VALUE'`).join(' ')} CMD  # and set it ${settingPlace(names)}`,
+        ...names.map(n => `locket mv ${n} NEW_NAME ${at}  # for a secret: rename it instead`),
+      ],
+    )
+  }
+  const why = injectAs !== undefined ? deniedEnvName(injectAs) : null
+  if (injectAs === undefined || why === null) return null
+  return new SecretsError(
+    'invalid_request',
+    `environment ${env} of ${project} sets ${injectAs} (inject_as), which locket run does not set (nothing was run)\n`
+      + `${injectAs}: ${why}\n${DENIED_NAME_RULE}`,
+    [
+      `locket env add ${env} --inject-as APP_ENV${flag}  # another variable`,
+      `locket env add ${env} --no-inject-as${flag}`,
+    ],
+  )
 }
 
 /** Characters that need no quoting in a POSIX shell word. */

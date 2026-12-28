@@ -4,6 +4,9 @@
  * persists), re-checks the §3 invariants and throws invalid_request / exists / not_found / invalid_name / unknown_env
  * / invalid_scope with plain messages; the pinned user-facing messages are the agent's, which validates first.
  * The on-disk file is untrusted: unlock() verifies the MAC and is cheap enough to call on every request.
+ * Denied variable names (denied-names.ts) are refused only where a write creates an entry under one (a new entry, a
+ * rename, a move, a copy to a new target) or sets one as inject_as; vaultFileProblem never applies them, so a vault
+ * that already holds such a name opens, and that entry can still be edited in place, renamed away or removed.
  * No Date.now(): timestamps come from VaultDeps.now.
  */
 import fs from 'node:fs/promises'
@@ -25,6 +28,7 @@ import {
 import { formatScopeRule, scopeRuleEquals } from '../scopes.js'
 import { isValidProjectName, sameProjectName } from '../projects.js'
 import { environmentList, isValidEnvName } from '../resolve.js'
+import { deniedEnvName, deniedNameMessage } from '../denied-names.js'
 
 export interface VaultDeps { now?: () => number }
 
@@ -285,6 +289,12 @@ function validateEntryName(name: unknown): asserts name is string {
   }
 }
 
+/** A write that creates an entry under `name` (never a read: older vaults may hold such names). */
+function refuseDeniedEntryName(name: string): void {
+  const why = deniedEnvName(name)
+  if (why !== null) throw new SecretsError('invalid_name', deniedNameMessage(name, why))
+}
+
 function validateProjectName(name: unknown): asserts name is string {
   if (typeof name !== 'string' || !isValidProjectName(name)) {
     throw new SecretsError('invalid_name', `invalid project name ${describeName(name)}\nnames: letters, digits, _ . - and /`)
@@ -300,7 +310,10 @@ function validateEnvName(name: unknown): asserts name is string {
   }
 }
 
+/** Setting an inject_as (addEnvironment, updateEnvironment): the denied names, then the format rules. */
 function validateInjectAs(name: unknown, env: string): asserts name is string {
+  const why = typeof name === 'string' ? deniedEnvName(name) : null
+  if (why !== null) throw new SecretsError('invalid_request', deniedNameMessage(name as string, why, 'inject_as variable'))
   if (!isValidInjectAs(name)) {
     throw new SecretsError(
       'invalid_request',
@@ -656,7 +669,7 @@ export class Vault {
 
   // ---- environments ----------------------------------------------------------------
 
-  /** Appends an environment (name valid and free; inject_as valid when given; an empty inject_as means none). */
+  /** Appends an environment (name valid and free; inject_as valid and not denied when given; an empty one means none). */
   addEnvironment(id: string, env: Environment): void {
     this.requireUnlocked()
     const project = this.requireProject(id)
@@ -673,7 +686,7 @@ export class Vault {
     this.apply(() => { project.environments.push(next) })
   }
 
-  /** Sets (or, with null, removes) an environment's inject_as. */
+  /** Sets (valid and not denied) or, with null, removes an environment's inject_as. */
   updateEnvironment(id: string, name: string, injectAs: string | null): void {
     this.requireUnlocked()
     const project = this.requireProject(id)
@@ -760,7 +773,8 @@ export class Vault {
    * Add (`replace` false: the entry must not exist → `exists`) or edit (`replace` true: it must exist → `not_found`) one
    * entry of (project, env), encrypting `plaintext` under its entry AAD. Creating: a new id, kind ?? 'value', notes
    * when given, created_at now. Editing: the same id (grants and tokens naming it keep covering it), kind and notes
-   * changed only when given. Errors: invalid_name, unknown_env, not_found (project), invalid_request (size, kind).
+   * changed only when given. Errors: invalid_name (a denied name only when creating), unknown_env, not_found
+   * (project), invalid_request (size, kind).
    */
   setEntry(
     projectId: string, env: string, name: string, plaintext: Buffer,
@@ -785,6 +799,7 @@ export class Vault {
     if (existing === undefined && opts.replace === true) {
       throw new SecretsError('not_found', `${name} has no ${env} entry in ${project.name}`)
     }
+    if (existing === undefined) refuseDeniedEntryName(name)
     const entryId = existing?.id ?? randomId()
     const value = encryptWithAad(sub.enc, plaintext, entryAad({ projectId: project.id, env, entryId }), this.now())
     return this.apply(() => {
@@ -801,7 +816,10 @@ export class Vault {
     })
   }
 
-  /** Edit atomically, preserving identity and omitted fields. Environment moves rebind the ciphertext's AAD. */
+  /**
+   * Edit atomically, preserving identity and omitted fields. Environment moves rebind the ciphertext's AAD. A rename or
+   * move to a denied name is invalid_name; an edit in place of an entry that already has one is not.
+   */
   updateEntry(projectId: string, env: string, name: string, patch: {
     toName?: string; toEnv?: string; value?: Buffer; kind?: EntryKind; notes?: string | null
   }): Entry {
@@ -812,6 +830,7 @@ export class Vault {
     const toName = patch.toName ?? name
     const toEnv = patch.toEnv ?? env
     validateEntryName(toName)
+    if (toName !== name || toEnv !== env) refuseDeniedEntryName(toName)
     this.requireEnv(project, toEnv)
     if (project.entries.some(e => e !== entry && e.env === toEnv && e.name === toName)) {
       throw new SecretsError('exists', `${toName} already has a ${toEnv} entry in ${project.name}`)
@@ -851,10 +870,14 @@ export class Vault {
     this.apply(() => { project.entries = project.entries.filter(e => e !== entry) })
   }
 
-  /** Within (project, env): `to` valid and free (`exists`). The entry keeps its id and ciphertext (the AAD has no name). */
+  /**
+   * Within (project, env): `to` valid, not denied, and free (`exists`). The entry keeps its id and ciphertext (the AAD
+   * has no name). Renaming an entry with a denied name to an allowed one is how such an entry is fixed.
+   */
   renameEntry(projectId: string, env: string, from: string, to: string): void {
     this.requireUnlocked()
     validateEntryName(to)
+    refuseDeniedEntryName(to)
     const project = this.requireProject(projectId)
     this.requireEnv(project, env)
     const entry = this.requireEntry(project, env, from)
@@ -868,8 +891,8 @@ export class Vault {
    * Copy one value from (project, env, name) to (to.projectId, to.env) under the same name, decrypting and
    * re-encrypting here under the target entry's AAD; the value never leaves the vault module. The target environment
    * must exist (unknown_env); the same project and environment → invalid_request; an existing target needs `replace`
-   * (`exists`) and keeps its entry id, created_at and notes; a new target gets a new id and the source's notes. The
-   * target takes the source's kind. Returns the target entry.
+   * (`exists`) and keeps its entry id, created_at and notes; a new target gets a new id and the source's notes (a
+   * new target under a denied name → invalid_name). The target takes the source's kind. Returns the target entry.
    */
   copyEntry(
     from: { projectId: string; env: string; name: string },
@@ -889,6 +912,7 @@ export class Vault {
     if (existing !== undefined && opts.replace !== true) {
       throw new SecretsError('exists', `${from.name} already has a ${to.env} entry in ${target.name}`)
     }
+    if (existing === undefined) refuseDeniedEntryName(from.name)
     const entryId = existing?.id ?? randomId()
     const plaintext = this.decrypt(source.id, entry)
     let value: Entry['value']

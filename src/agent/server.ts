@@ -22,7 +22,10 @@
  *
  * Authorization (§9): one rule, the table of §9.1, the same in every environment.
  * - Validation and resolution first (the user never approves a request that then fails); a `run --strict` with missing
- *   entries is audited `missing` before any authorization; a run of zero entries needs none.
+ *   entries is audited `missing` before any authorization; a run of zero entries needs none. Denied variable names
+ *   (denied-names.ts, §3) are part of validation: no write creates an entry under one or sets one as inject_as, and a
+ *   run (token or not) that would inject one, or set a denied inject_as, is refused whole with the fix (get and rm,
+ *   or mv).
  * - Fresh approval (§9.2): `auth.passphrase` (always verified when present) → a covering grant (eligible requesters
  *   inside the grant's session only) → the approval panel through the helper (se protector, caller.gui, helper
  *   `se && gui`, queued ≤ 45 s) → needs_unlock. Grants are created only after the op succeeded, never for a gone
@@ -89,7 +92,7 @@ import {
 import type { ScopeContext } from '../scopes.js'
 import { displayPath, formatScopeRule, matchesScope } from '../scopes.js'
 import type { EnvironmentHolder } from '../resolve.js'
-import { isValidEnvName, projectFlag, resolveRun, selectEnvironment, shellJoin } from '../resolve.js'
+import { deniedRunError, isValidEnvName, projectFlag, resolveRun, selectEnvironment, shellJoin } from '../resolve.js'
 import {
   compareProjectNames, deriveProjectName, findProject, isValidProjectName, projectRuleFor,
   projectSummary, repoRule, resolveProject, resolvedView, ruleOwner, sameProjectName, selectProject,
@@ -106,6 +109,7 @@ import type { TokenHintContext } from './tokens.js'
 import { agentLabel, chainText, detectAgent, grantRootOf, unverifiedText } from './detect.js'
 import { appendAudit } from './audit.js'
 import { ProjectDirectories } from './project-directories.js'
+import { DENIED_NAME_RULE, deniedEnvName, deniedNameMessage, keepSettingLines } from '../denied-names.js'
 import type { DenialReason, HelperAvailability, HelperOptions, HelperWatch, ReasonParts, WatchEvent } from '../native/helper.js'
 import {
   HELPER_PROTOCOL, Helper, SE_AGREE_DEFAULT_TIMEOUT_S, TOKEN_DURATION_OPTIONS, buildReason, findHelper, resolveHelper, tokenPreselect, truncateReason,
@@ -408,7 +412,33 @@ function invalidEnvName(name: string): SecretsError {
   )
 }
 
+/**
+ * §3 "Denied variable names": a write that would create an entry under one of `names` (set without replace, import,
+ * rename, copy to a new target, update_entry renaming or moving). invalid_name, before any authorization.
+ */
+function refuseDeniedNames(names: string[], what = ''): void {
+  const denied = names.flatMap(n => { const why = deniedEnvName(n); return why === null ? [] : [{ n, why }] })
+  if (denied.length === 0) return
+  if (denied.length === 1 && what === '') throw new SecretsError('invalid_name', deniedNameMessage(denied[0]!.n, denied[0]!.why))
+  throw new SecretsError('invalid_name',
+    `${denied.map(d => d.n).join(', ')} cannot be ${denied.length > 1 ? 'secret names' : 'a secret name'}${what}\n`
+      + `${denied.map(d => `${d.n}: ${d.why}`).join('\n')}\n${DENIED_NAME_RULE}\n${keepSettingLines(denied[0]!.n, ...denied.slice(1).map(d => d.n))}`)
+}
+
+/**
+ * §3 "Denied variable names" at `run` (with or without a token), before authorization: an environment holding an
+ * entry with a denied name among those the run would inject, or whose inject_as is denied, from a vault written before
+ * the list existed. Refused whole (nothing injected), naming the entries and how to fix them without losing a value
+ * (deniedRunError); get, rm and mv still work.
+ */
+function refuseDeniedRun(project: Project, env: string, environment: Environment, chosen: { name: string }[], flag: string): void {
+  const refused = deniedRunError({ project: project.name, env, flag, names: chosen.map(e => e.name), injectAs: environment.inject_as })
+  if (refused !== null) throw refused
+}
+
 function checkInjectAs(v: string): void {
+  const why = deniedEnvName(v)
+  if (why !== null) throw new SecretsError('invalid_request', deniedNameMessage(v, why, 'inject_as variable'))
   if (!isValidEntryName(v) || v === TOKEN_ENV) {
     throw new SecretsError(
       'invalid_request',
@@ -1954,6 +1984,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       await record(st, 'run', 'missing', { detail: `missing: ${res.missing.map(m => m.name).join(', ')}` })
       throw missingError(project, env, res.missing, flag)
     }
+    refuseDeniedRun(project, env, environment, res.chosen, flag)
     if (res.chosen.length === 0) {
       await record(st, 'run', 'none')
       return runResponse(project, env, environment, [], res.missing, 'none', st)
@@ -2019,6 +2050,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       await record(st, 'run', 'missing', { detail: `missing: ${res.missing.map(m => m.name).join(', ')}` })
       throw missingError(project, env, res.missing, flag)
     }
+    refuseDeniedRun(project, env, environment, res.chosen, flag)
     checkTokenSession(st.identity, tokenRecord, exitWatchRunning(), ctx)          // steps 4-5
     checkTokenCoverage(tokenRecord, { projectId: project.id, projectName: project.name, env, entries: res.chosen },
       nameOf(tokenRecord.projectId) ?? tokenRecord.projectId, ctx)                   // step 6
@@ -2112,6 +2144,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const v = requireVault()
     const file = v.file
     if (!isValidEntryName(req.name)) throw invalidNames([req.name])
+    if (req.replace !== true) refuseDeniedNames([req.name])   // add creates it; edit needs it to exist already
     st.names = [req.name]
     const value = Buffer.from(req.value, 'base64')
     try {
@@ -2179,6 +2212,8 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       st.project = t.name
       const { env, create: createEnv } = writeEnv(t, req.env, req.create?.env, e => `locket import FILE --env ${e}${t.flag}`)
       st.env = env
+      const there = new Set(t.project !== null && !createEnv ? t.project.entries.filter(e => e.env === env).map(e => e.name) : [])
+      refuseDeniedNames(plan.filter(x => !there.has(x.name)).map(x => x.name), ' (nothing was imported)')
       const creating = t.create !== null || createEnv
       const covered = !creating && st.eligible && t.project !== null ? grants.coveringWrite(t.project.id, env, st.identity, now()) : null
       const detail = creationDetail(t, createEnv ? env : null).join('; ')
@@ -2247,6 +2282,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     const toName = req.toName ?? req.name
     const toEnv = req.toEnv === undefined ? env : selectEnvironment(project, req.toEnv, { projectFlag: flag })
     if (!isValidEntryName(toName)) throw invalidNames([toName])
+    if (toName !== req.name || toEnv !== env) refuseDeniedNames([toName])   // an edit in place keeps working
     if (project.entries.some(e => e !== entry && e.env === toEnv && e.name === toName)) {
       throw new SecretsError('exists', `${toName} already has a ${toEnv} entry in ${project.name}`)
     }
@@ -2302,6 +2338,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     st.env = env
     st.names = req.from === req.to ? [req.from] : [req.from, req.to]
     if (!isValidEntryName(req.to)) throw invalidNames([req.to])
+    refuseDeniedNames([req.to])
     if (!project.entries.some(e => e.env === env && e.name === req.from)) throw entryNotFound(project, env, req.from, flag)
     if (project.entries.some(e => e.env === env && e.name === req.to)) {
       throw new SecretsError('exists', `${req.to} already has a ${env} entry in ${project.name}`, [`locket ls${flag}`])
@@ -2350,6 +2387,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
         [`locket cp ${shellJoin([req.name])} --from ${from} --to ${to}${flag}${toFlag} --replace`],
       )
     }
+    if (!target.entries.some(e => e.env === to && e.name === req.name)) refuseDeniedNames([req.name])
     const detail = `copies ${req.name} from ${where(source.name, from)} to ${where(target.name, to)}`
     const v = await adminWrite(req, st, {
       project: label(source), env: from, names: [req.name], detail, title: `Change ${target.name}`,

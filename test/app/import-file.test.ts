@@ -9,6 +9,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ImportFileError, readImportFile } from '../../src/app/main/import-file.js'
+import { importEntries } from '../../src/import-file.js'
 
 const SOURCE = 'IMPORT_TEST=FAKE-IMPORTED-DRAFT-51c2\nEMPTY=\n'
 let root: string
@@ -46,6 +47,21 @@ describe('readImportFile', () => {
     expect(await readImportFile(path.join(root, 'link.env'), [home])).toEqual({ name: 'link.env', text: SOURCE })
     fs.writeFileSync(file, '﻿A=1\n')
     expect((await readImportFile(file, [home])).text).toBe('A=1\n')
+  })
+
+  it('refuses a file naming a denied variable with the message the CLI prints, which says how to keep a setting', async () => {
+    const file = path.join(root, '.env')
+    const text = 'A=1\nNODE_OPTIONS=FAKE-IMPORTED-setting\n'
+    fs.writeFileSync(file, text)
+    let cli = ''
+    try { importEntries(text, '.env') } catch (e) { cli = (e as Error).message }
+    const m = await message(file)
+    expect(m).toBe(cli)
+    expect(m.split('\n').slice(-3)).toEqual([
+      "keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env NODE_OPTIONS='VALUE' CMD",
+      'other processes can see command lines: give a secret another name instead',
+      'the file may hold the only copy of a setting: save it before you remove that line, then import again',
+    ])
   })
 
   it('refuses unsafe files', async () => {

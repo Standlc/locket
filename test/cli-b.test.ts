@@ -155,6 +155,13 @@ describe('env', () => {
     expect(await g.run(['env', 'add', 'staging', '--no-inject-as'])).toBe(0)
     expect(g.requests[1]).toMatchObject({ type: 'env_update', name: 'staging', inject_as: null })
     resetOutput()
+    // A denied variable is refused before any request (the agent would refuse it too).
+    const d = fake({ respond: () => projectResponse(API, IN_API) })
+    expect(await d.run(['env', 'add', 'staging', '--inject-as', 'PATH'])).toBe(2)
+    expect(stderr().split('\n')[0]).toBe('error: PATH cannot be an inject_as variable: it chooses which programs run')
+    expect(stderr()).not.toContain('keep a setting')   // an inject_as holds the environment's name, not a setting
+    expect(d.requests).toEqual([])
+    resetOutput()
     const h = fake({ respond: () => ({ type: 'error', code: 'exists', message: 'environment staging already exists in api' }) })
     expect(await h.run(['env', 'add', 'staging'])).toBe(1)
     expect(h.requests[1]).toMatchObject({ type: 'env_add', name: 'staging' })
@@ -556,6 +563,46 @@ describe('import and export', () => {
     fs.writeFileSync(file, 'GOOD=1\n-----BEGIN=x\n')
     expect(await f.run(['import', file, '--env', 'staging'])).toBe(2)
     expect(f.requests).toEqual([])
+  })
+
+  it('import refuses a denied setting whole: how to keep it outside locket, and to save it before removing its line', async () => {
+    const f = fake()
+    const file = path.join(f.home, 'app.env')
+    fs.writeFileSync(file, 'DB_URL=postgres://x\nNODE_OPTIONS=--max-old-space-size=4096\n')
+    const refusal = errorText('NODE_OPTIONS on line 2 cannot be imported (nothing was imported)\n'
+      + 'NODE_OPTIONS: Node loads code from its --require and --import options\n'
+      + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust\n'
+      + "keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env NODE_OPTIONS='VALUE' CMD\n"
+      + 'other processes can see command lines: give a secret another name instead\n'
+      + 'the file may hold the only copy of a setting: save it before you remove that line, then import again')
+    expect(await f.run(['import', file, '--env', 'staging'])).toBe(2)
+    expect(stderr()).toBe(refusal)
+    resetOutput()
+    expect(await f.run(['import', file, '--dry-run'])).toBe(2)
+    expect(stderr()).toBe(refusal)
+    expect(f.requests).toEqual([])
+  })
+
+  it('after importing ./.env: the suggestion to delete it, after a warning when it has commented-out lines', async () => {
+    const f = fake({ respond: () => projectResponse(API, IN_API, { imported: { created: ['A'], updated: [] } }) })
+    const summary = 'imported 1 into api [staging] (1 new, 0 replaced)\n'
+    const next = 'next: rm .env && echo .env >> .gitignore\n'
+    const cwd = process.cwd()
+    process.chdir(f.home)
+    try {
+      fs.writeFileSync('.env', '# the database\nA=1 # not = a setting\n')
+      expect(await f.run(['import', '.env', '--env', 'staging'])).toBe(0)
+      expect(stderr()).toBe(summary + next)
+      // The line Locket refused, commented out to get past the refusal: deleting the file would lose it.
+      for (const line of ['# NODE_OPTIONS=--max-old-space-size=4096', '  #export NODE_OPTIONS = x', '## NODE_OPTIONS=x']) {
+        resetOutput()
+        fs.writeFileSync('.env', `A=1\n${line}\n`)
+        expect(await f.run(['import', '.env', '--env', 'staging'])).toBe(0)
+        expect(stderr()).toBe(`${summary}! .env has commented-out lines, which were not imported: save any you need before you delete it\n${next}`)
+      }
+    } finally {
+      process.chdir(cwd)
+    }
   })
 
   it('export needs --i-know; prints NAME=value lines and a warning', async () => {
