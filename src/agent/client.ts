@@ -90,8 +90,8 @@ export interface ClientOptions {
  */
 export type AgentPresence = 'running' | 'busy' | 'unauthenticated' | 'none'
 
-/** The agent took the request and did not answer before the deadline. */
-class NoAnswerError extends SecretsError {}
+/** The agent took the request and did not answer before the deadline. It may still act on it. */
+export class NoAnswerError extends SecretsError {}
 
 /** request() deadline: longer than the helper's 60 s Touch ID timeout, so the agent always answers first. */
 export const DEFAULT_TIMEOUT_MS = 120_000

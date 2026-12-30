@@ -8,6 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { table, when } from '../src/cli/format.js'
 import { formatDotenv } from '../src/dotenv.js'
+import { NoAnswerError, type AgentClient, type ClientOptions } from '../src/agent/client.js'
 import { requesterLines } from '../src/cli/commands/agent.js'
 import { outcomeCell } from '../src/cli/commands/log.js'
 import type { GrantView, Request, Response, StatusResponse, TokenView } from '../src/protocol.js'
@@ -532,19 +533,29 @@ describe('agent status and doctor', () => {
     expect(await f.run(['agent', 'status'])).toBe(0)
     const lines = stdout().split('\n')
     expect(lines[0]).toBe('agent: running, but it did not answer in time; it may be waiting for an approval')
-    expect(lines).toEqual(expect.arrayContaining(['unlocked: unknown', 'grants: unknown', 'tokens: unknown', 'helper: unknown (agent did not answer)']))
+    expect(lines).toEqual(expect.arrayContaining(['unlocked: unknown', 'grants: unknown', 'tokens: unknown', 'helper: unknown (agent did not answer)', 'settings: unknown']))
     resetOutput()
     expect(await f.run(['doctor'])).toBe(1)   // the fake home has no vault
     expect(stdout()).toContain('! agent running, but it did not answer in time; it may be waiting for an approval\n')
     expect(stdout()).not.toMatch(/stale|agent not running|agent did not answer \(/)
     expect(f.requests).toEqual([])
     resetOutput()
-    expect(await f.run(['agent', 'stop'])).toBe(1)
-    expect(f.requests).toEqual([{ type: 'shutdown', v: 2 }])
-    expect(f.connects).toEqual([{ home: f.home, autoStart: false, timeoutMs: 3000 }])
+    const sent: Request[] = []
+    const connect = async (opts: ClientOptions): Promise<AgentClient> => {
+      expect(opts).toEqual({ home: f.home, autoStart: false, timeoutMs: 3000 })
+      return { request: async (req: Request) => { sent.push(req); throw new NoAnswerError('agent_unavailable', 'the agent did not answer within 3 s') } } as unknown as AgentClient
+    }
+    expect(await f.run(['agent', 'stop'], { connect })).toBe(1)
+    expect(sent).toEqual([{ type: 'shutdown', v: 2 }])
     expect(stderr()).toContain('the agent has not stopped yet; if an approval is open, answer it and the agent stops')
-    expect(stderr()).toContain(`kill $(cat ${f.home}/agent.pid)`)
-    expect(stderr()).not.toContain('was not running')
+    expect(stderr()).toMatch(/^  LOCKET_HOME=\S+ locket agent stop +# check again after answering$/m)
+    expect(stderr()).toContain(`kill -9 $(cat ${f.home}/agent.pid)`)
+    expect(stderr()).not.toMatch(/was not running|kill \$/)
+    resetOutput()
+    // The stop never reached the agent: do not promise that answering the approval ends it.
+    expect(await f.run(['agent', 'stop'], { connect: async () => { throw new Error('refused') } })).toBe(1)
+    expect(stderr()).toContain('the agent did not stop within 3 s')
+    expect(stderr()).not.toContain('answer it and the agent stops')
   })
 
   it('agent stop without an agent says so and sends nothing', async () => {

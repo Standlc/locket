@@ -26,6 +26,7 @@ import type { HelperStatus, StatusResponse, WatchState } from '../../protocol.js
 import { PROTOCOL_VERSION } from '../../protocol.js'
 import { HELPER_PROTOCOL } from '../../native/helper.js'
 import type { HelperAvailability } from '../../native/helper.js'
+import { NoAnswerError } from '../../agent/client.js'
 import { stopAgentHint } from '../../native/agent-auth.js'
 import { shellJoin } from '../../resolve.js'
 import { displayPath } from '../../scopes.js'
@@ -242,7 +243,7 @@ export function register(program: Command, deps: CliDeps): void {
         ...(status !== null ? [watchLine(status.watch, { startedFrom: status.startedFrom, ...(status.helper !== null ? { gui: status.helper.gui } : {}) })] : []),
         ...(status !== null ? [`started from: ${status.startedFrom}`] : []),
         windowLine(deps.windowAvailable()),
-        settingsLine(status?.settings ?? DEFAULT_SETTINGS),
+        silent ? 'settings: unknown' : settingsLine(status?.settings ?? DEFAULT_SETTINGS),
       ].map(displaySafe))
     })
 
@@ -257,6 +258,7 @@ export function register(program: Command, deps: CliDeps): void {
         ui.info('agent was not running')
         return
       }
+      let queued = false   // the agent has the request and carries it out once the open approval ends
       try {
         if (presence === 'unauthenticated') {
           await deps.stopUnauthenticated(home)
@@ -265,13 +267,19 @@ export function register(program: Command, deps: CliDeps): void {
           const client = await deps.connect({ home, autoStart: false, ...(presence === 'busy' ? { timeoutMs: STOP_WAIT_MS } : {}) })
           await client.request({ type: 'shutdown', v: PROTOCOL_VERSION })
         }
-      } catch {
+      } catch (e) {
         // the agent may close the connection as it exits; the socket vanishing is the real signal
+        queued = e instanceof NoAnswerError
       }
       if (!(await waitForGone(p.socket, STOP_WAIT_MS))) {
-        throw new SecretsError('io', presence === 'busy'
-          ? 'the agent has not stopped yet; if an approval is open, answer it and the agent stops'
-          : `the agent did not stop within ${STOP_WAIT_MS / 1000} s`, [
+        if (queued) {
+          // Not a plain kill: the agent would close its socket, look gone, and still wait for the approval.
+          throw new SecretsError('io', 'the agent has not stopped yet; if an approval is open, answer it and the agent stops', [
+            `${stopAgentHint(home)}  # check again after answering`,
+            `kill -9 $(cat ${shellJoin([p.pidFile])})  # or end it now, without answering`,
+          ])
+        }
+        throw new SecretsError('io', `the agent did not stop within ${STOP_WAIT_MS / 1000} s`, [
           `kill $(cat ${shellJoin([p.pidFile])})`,
           `tail -n 40 ${shellJoin([p.agentLog])}`,
         ])
