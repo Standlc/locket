@@ -5,7 +5,8 @@
  * connect(): try net.connect(pathsFor(home).socket). The client NEVER unlinks the socket. On ENOENT/ECONNREFUSED
  * with autoStart: spawn the agent and retry every 50 ms for up to 3 s. Many clients may spawn concurrently; the
  * agents sort it out (server bind protocol). Packaged clients wait for the daemon preface and verify the actual
- * peer with the signed helper on every connection. Only the bundle's launch-agent helper may start a release daemon.
+ * peer with the signed helper on every connection, before they write to it (stopUnauthenticated() is the one
+ * exception). Only the bundle's launch-agent helper may start a release daemon.
  * Development entry resolution (works from dist, `tsx src/...`, and vitest):
  *
  *   const here = fileURLToPath(import.meta.url)          // .../dist/agent/client.js | .../src/agent/client.ts
@@ -83,10 +84,14 @@ export interface ClientOptions {
 }
 
 /**
- * What answers on the agent socket: an agent of this or another protocol version (`running`), something this build
- * cannot authenticate, such as an agent left running by an older version (`unauthenticated`), or nothing usable.
+ * What answers on the agent socket: an agent of this or another protocol version (`running`), an agent that took the
+ * request but did not answer in time, as while an approval is open (`busy`), something this build cannot authenticate,
+ * such as an agent left running by an older version (`unauthenticated`), or nothing usable (`none`).
  */
-export type AgentPresence = 'running' | 'unauthenticated' | 'none'
+export type AgentPresence = 'running' | 'busy' | 'unauthenticated' | 'none'
+
+/** The agent took the request and did not answer before the deadline. */
+class NoAnswerError extends SecretsError {}
 
 /** request() deadline: longer than the helper's 60 s Touch ID timeout, so the agent always answers first. */
 export const DEFAULT_TIMEOUT_MS = 120_000
@@ -191,7 +196,7 @@ function exchange(socket: net.Socket, line: string, deadlineMs: number, timeoutM
       else resolve(value as Response)
     }
     const timer = setTimeout(() => {
-      finish(new SecretsError('agent_unavailable', `the agent did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} s`, hints))
+      finish(new NoAnswerError('agent_unavailable', `the agent did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} s`, hints))
     }, Math.max(1, deadlineMs - Date.now()))
     const onData = (chunk: string | Buffer): void => {
       buffered += typeof chunk === 'string' ? chunk : chunk.toString('utf8')
@@ -330,12 +335,13 @@ export class AgentClient {
   }
 
   /** What answers on the socket (a status, or another version's protocol mismatch, is `running`). Never starts an agent. */
-  static async presence(opts: Pick<ClientOptions, 'home' | 'authenticate'> = {}): Promise<AgentPresence> {
+  static async presence(opts: Pick<ClientOptions, 'home' | 'authenticate' | 'timeoutMs'> = {}): Promise<AgentPresence> {
     try {
-      const client = await AgentClient.connect({ ...opts, autoStart: false, timeoutMs: PRESENCE_TIMEOUT_MS })
+      const client = await AgentClient.connect({ timeoutMs: PRESENCE_TIMEOUT_MS, ...opts, autoStart: false })
       const res = await client.request({ type: 'status', v: PROTOCOL_VERSION })
       return res.type === 'status' || isProtocolMismatch(res) ? 'running' : 'none'
     } catch (e) {
+      if (e instanceof NoAnswerError) return 'busy'
       return e instanceof SecretsError && e.message === AGENT_TRUST_FAILURE ? 'unauthenticated' : 'none'
     }
   }

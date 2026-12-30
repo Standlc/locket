@@ -46,7 +46,8 @@ and close that vault’s window. Open **Locket.app** from **Applications** and c
 After the update, reopen the separate vault the way you usually do.
 
 If you use 0.5.0, update to 0.5.1. From 0.5.1, the app and the `locket` command check that they are
-talking to the genuine Locket agent before they send it anything, including your passphrase.
+talking to the genuine Locket agent before they send it anything, including your passphrase. The one
+exception is `locket agent stop`, which can send a stop request, with no secret in it, to an agent it cannot check.
 In 0.5.0, choose **Locket → Check for Updates…**. Before it installs 0.5.1, the app stops the agent
 of its vault. It does not stop the agent of a separate vault. For each separate vault, close its window,
 then run `LOCKET_HOME=/path/to/vault locket agent stop` before you update. An open window starts the agent
@@ -390,7 +391,8 @@ seconds after its last request while nothing is live. A tmux session last attach
 - **Repository associations select the project.** A caller can select another with `--project`. Review the
   project and environment in the approval window. Both appear in the audit log.
 - **Local agent connections.** In signed builds with authenticated connections, the app and bundled CLI
-  verify the daemon's signing identity, launcher and vault directory before sending a request. The daemon
+  verify the daemon's signing identity, launcher and vault directory before sending a request. Only `locket agent stop`
+  also contacts a daemon it cannot verify, with a stop request that holds no secret. The daemon
   also checks the receiving process before it releases values or an agent token. Use the app and CLI from
   the same installed copy of Locket.
 - **Approve prompts you expect.** The packaged Swift helper verifies the bundled daemon and signed app before
@@ -480,7 +482,8 @@ Keep one version in all of these places:
 - `HostInfo.version` in `native/window/Sources/Options.swift` and both bundle version fields in
   `native/window/Info.plist`
 - `version` in `packages/darwin-arm64/package.json` and `packages/darwin-x64/package.json`
-- the two `optionalDependencies` pins in step 7 of [the npm package guide](packages/README.md)
+- the two `optionalDependencies` pins in step 7 and the expected output in step 8 of
+  [the npm package guide](packages/README.md)
 - both root `version` fields in `package-lock.json`
 - the version and the download link in [Install](#install)
 - `version` in `packaging/homebrew/locket.rb`
@@ -518,7 +521,8 @@ Keep the version change off the public `main` branch until the release is out. T
 2. Tag that commit and push only the tag.
 3. Publish the release for that tag, with its archives attached.
 4. Open the download link in [Install](#install) to check it, then push `main` without rewriting the tagged commit.
-5. Fill in the checksums in the Homebrew tap’s copy of `packaging/homebrew/locket.rb`.
+5. Copy `packaging/homebrew/locket.rb` to the Homebrew tap, then fill in the checksum of each disk image you released.
+   Without an Intel build, limit the cask to Apple silicon.
 
 | Mac | First installation | In-app update |
 | --- | --- | --- |

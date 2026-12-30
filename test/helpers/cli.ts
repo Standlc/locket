@@ -10,7 +10,7 @@ import path from 'node:path'
 import type { CliDeps } from '../../src/cli/main.js'
 import { run } from '../../src/cli/main.js'
 import type { CliContext } from '../../src/cli/context.js'
-import type { AgentClient, ClientOptions } from '../../src/agent/client.js'
+import type { AgentClient, AgentPresence, ClientOptions } from '../../src/agent/client.js'
 import type { EntrySummary, ProjectSummary, Request, Response, StatusResponse } from '../../src/protocol.js'
 import { PROTOCOL_VERSION } from '../../src/protocol.js'
 import { resolvedView } from '../../src/projects.js'
@@ -180,8 +180,8 @@ export interface FakeOptions {
   now?: number
   /** Agent status for agent status / doctor (null: not running). */
   running?: StatusResponse | null
-  /** An agent this build cannot authenticate answers on the socket. */
-  unauthenticated?: boolean
+  /** What answers on the agent socket (default: from `running`). */
+  presence?: AgentPresence
   vaultFile?: { format: 2; file: Awaited<ReturnType<CliDeps['readVaultFile']>> } | null
 }
 
@@ -260,7 +260,7 @@ export function fake(o: FakeOptions = {}): Fake {
     now: () => o.now ?? Date.now(),
     home: () => home,
     gui: () => o.gui ?? caller.gui,
-    agentPresence: async () => o.unauthenticated === true ? 'unauthenticated' : o.running !== undefined && o.running !== null ? 'running' : 'none',
+    agentPresence: async () => o.presence ?? (o.running !== undefined && o.running !== null ? 'running' : 'none'),
     stopUnauthenticated: async stopped => { unauthenticatedStops.push(stopped) },
     connect: async opts => {
       connects.push(opts)

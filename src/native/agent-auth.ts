@@ -9,11 +9,16 @@ import { shellJoin } from '../resolve.js'
 import { signedHelper } from './signed-helper.js'
 
 const MAX_VERIFY_MS = 5_000
-export const AGENT_TRUST_FAILURE = 'Locket could not authenticate the agent for this vault. An agent from another version of Locket may still be running. Stop it, then try again.'
+export const AGENT_TRUST_FAILURE = 'Locket could not authenticate the agent for this vault. An agent from another version of Locket may still be running. Stop it from a terminal, then try again.'
 
-/** The command that stops the agent of `home`, ready to paste: a separate vault needs its own LOCKET_HOME. */
-export function stopAgentHint(home: string): string {
-  return home === defaultVaultHome(os.homedir()) ? 'locket agent stop' : `LOCKET_HOME=${shellJoin([home])} locket agent stop`
+/**
+ * The command that stops the agent of `home`, ready to paste. The CLI's reader is in the shell that ran it, so the default
+ * vault needs no LOCKET_HOME. The app passes its own `launcher`: its reader may never have installed the command, and
+ * their terminal may export the LOCKET_HOME of another vault.
+ */
+export function stopAgentHint(home: string, launcher?: string): string {
+  if (launcher === undefined && home === defaultVaultHome(os.homedir())) return 'locket agent stop'
+  return `LOCKET_HOME=${shellJoin([home])} ${shellJoin([launcher ?? 'locket'])} agent stop`
 }
 
 export type AgentAuthenticator = (socket: net.Socket, timeoutMs: number) => Promise<void>

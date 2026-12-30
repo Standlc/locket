@@ -487,7 +487,7 @@ describe('agent status and doctor', () => {
   })
 
   it('an agent this build cannot authenticate: status and doctor say so, and never call it "not running" or stale', async () => {
-    const f = fake({ unauthenticated: true })
+    const f = fake({ presence: 'unauthenticated' })
     fs.writeFileSync(path.join(f.home, 'agent.sock'), '', { mode: 0o600 })
     const stop = `LOCKET_HOME=${f.home} locket agent stop`
     expect(await f.run(['agent', 'status'])).toBe(0)
@@ -510,7 +510,7 @@ describe('agent status and doctor', () => {
   })
 
   it('agent stop ends an agent this build cannot authenticate, and says when it does not stop', async () => {
-    const f = fake({ unauthenticated: true })
+    const f = fake({ presence: 'unauthenticated' })
     const socket = path.join(f.home, 'agent.sock')
     fs.writeFileSync(socket, '')
     expect(await f.run(['agent', 'stop'], { stopUnauthenticated: async home => { f.unauthenticatedStops.push(home); fs.rmSync(socket) } })).toBe(0)
@@ -523,6 +523,28 @@ describe('agent status and doctor', () => {
     expect(stderr()).toContain(`kill $(cat ${f.home}/agent.pid)`)
     expect(stderr()).not.toContain('agent stopped')
     expect(f.connects).toEqual([])
+  })
+
+  it('an agent that does not answer, as while an approval is open: never called "not running", and stop still asks it to exit', async () => {
+    const f = fake({ presence: 'busy' })
+    const socket = path.join(f.home, 'agent.sock')
+    fs.writeFileSync(socket, '', { mode: 0o600 })
+    expect(await f.run(['agent', 'status'])).toBe(0)
+    const lines = stdout().split('\n')
+    expect(lines[0]).toBe('agent: running, but it did not answer in time; it may be waiting for an approval')
+    expect(lines).toEqual(expect.arrayContaining(['unlocked: unknown', 'grants: unknown', 'tokens: unknown', 'helper: unknown (agent did not answer)']))
+    resetOutput()
+    expect(await f.run(['doctor'])).toBe(1)   // the fake home has no vault
+    expect(stdout()).toContain('! agent running, but it did not answer in time; it may be waiting for an approval\n')
+    expect(stdout()).not.toMatch(/stale|agent not running|agent did not answer \(/)
+    expect(f.requests).toEqual([])
+    resetOutput()
+    expect(await f.run(['agent', 'stop'])).toBe(1)
+    expect(f.requests).toEqual([{ type: 'shutdown', v: 2 }])
+    expect(f.connects).toEqual([{ home: f.home, autoStart: false, timeoutMs: 3000 }])
+    expect(stderr()).toContain('the agent has not stopped yet; if an approval is open, answer it and the agent stops')
+    expect(stderr()).toContain(`kill $(cat ${f.home}/agent.pid)`)
+    expect(stderr()).not.toContain('was not running')
   })
 
   it('agent stop without an agent says so and sends nothing', async () => {

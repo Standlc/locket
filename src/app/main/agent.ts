@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import type { AgentFailure, AgentLink, AgentResult, BuildKind, Logger, StatePaths, WindowStateStore } from '../contracts.js'
-import { bundleOfMainExecutable } from '../../bundle.js'
+import { bundleOfMainExecutable, layout } from '../../bundle.js'
 import { AGENT_TRUST_FAILURE, releaseAgentAuthenticator, stopAgentHint, type AgentAuthenticator } from '../../native/agent-auth.js'
 import { PROTOCOL_VERSION } from '../../protocol.js'
 import type { CallerContext } from '../../types.js'
@@ -227,6 +227,9 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
   let startsAttempted = 0
   let stoppingForUpdate = false
 
+  const bundle = bundleOfMainExecutable(opts.execPath)
+  /** This app's own `locket`: /usr/local/bin/locket exists only once the user installed it. */
+  const launcher = bundle === null ? 'locket' : layout(bundle).launcher
   const decision = (): Decision => decide(opts.build, opts.execPath, opts.state.read().agentCommand)
 
   function setUp(value: boolean): void {
@@ -343,7 +346,7 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
           }
           if (r.code === 'EAGENTTRUST') {
             setUp(false)
-            return { ok: false, failure: { code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: [stopAgentHint(opts.paths.home), 'locket doctor'] } }
+            return { ok: false, failure: { code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: [stopAgentHint(opts.paths.home, launcher)] } }
           }
           const message = TIMEOUT.has(r.code)
             ? `the agent did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} s`

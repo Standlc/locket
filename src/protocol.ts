@@ -3,7 +3,8 @@
  * Normative prose: ARCHITECTURE.md "Authorization", "Request handling", "Client" and "The window".
  *
  * Transport: Unix socket (0600), one request per connection. The daemon first writes an ASCII space. Packaged
- * clients use that socket to authenticate the daemon and vault before writing anything. The client writes one JSON
+ * clients use that socket to authenticate the daemon and vault before writing anything, with one exception: `locket
+ * agent stop` sends a bare `shutdown`, which holds no secret, to an agent it cannot authenticate. The client writes one JSON
  * line and keeps the socket open; the server acts on the first '\n', writes exactly one JSON line and ends the
  * connection. Binary values travel as base64. Every request carries `v: PROTOCOL_VERSION`; a mismatch is answered
  * `error invalid_request` ("protocol v<theirs> != v<ours>"). The client reads the agent's protocol from that message:

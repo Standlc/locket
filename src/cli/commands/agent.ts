@@ -4,8 +4,8 @@
  * `agent status` never starts the agent: the agent's pid, the vault (path and format), unlocked, live grants and
  * tokens, protectors, the helper, peer identity (`kernel` / `none (WHY)`), the lock watch, where the agent was started
  * from, the window bundle, the settings.
- * An agent left running by another version of Locket cannot be authenticated. `status` and `doctor` say so instead of
- * "not running", and `stop` still ends it.
+ * An agent left running by another version of Locket cannot be authenticated, and one that waits for an approval does
+ * not answer in time. `status` and `doctor` say so instead of "not running", and `stop` still asks either to exit.
  * `doctor` checks Node, file modes, the socket, the terminal, tools, the helper, the Secure Enclave, the GUI session,
  * the vault format, peer identity and the window (✓ ok, ✗ failed → exit 1, ! a note), then sends `status` with
  * `whoami` (starting the agent if needed) and prints `this process:` as the agent sees it: its chain, the detected
@@ -39,6 +39,7 @@ const STOP_WAIT_MS = 3_000
 const POLL_MS = 50
 const MIN_NODE_MAJOR = 22
 const NOT_AUTHENTICATED = 'running, but this version of Locket cannot authenticate it; it may be from another version'
+const NO_ANSWER = 'running, but it did not answer in time; it may be waiting for an approval'
 
 type ProtectorKind = StatusResponse['protectors'][number]
 
@@ -220,18 +221,21 @@ export function register(program: Command, deps: CliDeps): void {
       const p = pathsFor(home)
       const presence = await deps.agentPresence(home)
       const status = presence === 'running' ? await liveStatus(home) : null
-      const foreign = presence === 'unauthenticated'
-      const why = foreign ? 'agent not authenticated' : 'agent not running'
+      const silent = presence === 'unauthenticated' || presence === 'busy'   // running, but it tells us nothing
+      const why = presence === 'unauthenticated' ? 'agent not authenticated' : presence === 'busy' ? 'agent did not answer' : 'agent not running'
+      const agentLine = status !== null ? `running (pid ${status.pid})`
+        : presence === 'unauthenticated' ? `${NOT_AUTHENTICATED} (stop it: ${stopAgentHint(home)})`
+        : presence === 'busy' ? NO_ANSWER : 'not running'
       const header = status === null ? await fileHeader(p.vault) : null
       const vaultExists = status?.vaultExists ?? (await fileExists(p.vault))
       const format = status !== null ? status.vaultFormat : (vaultExists ? header?.format ?? null : null)
       const protectors = status?.protectors ?? (vaultExists ? header?.protectors ?? null : [])
       printLines(deps, [
-        status !== null ? `agent: running (pid ${status.pid})` : foreign ? `agent: ${NOT_AUTHENTICATED} (stop it: ${stopAgentHint(home)})` : 'agent: not running',
+        `agent: ${agentLine}`,
         vaultLine(p.vault, vaultExists ? format : null),
-        `unlocked: ${foreign ? 'unknown' : status?.unlocked === true ? 'yes' : 'no'}`,
-        `grants: ${foreign ? 'unknown' : status?.grants.length ?? 0}`,
-        `tokens: ${foreign ? 'unknown' : status?.tokens.length ?? 0}`,
+        `unlocked: ${silent ? 'unknown' : status?.unlocked === true ? 'yes' : 'no'}`,
+        `grants: ${silent ? 'unknown' : status?.grants.length ?? 0}`,
+        `tokens: ${silent ? 'unknown' : status?.tokens.length ?? 0}`,
         protectorsLine(protectors),
         status === null ? `helper: unknown (${why})` : helperLine(status.helper),
         status === null ? `peer identity: unknown (${why})` : peerLine(status),
@@ -257,14 +261,17 @@ export function register(program: Command, deps: CliDeps): void {
         if (presence === 'unauthenticated') {
           await deps.stopUnauthenticated(home)
         } else {
-          const client = await deps.connect({ home, autoStart: false })
+          // A busy agent still carries out a queued shutdown after this client has gone.
+          const client = await deps.connect({ home, autoStart: false, ...(presence === 'busy' ? { timeoutMs: STOP_WAIT_MS } : {}) })
           await client.request({ type: 'shutdown', v: PROTOCOL_VERSION })
         }
       } catch {
         // the agent may close the connection as it exits; the socket vanishing is the real signal
       }
       if (!(await waitForGone(p.socket, STOP_WAIT_MS))) {
-        throw new SecretsError('io', `the agent did not stop within ${STOP_WAIT_MS / 1000} s`, [
+        throw new SecretsError('io', presence === 'busy'
+          ? 'the agent has not stopped yet; if an approval is open, answer it and the agent stops'
+          : `the agent did not stop within ${STOP_WAIT_MS / 1000} s`, [
           `kill $(cat ${shellJoin([p.pidFile])})`,
           `tail -n 40 ${shellJoin([p.agentLog])}`,
         ])
@@ -336,6 +343,7 @@ export function register(program: Command, deps: CliDeps): void {
       const presence = await deps.agentPresence(home)
       if (presence === 'running') checks.push({ ok: true, text: 'agent reachable' })
       else if (presence === 'unauthenticated') checks.push({ ok: false, text: `agent ${NOT_AUTHENTICATED} (stop it: ${stopAgentHint(home)})` })
+      else if (presence === 'busy') checks.push({ ok: true, note: true, text: `agent ${NO_ANSWER}` })
       else if (socketStat !== null) checks.push({ ok: false, text: 'agent socket present but nothing answers (stale; the next command replaces it)' })
       else checks.push({ ok: true, text: 'agent not running (starts on demand)' })
 
@@ -384,7 +392,7 @@ export function register(program: Command, deps: CliDeps): void {
 
       // The agent's view of this process: needs the agent (started if needed).
       let status: StatusResponse | null = null
-      if (presence !== 'unauthenticated') {
+      if (presence === 'running' || presence === 'none') {
         try {
           const client = await deps.connect({ home, autoStart: true })
           status = deps.expect(await client.request({ type: 'status', v: PROTOCOL_VERSION, whoami: true }), 'status')

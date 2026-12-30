@@ -137,8 +137,10 @@ describe('smoke', () => {
     expect(readme).toContain(`Locket ${version} is available for `)
     expect(readme).toContain(`https://github.com/Standlc/locket/releases/download/v${version}/Locket-${version}-arm64.dmg`)
     expect(read('packaging/homebrew/locket.rb')).toContain(`\n  version "${version}"\n`)
-    expect(read('native/helper/README.md')).toContain(`Helper **${version}, protocol `)
-    expect(read('native/helper/test.sh')).toContain(`r.version === '${version}'`)
+    // Every x.y.z in these files is Locket's own version (not part of an address such as 127.0.0.1).
+    for (const f of ['native/helper/README.md', 'native/helper/test.sh', 'packages/README.md']) {
+      expect([...new Set(read(f).match(/(?<![\d.])\d+\.\d+\.\d+(?!\.?\d)/g))], f).toEqual([version])
+    }
   })
 
   it('the TUI is gone: no src/tui, no test/tui, nothing imports it or Ink', () => {

@@ -39,8 +39,12 @@ beforeEach(async () => {
     })
     if (preface !== null) conn.write(preface)
   })
-  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(pathsFor(home).socket, resolve))
+  await listen()
 })
+
+function listen(): Promise<void> {
+  return new Promise<void>((resolve, reject) => server.once('error', reject).listen(pathsFor(home).socket, resolve))
+}
 
 afterEach(async () => {
   for (const conn of connections) conn.destroy()
@@ -49,9 +53,9 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-function app(authenticate = releaseAgentAuthenticator('/Locket.app', '0123456789', home)) {
+function app(authenticate = releaseAgentAuthenticator('/Locket.app', '0123456789', home), execPath = '/test') {
   return createAgentLink({
-    paths: pathsFor(home), build: 'test', log: new FakeLog(), state: new FakeState(), execPath: '/test', authenticate,
+    paths: pathsFor(home), build: 'test', log: new FakeLog(), state: new FakeState(), execPath, authenticate,
   })
 }
 
@@ -102,11 +106,26 @@ it.each([null, 'X'])('an agent from another version (preface %s) is unauthentica
     code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: [`LOCKET_HOME=${home} locket agent stop`, 'locket doctor'],
   })
   expect(await app(quick).send({ type: 'test', value: 'synthetic' }, 5_000)).toEqual({ ok: false, failure: {
-    code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: [`LOCKET_HOME=${home} locket agent stop`, 'locket doctor'],
+    code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: [`LOCKET_HOME=${home} locket agent stop`],
   } })
+  // An agent that took the socket while this client was starting its own gets the same answer.
+  let starts = 0
+  await new Promise<void>(resolve => server.close(() => resolve()))
+  await expect(AgentClient.connect({ home, authenticate: quick, startAgent: () => { starts++; return listen() } })).rejects.toMatchObject({
+    code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: [`LOCKET_HOME=${home} locket agent stop`, 'locket doctor'],
+  })
+  expect(starts).toBe(1)
   expect(received).toEqual([])
   await AgentClient.stopUnauthenticated(home).catch(() => undefined)
   expect(received).toEqual([JSON.stringify({ type: 'shutdown', v: PROTOCOL_VERSION }) + '\n'])
+})
+
+it('the app names its own copy of the command, and always the vault', async () => {
+  const refuse: AgentAuthenticator = async () => { throw new Error('no') }
+  const r = await app(refuse, '/Applications/My Apps/Locket.app/Contents/MacOS/Locket').send({ type: 'test' })
+  expect(r).toMatchObject({ ok: false, failure: { hints: [`LOCKET_HOME=${home} '/Applications/My Apps/Locket.app/Contents/Resources/bin/locket' agent stop`] } })
+  expect(stopAgentHint(defaultVaultHome('/Users/ana'), '/Applications/Locket.app/Contents/Resources/bin/locket'))
+    .toBe("LOCKET_HOME='/Users/ana/Library/Application Support/locket' /Applications/Locket.app/Contents/Resources/bin/locket agent stop")
 })
 
 it('with nothing listening an authenticating client still reports no agent', async () => {

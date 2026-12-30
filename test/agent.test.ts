@@ -12,6 +12,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { AgentClient } from '../src/agent/client.js'
 import { createAgentCore, startAgent } from '../src/agent/server.js'
 import type { AgentHandle } from '../src/agent/server.js'
 import { readAudit } from '../src/agent/audit.js'
@@ -1526,6 +1527,22 @@ describe('startAgent (the socket)', () => {
     expect(audit.map(a => a.op)).toEqual(['lock'])
     const log = await fs.readFile(pathsFor(home).agentLog, 'utf8')
     expect(log).toContain('run skipped: client gone')
+  })
+
+  it('an agent held by an open request is busy, not absent, and a stop its client gave up on still ends it afterwards', async () => {
+    const home = await homeWith(world)
+    const peer = new FakePeerProvider()
+    const hd = await start(home, peer)
+    const release = peer.hold()
+    const first = send(hd.socketPath, JSON.stringify(run()))
+    await new Promise(r => setTimeout(r, 50))
+    expect(await AgentClient.presence({ home, timeoutMs: 150 })).toBe('busy')
+    const client = await AgentClient.connect({ home, autoStart: false, timeoutMs: 150 })
+    await expect(client.request({ type: 'shutdown', v: V })).rejects.toThrow('did not answer')
+    release()
+    expect(JSON.parse(await first).type).toBe('needs_unlock')
+    await expect(Promise.race([hd.closed, new Promise((_, reject) => setTimeout(() => reject(new Error('did not close')), 3000))])).resolves.toBeUndefined()
+    expect(await AgentClient.presence({ home, timeoutMs: 150 })).toBe('none')
   })
 
   it('a connection that never sends a newline does not block other clients or close()', async () => {
