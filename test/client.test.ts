@@ -243,6 +243,19 @@ describe('AgentClient against a fake server', () => {
     expect(await exists(p.socket)).toBe(false)
   })
 
+  it('stopUnauthenticated: an older protocol gets its own shutdown too, a newer one is asked only once', async () => {
+    const p = pathsFor(home)
+    const old = fakeServer(p.socket, (req, socket) => reply(socket, (req as { v?: unknown }).v === 1 ? { type: 'ok' } : MISMATCH))
+    await old.listen()
+    await AgentClient.stopUnauthenticated(home)
+    expect(old.received).toEqual([{ type: 'shutdown', v: 2 }, { type: 'shutdown', v: 1 }])
+    await old.close()
+    const newer = fakeServer(p.socket, (_req, socket) => reply(socket, { type: 'error', code: 'invalid_request', message: 'protocol v2 != v3' }))
+    await newer.listen()
+    await AgentClient.stopUnauthenticated(home)
+    expect(newer.received).toEqual([{ type: 'shutdown', v: 2 }])
+  })
+
   it('an older agent that does not stop: bounded (about 3 s), its mismatch comes back, nothing hangs', async () => {
     const p = pathsFor(home)
     const stubborn = fakeServer(p.socket, (_req, socket) => reply(socket, MISMATCH))
@@ -268,7 +281,7 @@ describe('AgentClient against a fake server', () => {
       hints: ['locket --version  # use the newest locket, or stop that agent with it: locket agent stop'],
     })
     expect(newer.received).toEqual([{ type: 'status', v: 2 }])
-    expect(await AgentClient.isRunning(home)).toBe(true)   // an agent answers, in another protocol
+    expect(await AgentClient.presence({ home })).toBe('running')   // an agent answers, in another protocol
     await newer.close()
     const odd = fakeServer(p.socket, (_req, socket) => reply(socket, { type: 'error', code: 'invalid_request', message: 'protocol vX != v?' }))
     await odd.listen()
@@ -350,7 +363,7 @@ describe('AgentClient against a fake server', () => {
     const e2 = await failure(AgentClient.connect({ home, autoStart: false }))
     expect(e2.code).toBe('agent_unavailable')
     expect(await exists(p.socket)).toBe(true)
-    expect(await AgentClient.isRunning(home)).toBe(false)
+    expect(await AgentClient.presence({ home })).toBe('none')
   })
 
   it('auto-start that never produces a socket → "could not start the agent" after about 3 s', async () => {
@@ -372,12 +385,12 @@ describe('AgentClient against a fake server', () => {
 })
 
 describe('AgentClient against the real agent', () => {
-  it('connect({autoStart:false}) and status; isRunning is true', async () => {
+  it('connect({autoStart:false}) and status; presence is running', async () => {
     await realAgent()
     const client = await AgentClient.connect({ home, autoStart: false })
     const res = await client.request(statusReq)
     expect(res).toMatchObject({ type: 'status', version: PROTOCOL_VERSION, vaultExists: false, vaultFormat: null, unlocked: false, pid: process.pid, tokens: [] })
-    expect(await AgentClient.isRunning(home)).toBe(true)
+    expect(await AgentClient.presence({ home })).toBe('running')
   })
 
   it('cliContext: home from LOCKET_HOME, caller, client, status() cached', async () => {
@@ -424,7 +437,20 @@ describe('AgentClient against the real agent', () => {
     const log = await fs.readFile(p.agentLog, 'utf8')
     expect(log).toContain('status status')
     expect(log).toContain('shutdown ok')
-    expect(await AgentClient.isRunning(home)).toBe(false)
+    expect(await AgentClient.presence({ home })).toBe('none')
+  }, 15_000)
+
+  it('a real agent the client cannot authenticate: presence says so, stopUnauthenticated ends it', async () => {
+    const p = pathsFor(home)
+    await AgentClient.connect({ home })
+    const pid = Number.parseInt((await fs.readFile(p.pidFile, 'utf8')).trim(), 10)
+    const refuse = async (): Promise<void> => { throw new Error('no') }
+    expect(await AgentClient.presence({ home, authenticate: refuse })).toBe('unauthenticated')
+    expect(alive(pid)).toBe(true)
+    await AgentClient.stopUnauthenticated(home)
+    await waitFor(async () => !(await exists(p.socket)), 5000, 'the socket to vanish')
+    await waitFor(() => !alive(pid), 5000, 'the agent process to exit')
+    expect(await AgentClient.presence({ home, authenticate: refuse })).toBe('none')
   }, 15_000)
 
   it('the auto-started agent gets an allow-listed environment: a planted secret and NESTED_MARKER never reach it', async () => {

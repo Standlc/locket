@@ -621,10 +621,12 @@ if part 9 "the packaged Locket.app (docs/electron-app.md §10.3 live, §10.5)"; 
     (cd "$REPO" && LOCKET_HOME="$H9" show "$PREVIOUS_CLI" ls --env prod)
     expect "The old CLI lists X and starts its daemon on the temporary vault."
     (cd "$REPO" && LOCKET_HOME="$H9" show "$RELEASE_CLI" ls --env prod)
-    expect "The new CLI reports that it could not authenticate the agent. There is no passphrase or approval prompt."
-    LOCKET_HOME="$H9" show "$PREVIOUS_CLI" agent stop
+    expect "The new CLI reports that it could not authenticate the agent and names the command that stops it. There is no passphrase or approval prompt."
+    LOCKET_HOME="$H9" show "$RELEASE_CLI" agent status
+    expect "The new CLI says an agent is running that it cannot authenticate. It does not say 'not running'."
+    LOCKET_HOME="$H9" show "$RELEASE_CLI" agent stop
     (cd "$REPO" && LOCKET_HOME="$H9" show "$RELEASE_CLI" ls --env prod)
-    expect "After the old CLI stops its own daemon, the new CLI starts an authenticated daemon and lists X."
+    expect "The new CLI stops the old daemon, then starts an authenticated daemon and lists X."
     LOCKET_HOME="$H9" show "$RELEASE_CLI" agent stop
     verdict "previous release stopped cleanly and the new release read the same vault"
   else

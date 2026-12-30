@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { pathsFor } from '../src/paths.js'
+import { defaultVaultHome, pathsFor } from '../src/paths.js'
 import { AgentClient } from '../src/agent/client.js'
-import { releaseAgentAuthenticator } from '../src/native/agent-auth.js'
+import { AGENT_TRUST_FAILURE, releaseAgentAuthenticator, stopAgentHint, type AgentAuthenticator } from '../src/native/agent-auth.js'
 import { signedHelper } from '../src/native/signed-helper.js'
 import { AGENT_PREFACE, PROTOCOL_VERSION } from '../src/protocol.js'
 import { createAgentLink } from '../src/app/main/agent.js'
@@ -48,10 +49,9 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-function app() {
+function app(authenticate = releaseAgentAuthenticator('/Locket.app', '0123456789', home)) {
   return createAgentLink({
-    paths: pathsFor(home), build: 'test', log: new FakeLog(), state: new FakeState(), execPath: '/test',
-    authenticate: releaseAgentAuthenticator('/Locket.app', '0123456789', home),
+    paths: pathsFor(home), build: 'test', log: new FakeLog(), state: new FakeState(), execPath: '/test', authenticate,
   })
 }
 
@@ -91,6 +91,33 @@ it.each(['X', ' ok', null])('refuses incorrect or missing preface %s within the 
   const link = app()
   expect(await link.send({ type: 'test', value: 'synthetic' }, 100)).toMatchObject({ ok: false })
   expect(received).toEqual([])
+})
+
+it.each([null, 'X'])('an agent from another version (preface %s) is unauthenticated, not absent, and gets only the shutdown', async value => {
+  preface = value
+  const authenticate = releaseAgentAuthenticator('/Locket.app', '0123456789', home)
+  const quick: AgentAuthenticator = (socket, timeoutMs) => authenticate(socket, Math.min(timeoutMs, 100))
+  expect(await AgentClient.presence({ home, authenticate: quick })).toBe('unauthenticated')
+  await expect(AgentClient.connect({ home, authenticate: quick, startAgent: () => { throw new Error('started a second agent') } })).rejects.toMatchObject({
+    code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: [`LOCKET_HOME=${home} locket agent stop`, 'locket doctor'],
+  })
+  expect(await app(quick).send({ type: 'test', value: 'synthetic' }, 5_000)).toEqual({ ok: false, failure: {
+    code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: [`LOCKET_HOME=${home} locket agent stop`, 'locket doctor'],
+  } })
+  expect(received).toEqual([])
+  await AgentClient.stopUnauthenticated(home).catch(() => undefined)
+  expect(received).toEqual([JSON.stringify({ type: 'shutdown', v: PROTOCOL_VERSION }) + '\n'])
+})
+
+it('with nothing listening an authenticating client still reports no agent', async () => {
+  const empty = path.join(home, 'empty')
+  await fs.mkdir(empty)
+  expect(await AgentClient.presence({ home: empty, authenticate: releaseAgentAuthenticator('/Locket.app', '0123456789', empty) })).toBe('none')
+})
+
+it('stopAgentHint names LOCKET_HOME only for a separate vault, quoted for the shell', () => {
+  expect(stopAgentHint(defaultVaultHome(os.homedir()))).toBe('locket agent stop')
+  expect(stopAgentHint("/Volumes/My vault's home")).toBe("LOCKET_HOME='/Volumes/My vault'\\''s home' locket agent stop")
 })
 
 it('ignores helper opt-out in release builds and refuses a missing signing identity', async () => {

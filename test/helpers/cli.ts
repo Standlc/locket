@@ -180,6 +180,8 @@ export interface FakeOptions {
   now?: number
   /** Agent status for agent status / doctor (null: not running). */
   running?: StatusResponse | null
+  /** An agent this build cannot authenticate answers on the socket. */
+  unauthenticated?: boolean
   vaultFile?: { format: 2; file: Awaited<ReturnType<CliDeps['readVaultFile']>> } | null
 }
 
@@ -194,6 +196,8 @@ export interface Fake {
   copied: { value: string; seconds: number }[]
   launched: WindowLaunch[]
   connects: ClientOptions[]
+  /** Homes whose unauthenticated agent was asked to exit. */
+  unauthenticatedStops: string[]
   run: (argv: string[], over?: Partial<CliDeps>) => Promise<number>
 }
 
@@ -217,6 +221,7 @@ export function fake(o: FakeOptions = {}): Fake {
   const copied: Fake['copied'] = []
   const launched: WindowLaunch[] = []
   const connects: ClientOptions[] = []
+  const unauthenticatedStops: string[] = []
   const answers = [...(o.confirms ?? [])]
   const respond = (req: Request): Response => {
     if (req.type === 'list') return o.list ?? listFor(caller)
@@ -255,7 +260,8 @@ export function fake(o: FakeOptions = {}): Fake {
     now: () => o.now ?? Date.now(),
     home: () => home,
     gui: () => o.gui ?? caller.gui,
-    isRunning: async () => o.running !== undefined && o.running !== null,
+    agentPresence: async () => o.unauthenticated === true ? 'unauthenticated' : o.running !== undefined && o.running !== null ? 'running' : 'none',
+    stopUnauthenticated: async stopped => { unauthenticatedStops.push(stopped) },
     connect: async opts => {
       connects.push(opts)
       const running = o.running ?? status
@@ -279,7 +285,7 @@ export function fake(o: FakeOptions = {}): Fake {
     },
   }
   return {
-    deps, home, requests, prompts, confirmLabels, spawned, passed, copied, launched, connects,
+    deps, home, requests, prompts, confirmLabels, spawned, passed, copied, launched, connects, unauthenticatedStops,
     run: (argv, over = {}) => run(argv, { ...deps, ...over }),
   }
 }

@@ -42,6 +42,10 @@
  * replayed. A request that waited in the agent's queue for more than 45 s gets needs_unlock instead of a panel, and
  * when this client gives up (deadline, Ctrl-C) the closed socket makes the agent drop the request, or kill its panel.
  *
+ * An agent this build cannot authenticate (0.5.0 sends no preface; a 0.5.0 agent may outlive the upgrade): every
+ * request is refused before it is written, with AGENT_TRUST_FAILURE and the command that stops that agent. presence()
+ * tells it apart from "nothing is listening", and stopUnauthenticated() sends it the one request that needs no trust.
+ *
  * Other errors (not pinned by the contract): autoStart off and nothing listens → 'agent_unavailable'
  * "the agent is not running" (hints `locket agent status`, `locket doctor`); no response within the timeout →
  * 'agent_unavailable' "the agent did not answer within N s" (log/doctor hints); an unparseable response line →
@@ -50,7 +54,7 @@
 import { bundleOfNode, nativePartsDisabled } from '../bundle.js'
 import { signedHelper } from '../native/signed-helper.js'
 import { PACKAGED, SIGNING_TEAM } from '../native/signing.js'
-import { AGENT_TRUST_FAILURE, releaseAgentAuthenticator, type AgentAuthenticator } from '../native/agent-auth.js'
+import { AGENT_TRUST_FAILURE, releaseAgentAuthenticator, stopAgentHint, type AgentAuthenticator } from '../native/agent-auth.js'
 import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import net from 'node:net'
@@ -78,11 +82,18 @@ export interface ClientOptions {
   authenticate?: AgentAuthenticator
 }
 
+/**
+ * What answers on the agent socket: an agent of this or another protocol version (`running`), something this build
+ * cannot authenticate, such as an agent left running by an older version (`unauthenticated`), or nothing usable.
+ */
+export type AgentPresence = 'running' | 'unauthenticated' | 'none'
+
 /** request() deadline: longer than the helper's 60 s Touch ID timeout, so the agent always answers first. */
 export const DEFAULT_TIMEOUT_MS = 120_000
 const START_RETRY_MS = 50
 const START_WINDOW_MS = 3_000
 const VANISH_WINDOW_MS = 3_000
+const PRESENCE_TIMEOUT_MS = 5_000
 
 /** Connect errors that mean "nothing is listening here" (and so an agent may be started). */
 const NOT_LISTENING: ReadonlySet<string> = new Set(['ENOENT', 'ECONNREFUSED', 'ENOTSOCK'])
@@ -105,6 +116,10 @@ function exists(p: string): Promise<boolean> {
 /** The hints every agent_unavailable error carries. */
 function agentHints(home: string): string[] {
   return [`tail -n 40 ${shellJoin([pathsFor(home).agentLog])}`, 'locket doctor']
+}
+
+function trustFailure(home: string): SecretsError {
+  return new SecretsError('agent_unavailable', AGENT_TRUST_FAILURE, [stopAgentHint(home), 'locket doctor'])
 }
 
 function isProtocolMismatch(res: Response): boolean {
@@ -314,15 +329,30 @@ export class AgentClient {
     return this.requestOnce(req)
   }
 
-  /** True if an agent answers on the socket (a status, or another version's protocol mismatch). Never starts one. */
-  static async isRunning(home?: string): Promise<boolean> {
+  /** What answers on the socket (a status, or another version's protocol mismatch, is `running`). Never starts an agent. */
+  static async presence(opts: Pick<ClientOptions, 'home' | 'authenticate'> = {}): Promise<AgentPresence> {
     try {
-      const client = await AgentClient.connect({ home, autoStart: false, timeoutMs: 5_000 })
+      const client = await AgentClient.connect({ ...opts, autoStart: false, timeoutMs: PRESENCE_TIMEOUT_MS })
       const res = await client.request({ type: 'status', v: PROTOCOL_VERSION })
-      return res.type === 'status' || isProtocolMismatch(res)
-    } catch {
-      return false
+      return res.type === 'status' || isProtocolMismatch(res) ? 'running' : 'none'
+    } catch (e) {
+      return e instanceof SecretsError && e.message === AGENT_TRUST_FAILURE ? 'unauthenticated' : 'none'
     }
+  }
+
+  /**
+   * Ask an agent this build cannot authenticate to exit, in its own protocol when that is older. Only for `locket agent
+   * stop`: the request is a constant that carries nothing secret, whoever reads it. The answer proves nothing, so the
+   * caller waits for the socket to vanish.
+   */
+  static async stopUnauthenticated(home: string): Promise<void> {
+    const shutdown = async (v: number): Promise<Response> => {
+      const deadline = Date.now() + PRESENCE_TIMEOUT_MS
+      const socket = await connectOnce(pathsFor(home).socket, PRESENCE_TIMEOUT_MS)
+      return exchange(socket, JSON.stringify({ type: 'shutdown', v }), deadline, PRESENCE_TIMEOUT_MS, home)
+    }
+    const theirs = agentProtocolOf(await shutdown(PROTOCOL_VERSION))
+    if (theirs !== null && theirs < PROTOCOL_VERSION) await shutdown(theirs)
   }
 
   private get socketPath(): string {
@@ -356,7 +386,7 @@ export class AgentClient {
       return await this.openVerified(this.timeoutMs)
     } catch (e) {
       const code = errnoCode(e)
-      if (code === 'EAGENTTRUST') throw new SecretsError('agent_unavailable', AGENT_TRUST_FAILURE, agentHints(this.home))
+      if (code === 'EAGENTTRUST') throw trustFailure(this.home)
       if (!NOT_LISTENING.has(code)) {
         throw new SecretsError('agent_unavailable', `cannot reach the agent (${code})`, agentHints(this.home))
       }
@@ -374,7 +404,7 @@ export class AgentClient {
       try {
         return await this.openVerified(Math.max(1, deadline - Date.now()))
       } catch (e) {
-        if (errnoCode(e) === 'EAGENTTRUST') throw new SecretsError('agent_unavailable', AGENT_TRUST_FAILURE, agentHints(this.home))
+        if (errnoCode(e) === 'EAGENTTRUST') throw trustFailure(this.home)
         if (!NOT_LISTENING.has(errnoCode(e)) || Date.now() >= deadline) {
           throw new SecretsError('agent_unavailable', 'could not start the agent', agentHints(this.home))
         }

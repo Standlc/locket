@@ -486,6 +486,53 @@ describe('agent status and doctor', () => {
     expect(f.connects).toEqual([])
   })
 
+  it('an agent this build cannot authenticate: status and doctor say so, and never call it "not running" or stale', async () => {
+    const f = fake({ unauthenticated: true })
+    fs.writeFileSync(path.join(f.home, 'agent.sock'), '', { mode: 0o600 })
+    const stop = `LOCKET_HOME=${f.home} locket agent stop`
+    expect(await f.run(['agent', 'status'])).toBe(0)
+    expect(stdout().split('\n').slice(0, 8)).toEqual([
+      `agent: running, but this version of Locket cannot authenticate it; it may be from another version (stop it: ${stop})`,
+      `vault: ${f.home}/vault.json (missing)`,
+      'unlocked: unknown',
+      'grants: unknown',
+      'tokens: unknown',
+      'protectors: none',
+      'helper: unknown (agent not authenticated)',
+      'peer identity: unknown (agent not authenticated)',
+    ])
+    resetOutput()
+    expect(await f.run(['doctor'])).toBe(1)
+    expect(stdout()).toContain(`✗ agent running, but this version of Locket cannot authenticate it; it may be from another version (stop it: ${stop})\n`)
+    expect(stdout()).not.toMatch(/stale|agent not running|agent did not answer/)
+    expect(f.connects).toEqual([])   // nothing is sent to it, and no second agent is started
+    expect(f.unauthenticatedStops).toEqual([])
+  })
+
+  it('agent stop ends an agent this build cannot authenticate, and says when it does not stop', async () => {
+    const f = fake({ unauthenticated: true })
+    const socket = path.join(f.home, 'agent.sock')
+    fs.writeFileSync(socket, '')
+    expect(await f.run(['agent', 'stop'], { stopUnauthenticated: async home => { f.unauthenticatedStops.push(home); fs.rmSync(socket) } })).toBe(0)
+    expect(f.unauthenticatedStops).toEqual([f.home])
+    expect(stderr()).toBe('agent stopped\nThis version of Locket could not authenticate it. If it comes back, quit every older Locket window and run this again.\n')
+    resetOutput()
+    fs.writeFileSync(socket, '')
+    expect(await f.run(['agent', 'stop'])).toBe(1)
+    expect(stderr()).toContain('the agent did not stop within 3 s')
+    expect(stderr()).toContain(`kill $(cat ${f.home}/agent.pid)`)
+    expect(stderr()).not.toContain('agent stopped')
+    expect(f.connects).toEqual([])
+  })
+
+  it('agent stop without an agent says so and sends nothing', async () => {
+    const f = fake({ running: null })
+    expect(await f.run(['agent', 'stop'])).toBe(0)
+    expect(stderr()).toBe('agent was not running\n')
+    expect(f.connects).toEqual([])
+    expect(f.unauthenticatedStops).toEqual([])
+  })
+
   it('agent status of a running agent: vault format, peer identity, tokens, the window', async () => {
     const f = fake({ running: { ...STATUS, tokens: [SESSION_TOKEN], vaultFormat: 2 }, window: { ok: true, bundle: { path: '/opt/ls/Locket.app', dev: false, bundleId: 'com.locket.app', args: [] } } })
     expect(await f.run(['agent', 'status'])).toBe(0)

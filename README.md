@@ -48,16 +48,17 @@ After the update, reopen the separate vault the way you usually do.
 If you use 0.5.0, update to 0.5.1. From 0.5.1, the app and the `locket` command check that they are
 talking to the genuine Locket agent before they send it anything, including your passphrase.
 In 0.5.0, choose **Locket → Check for Updates…**. Before it installs 0.5.1, the app stops the agent
-of its vault. It does not stop the agent of a separate vault. For each separate vault, run
-`LOCKET_HOME=/path/to/vault locket agent stop` before you update. To install 0.5.1 from the disk
-image instead, quit Locket and run `locket agent stop` first. Then do the same for each separate vault.
-If you did not install the `locket` command, run the copy inside the 0.5.0 app before you update,
-for example `/Applications/Locket.app/Contents/Resources/bin/locket agent stop`.
+of its vault. It does not stop the agent of a separate vault. For each separate vault, close its window,
+then run `LOCKET_HOME=/path/to/vault locket agent stop` before you update. An open window starts the agent
+again. To install 0.5.1 from the disk image instead, quit Locket and run `locket agent stop` first. Then do
+the same for each separate vault. If you did not install the `locket` command, use the copy inside the app
+in its place: `/Applications/Locket.app/Contents/Resources/bin/locket`.
 
 If 0.5.1 reports “could not authenticate the agent”, an agent from 0.5.0 is probably still running.
 Do not switch to an older copy of Locket to get around it, because older copies do not check the agent.
-Quit Locket and sign out of macOS, then sign back in and open Locket from Applications. Signing out
-ends the old agent and its remembered approvals. Your encrypted vault stays on disk.
+Close every window of the older version, run the `agent stop` command shown with the error, then try again.
+If the agent does not stop, restart your Mac. Either way ends the old agent and its remembered approvals.
+Your encrypted vault stays on disk.
 
 ## Walkthrough
 
@@ -480,10 +481,14 @@ Keep one version in all of these places:
   `native/window/Info.plist`
 - `version` in `packages/darwin-arm64/package.json` and `packages/darwin-x64/package.json`
 - the two `optionalDependencies` pins in step 7 of [the npm package guide](packages/README.md)
+- both root `version` fields in `package-lock.json`
+- the version and the download link in [Install](#install)
+- `version` in `packaging/homebrew/locket.rb`
+- [the helper guide](native/helper/README.md) and the checks in `native/helper/test.sh`
 
 `native/helper/build.sh` and `native/window/build.sh` refuse to build when the versions they read
 differ. `test/smoke.test.ts` runs both version checks without building. It also checks that the
-two pins match `package.json`.
+other places in this list match `package.json`.
 
 Sign successive releases with the same Apple Developer ID team and bundle identifier.
 Set `CODESIGN_IDENTITY` to the Developer ID Application identity and `LOCKET_NOTARY_PROFILE` to
@@ -505,6 +510,15 @@ the archive checksums and the update feed in `.tmp-dist/app-release/<arch>/build
 Use a stable release tag matching `package.json`, such as `v1.2.3` or `1.2.3`. Attach the DMG and
 update ZIP for each architecture you built from `.tmp-dist/app-release/` and publish the
 release as the latest stable version on the public [Locket GitHub Releases page](https://github.com/Standlc/locket/releases).
+
+Keep the version change off the public `main` branch until the release is out. The download link in
+[Install](#install) does not work before then.
+
+1. Build from the exact commit you will release. `build-info.json` records it as `commit`, and `dirty` must be `false`.
+2. Tag that commit and push only the tag.
+3. Publish the release for that tag, with its archives attached.
+4. Open the download link in [Install](#install) to check it, then push `main` without rewriting the tagged commit.
+5. Fill in the checksums in the Homebrew tap’s copy of `packaging/homebrew/locket.rb`.
 
 | Mac | First installation | In-app update |
 | --- | --- | --- |

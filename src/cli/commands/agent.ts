@@ -4,6 +4,8 @@
  * `agent status` never starts the agent: the agent's pid, the vault (path and format), unlocked, live grants and
  * tokens, protectors, the helper, peer identity (`kernel` / `none (WHY)`), the lock watch, where the agent was started
  * from, the window bundle, the settings.
+ * An agent left running by another version of Locket cannot be authenticated. `status` and `doctor` say so instead of
+ * "not running", and `stop` still ends it.
  * `doctor` checks Node, file modes, the socket, the terminal, tools, the helper, the Secure Enclave, the GUI session,
  * the vault format, peer identity and the window (✓ ok, ✗ failed → exit 1, ! a note), then sends `status` with
  * `whoami` (starting the agent if needed) and prints `this process:` as the agent sees it: its chain, the detected
@@ -24,6 +26,7 @@ import type { HelperStatus, StatusResponse, WatchState } from '../../protocol.js
 import { PROTOCOL_VERSION } from '../../protocol.js'
 import { HELPER_PROTOCOL } from '../../native/helper.js'
 import type { HelperAvailability } from '../../native/helper.js'
+import { stopAgentHint } from '../../native/agent-auth.js'
 import { shellJoin } from '../../resolve.js'
 import { displayPath } from '../../scopes.js'
 import type { Settings } from '../../types.js'
@@ -35,6 +38,7 @@ import { base, fileExists, parseCount, printLines, usage } from './shared.js'
 const STOP_WAIT_MS = 3_000
 const POLL_MS = 50
 const MIN_NODE_MAJOR = 22
+const NOT_AUTHENTICATED = 'running, but this version of Locket cannot authenticate it; it may be from another version'
 
 type ProtectorKind = StatusResponse['protectors'][number]
 
@@ -188,12 +192,11 @@ function mark(c: Check): string {
 export function register(program: Command, deps: CliDeps): void {
   const agent = program.command('agent').description('the background agent that holds the vault key, grants and tokens')
 
-  /** `status` from a running agent; null when none is running or it does not answer. Never starts one. */
-  async function liveStatus(home: string, whoami = false): Promise<StatusResponse | null> {
-    if (!(await deps.isRunning(home))) return null
+  /** `status` from a running agent; null when it does not answer. Never starts one. */
+  async function liveStatus(home: string): Promise<StatusResponse | null> {
     try {
       const client = await deps.connect({ home, autoStart: false })
-      return deps.expect(await client.request({ type: 'status', v: PROTOCOL_VERSION, ...(whoami ? { whoami: true } : {}) }), 'status')
+      return deps.expect(await client.request({ type: 'status', v: PROTOCOL_VERSION }), 'status')
     } catch {
       return null
     }
@@ -215,20 +218,23 @@ export function register(program: Command, deps: CliDeps): void {
     .action(async () => {
       const home = deps.home()
       const p = pathsFor(home)
-      const status = await liveStatus(home)
+      const presence = await deps.agentPresence(home)
+      const status = presence === 'running' ? await liveStatus(home) : null
+      const foreign = presence === 'unauthenticated'
+      const why = foreign ? 'agent not authenticated' : 'agent not running'
       const header = status === null ? await fileHeader(p.vault) : null
       const vaultExists = status?.vaultExists ?? (await fileExists(p.vault))
       const format = status !== null ? status.vaultFormat : (vaultExists ? header?.format ?? null : null)
       const protectors = status?.protectors ?? (vaultExists ? header?.protectors ?? null : [])
       printLines(deps, [
-        status !== null ? `agent: running (pid ${status.pid})` : 'agent: not running',
+        status !== null ? `agent: running (pid ${status.pid})` : foreign ? `agent: ${NOT_AUTHENTICATED} (stop it: ${stopAgentHint(home)})` : 'agent: not running',
         vaultLine(p.vault, vaultExists ? format : null),
-        `unlocked: ${status?.unlocked === true ? 'yes' : 'no'}`,
-        `grants: ${status?.grants.length ?? 0}`,
-        `tokens: ${status?.tokens.length ?? 0}`,
+        `unlocked: ${foreign ? 'unknown' : status?.unlocked === true ? 'yes' : 'no'}`,
+        `grants: ${foreign ? 'unknown' : status?.grants.length ?? 0}`,
+        `tokens: ${foreign ? 'unknown' : status?.tokens.length ?? 0}`,
         protectorsLine(protectors),
-        status === null ? 'helper: unknown (agent not running)' : helperLine(status.helper),
-        status === null ? 'peer identity: unknown (agent not running)' : peerLine(status),
+        status === null ? `helper: unknown (${why})` : helperLine(status.helper),
+        status === null ? `peer identity: unknown (${why})` : peerLine(status),
         ...(status !== null ? [watchLine(status.watch, { startedFrom: status.startedFrom, ...(status.helper !== null ? { gui: status.helper.gui } : {}) })] : []),
         ...(status !== null ? [`started from: ${status.startedFrom}`] : []),
         windowLine(deps.windowAvailable()),
@@ -242,13 +248,18 @@ export function register(program: Command, deps: CliDeps): void {
     .action(async () => {
       const home = deps.home()
       const p = pathsFor(home)
-      if (!(await deps.isRunning(home))) {
+      const presence = await deps.agentPresence(home)
+      if (presence === 'none') {
         ui.info('agent was not running')
         return
       }
       try {
-        const client = await deps.connect({ home, autoStart: false })
-        await client.request({ type: 'shutdown', v: PROTOCOL_VERSION })
+        if (presence === 'unauthenticated') {
+          await deps.stopUnauthenticated(home)
+        } else {
+          const client = await deps.connect({ home, autoStart: false })
+          await client.request({ type: 'shutdown', v: PROTOCOL_VERSION })
+        }
       } catch {
         // the agent may close the connection as it exits; the socket vanishing is the real signal
       }
@@ -259,6 +270,9 @@ export function register(program: Command, deps: CliDeps): void {
         ])
       }
       ui.info('agent stopped')
+      if (presence === 'unauthenticated') {
+        ui.info('This version of Locket could not authenticate it. If it comes back, quit every older Locket window and run this again.')
+      }
     })
 
   program
@@ -319,8 +333,9 @@ export function register(program: Command, deps: CliDeps): void {
       if (socketStat === null) checks.push({ ok: true, text: 'socket none (agent not running)' })
       else checks.push({ ok: (socketStat.mode & 0o777) === 0o600, text: `socket ${displayPath(p.socket)} mode ${octal(socketStat)}${(socketStat.mode & 0o777) === 0o600 ? '' : ' (want 0600)'}` })
 
-      const running = await deps.isRunning(home)
-      if (running) checks.push({ ok: true, text: 'agent reachable' })
+      const presence = await deps.agentPresence(home)
+      if (presence === 'running') checks.push({ ok: true, text: 'agent reachable' })
+      else if (presence === 'unauthenticated') checks.push({ ok: false, text: `agent ${NOT_AUTHENTICATED} (stop it: ${stopAgentHint(home)})` })
       else if (socketStat !== null) checks.push({ ok: false, text: 'agent socket present but nothing answers (stale; the next command replaces it)' })
       else checks.push({ ok: true, text: 'agent not running (starts on demand)' })
 
@@ -369,11 +384,13 @@ export function register(program: Command, deps: CliDeps): void {
 
       // The agent's view of this process: needs the agent (started if needed).
       let status: StatusResponse | null = null
-      try {
-        const client = await deps.connect({ home, autoStart: true })
-        status = deps.expect(await client.request({ type: 'status', v: PROTOCOL_VERSION, whoami: true }), 'status')
-      } catch (e) {
-        checks.push({ ok: false, text: `agent did not answer (${e instanceof Error ? e.message : String(e)})` })
+      if (presence !== 'unauthenticated') {
+        try {
+          const client = await deps.connect({ home, autoStart: true })
+          status = deps.expect(await client.request({ type: 'status', v: PROTOCOL_VERSION, whoami: true }), 'status')
+        } catch (e) {
+          checks.push({ ok: false, text: `agent did not answer (${e instanceof Error ? e.message : String(e)})` })
+        }
       }
       if (status !== null) {
         checks.push(status.peerIdentity === 'none'

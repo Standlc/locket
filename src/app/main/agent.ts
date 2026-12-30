@@ -20,7 +20,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import type { AgentFailure, AgentLink, AgentResult, BuildKind, Logger, StatePaths, WindowStateStore } from '../contracts.js'
 import { bundleOfMainExecutable } from '../../bundle.js'
-import { AGENT_TRUST_FAILURE, releaseAgentAuthenticator, type AgentAuthenticator } from '../../native/agent-auth.js'
+import { AGENT_TRUST_FAILURE, releaseAgentAuthenticator, stopAgentHint, type AgentAuthenticator } from '../../native/agent-auth.js'
 import { PROTOCOL_VERSION } from '../../protocol.js'
 import type { CallerContext } from '../../types.js'
 import { agentEnvironment, decide, type Decision } from './agent-start.js'
@@ -343,7 +343,7 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
           }
           if (r.code === 'EAGENTTRUST') {
             setUp(false)
-            return { ok: false, failure: { code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: ['locket doctor'] } }
+            return { ok: false, failure: { code: 'agent_unavailable', message: AGENT_TRUST_FAILURE, hints: [stopAgentHint(opts.paths.home), 'locket doctor'] } }
           }
           const message = TIMEOUT.has(r.code)
             ? `the agent did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} s`

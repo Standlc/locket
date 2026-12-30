@@ -30,6 +30,7 @@ import { SecretsError, exitCodeFor, EXIT } from '../types.js'
 import { ui } from '../ui.js'
 import { getAvailableUpdate, type AvailableUpdate } from '../updates.js'
 import { AgentClient, guiSession } from '../agent/client.js'
+import type { AgentPresence } from '../agent/client.js'
 import type { ClientOptions } from '../agent/client.js'
 import type { CliContext } from './context.js'
 import { agentCommand, cliContext } from './context.js'
@@ -86,8 +87,10 @@ export interface CliDeps {
   home: () => string
   /** caller.gui for this process: false over SSH (guiSession()). */
   gui: () => boolean
-  /** AgentClient.isRunning: never starts an agent. */
-  isRunning: (home: string) => Promise<boolean>
+  /** AgentClient.presence: never starts an agent. */
+  agentPresence: (home: string) => Promise<AgentPresence>
+  /** AgentClient.stopUnauthenticated: asks an agent this build cannot authenticate to exit (`agent stop` only). */
+  stopUnauthenticated: (home: string) => Promise<void>
   connect: (opts: ClientOptions) => Promise<AgentClient>
   /** The helper this CLI would use (findHelper), for `doctor`; `disabled` when LOCKET_HELPER=none. */
   locateHelper: () => { helper: Helper | null; disabled: boolean }
@@ -158,7 +161,8 @@ function defaultDeps(tail: string[] | null): CliDeps {
     now: Date.now,
     home: homeDir,
     gui: () => guiSession(),
-    isRunning: home => AgentClient.isRunning(home),
+    agentPresence: home => AgentClient.presence({ home }),
+    stopUnauthenticated: home => AgentClient.stopUnauthenticated(home),
     connect: opts => AgentClient.connect(opts),
     locateHelper: () => locateHelper(),
     windowAvailable,

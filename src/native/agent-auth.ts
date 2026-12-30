@@ -2,11 +2,19 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs'
 import type net from 'node:net'
+import os from 'node:os'
+import { defaultVaultHome } from '../paths.js'
 import { AGENT_PREFACE } from '../protocol.js'
+import { shellJoin } from '../resolve.js'
 import { signedHelper } from './signed-helper.js'
 
 const MAX_VERIFY_MS = 5_000
-export const AGENT_TRUST_FAILURE = 'Locket could not authenticate the agent for this vault. Restart the installed Locket agent and try again.'
+export const AGENT_TRUST_FAILURE = 'Locket could not authenticate the agent for this vault. An agent from another version of Locket may still be running. Stop it, then try again.'
+
+/** The command that stops the agent of `home`, ready to paste: a separate vault needs its own LOCKET_HOME. */
+export function stopAgentHint(home: string): string {
+  return home === defaultVaultHome(os.homedir()) ? 'locket agent stop' : `LOCKET_HOME=${shellJoin([home])} locket agent stop`
+}
 
 export type AgentAuthenticator = (socket: net.Socket, timeoutMs: number) => Promise<void>
 

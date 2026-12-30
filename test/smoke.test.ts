@@ -128,6 +128,19 @@ describe('smoke', () => {
     expect(guide).toContain(`"optionalDependencies": { "@locket/darwin-arm64": "${version}", "@locket/darwin-x64": "${version}" }`)
   })
 
+  it('the lockfile, the README download link, the cask and the helper guide carry the version of package.json', () => {
+    const read = (f: string): string => fs.readFileSync(path.join(ROOT, f), 'utf8')
+    const { version } = JSON.parse(read('package.json')) as { version: string }
+    const lock = JSON.parse(read('package-lock.json')) as { version: string; packages: Record<string, { version?: string }> }
+    expect([lock.version, lock.packages['']?.version]).toEqual([version, version])
+    const readme = read('README.md')
+    expect(readme).toContain(`Locket ${version} is available for `)
+    expect(readme).toContain(`https://github.com/Standlc/locket/releases/download/v${version}/Locket-${version}-arm64.dmg`)
+    expect(read('packaging/homebrew/locket.rb')).toContain(`\n  version "${version}"\n`)
+    expect(read('native/helper/README.md')).toContain(`Helper **${version}, protocol `)
+    expect(read('native/helper/test.sh')).toContain(`r.version === '${version}'`)
+  })
+
   it('the TUI is gone: no src/tui, no test/tui, nothing imports it or Ink', () => {
     expect(fs.existsSync(path.join(ROOT, 'src', 'tui'))).toBe(false)
     expect(fs.existsSync(path.join(ROOT, 'test', 'tui'))).toBe(false)
