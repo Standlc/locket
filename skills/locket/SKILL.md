@@ -21,6 +21,6 @@ Only the program after `--` gets the secrets. Your shell does not, so `$DB_URL` 
 
 Keep secret values and tokens out of chat, logs, repository files and command arguments. Leave masking on, and don't print the environment or use `locket get` or `locket export`.
 
-If Locket says `cannot reach the agent (EPERM)` or `could not start the agent`, the cause is probably your own sandbox, not Locket. Ask for permission to run your `locket` commands outside it. If they fail there too, show the user the message.
+If Locket says `cannot reach the agent (EPERM)`, `could not start the agent` or `the installed Locket bundle failed signature verification`, the cause is probably your own sandbox, not Locket. Ask for permission to run your `locket` commands outside it. If they fail there too, show the user the message.
 
 For any other error or a missing secret, see [references/troubleshooting.md](references/troubleshooting.md). If `locket` is not installed, ask the user to install it on their Mac.

@@ -25,6 +25,20 @@ async function filesIn(folder: string | URL): Promise<Record<string, string>> {
   })))
 }
 
+it('names the messages Locket prints when a sandbox blocks it', async () => {
+  const skill = await fs.readFile(new URL('SKILL.md', bundled), 'utf8')
+  for (const [message, source, code] of [
+    ['cannot reach the agent (EPERM)', '../src/agent/client.ts', 'cannot reach the agent ('],
+    ['could not start the agent', '../src/agent/client.ts', 'could not start the agent'],
+    // The installed command checks its own app first, and the sandbox blocks the macOS service that check needs.
+    ['the installed Locket bundle failed signature verification', '../native/helper/Sources/PackagedLauncher.swift',
+      'the installed Locket bundle failed signature verification'],
+  ] as const) {
+    expect(skill).toContain('`' + message + '`')
+    expect(await fs.readFile(new URL(source, import.meta.url), 'utf8')).toContain(code)
+  }
+})
+
 it('installs every bundled file, and SKILL.md links to each of the others', async () => {
   const shipped = await filesIn(bundled)
   expect(Object.keys(shipped).sort()).toEqual([...SKILL_FILES].sort())
