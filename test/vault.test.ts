@@ -1,8 +1,7 @@
 /**
  * Vault format 2 (ARCHITECTURE §3): round trips, every invariant of §3 rejected, the settings limits of invariant 8,
  * AAD binding (a ciphertext moved to another entry, environment or project → tampered), the MAC over projects and
- * settings, re-encryption on environment rename and copy, backups and the migration's format-1 backup, and the
- * protectors (unchanged from v1).
+ * settings, re-encryption on environment rename and copy, backups and protectors.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs/promises'
@@ -10,13 +9,13 @@ import { readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createPrivateKey, createPublicKey } from 'node:crypto'
+import { createPrivateKey, createPublicKey, randomUUID } from 'node:crypto'
 import {
   Vault, purgeBackups, readVaultFile, vaultFileProblem,
   writeVaultFile,
 } from '../src/vault/index.js'
 import {
-  IDENTITY_AAD, IDENTITY_AAD_V2, SCRYPT_TEST, computeMac, decryptValue, decryptWithAad, deriveSubkeys, ecdhSharedSecret,
+  IDENTITY_AAD_V2, SCRYPT_TEST, computeMac, decryptWithAad, deriveSubkeys, ecdhSharedSecret,
   entryAad, generateP256KeyPair, seWrap, verifyMac,
 } from '../src/crypto/index.js'
 import { requestSchema, settingsSchema } from '../src/schemas.js'
@@ -144,7 +143,7 @@ describe('Vault.create', () => {
     const sub = deriveSubkeys(key, vault.file.id)
     const priv = decryptWithAad(sub.enc, vault.file.identity.private_key, Buffer.from(IDENTITY_AAD_V2))
     expect(priv).toHaveLength(32)
-    expectSecretsError(() => decryptValue(sub.enc, vault.file.identity.private_key, IDENTITY_AAD), 'tampered')
+    expectSecretsError(() => decryptWithAad(sub.enc, vault.file.identity.private_key, Buffer.from('__identity__\0\0v1')), 'tampered')
     const pkcs8 = Buffer.concat([Buffer.from('302e020100300506032b656e04220420', 'hex'), priv])
     const spki = createPublicKey(createPrivateKey({ key: pkcs8, format: 'der', type: 'pkcs8' })).export({ type: 'spki', format: 'der' })
     expect(spki.subarray(-32).toString('base64')).toBe(vault.file.identity.public_key)
@@ -162,11 +161,9 @@ describe('Vault.create', () => {
 
 describe('readVaultFile', () => {
   it('ENOENT → no_vault with the pinned message and hint', async () => {
-    for (const read of [readVaultFile]) {
-      const err = await expectSecretsErrorAsync(read(vaultPath), 'no_vault')
-      expect(err.message).toBe('no vault; run `locket setup`')
-      expect(err.hints).toEqual(['locket setup'])
-    }
+    const err = await expectSecretsErrorAsync(readVaultFile(vaultPath), 'no_vault')
+    expect(err.message).toBe('no vault; run `locket setup`')
+    expect(err.hints).toEqual(['locket setup'])
   })
 
   it('garbage, non-vault JSON, extra keys and bad field types → io "not a vault file"', async () => {
@@ -955,6 +952,102 @@ describe('AAD binding (format 2)', () => {
     const v = await reopen(key)
     expect(v.decrypt(p.id, v.entry(p.id, 'prod', 'A')!).toString()).toBe('alpha')
     expect(a.id).toBe(v.entry(p.id, 'prod', 'A')!.id)
+  })
+})
+
+describe('denied variable names (§3): refused when a write creates them, never when a vault is read', () => {
+  /** A vault written before the list existed: api [prod] holds PATH and NODE_ENV, api [staging] injects BASH_ENV. */
+  async function legacy(): Promise<{ vault: Vault; key: Buffer; p: Project }> {
+    const { vault, key } = await saved()
+    const p0 = api(vault)
+    put(vault, 'OLD', 'old-value')
+    put(vault, 'NODE_ENV', 'production')
+    await vault.save(vaultPath, backupsDir)
+    await editOnDisk(f => {
+      const proj = f.projects.find(x => x.name === 'api')!
+      proj.entries.find(e => e.name === 'OLD')!.name = 'PATH'           // the entry AAD has no name: still authentic
+      proj.environments.find(e => e.name === 'staging')!.inject_as = 'BASH_ENV'
+      const { mac: _m, ...body } = f
+      f.mac = computeMac(deriveSubkeys(key, f.id).mac, body)
+    })
+    const v = await reopen(key)
+    expect(v.project(p0.id)).toBeDefined()
+    return { vault: v, key, p: v.project(p0.id)! }
+  }
+
+  it('an older vault holding them opens (vaultFileProblem accepts it) and its entries still decrypt', async () => {
+    const { vault, p } = await legacy()
+    expect(vaultFileProblem(JSON.parse(JSON.stringify(vault.file)))).toBeNull()
+    expect(vault.decrypt(p.id, vault.entry(p.id, 'prod', 'PATH')!).toString()).toBe('old-value')
+    expect(p.environments.find(e => e.name === 'staging')!.inject_as).toBe('BASH_ENV')
+    // Other writes keep working on that vault, and it saves.
+    put(vault, 'FINE', 'fine-value')
+    await vault.save(vaultPath, backupsDir)
+    expect(vaultFileProblem(await readVaultFile(vaultPath))).toBeNull()
+  })
+
+  it('creating one is invalid_name: a new entry, a rename, a move, a copy to a new target; nothing changes', async () => {
+    const { vault, p } = await legacy()
+    const before = JSON.stringify(vault.file)
+    const msg = 'NODE_OPTIONS cannot be a secret name: Node loads code from its --require and --import options\n'
+      + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust\n'
+      + "keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env NODE_OPTIONS='VALUE' CMD\n"
+      + 'other processes can see command lines: give a secret another name instead'
+    expect(expectSecretsError(() => vault.setEntry(p.id, 'prod', 'NODE_OPTIONS', Buffer.from('--require /tmp/x.js'), { replace: false }), 'invalid_name').message).toBe(msg)
+    expectSecretsError(() => vault.setEntry(p.id, 'prod', 'DYLD_INSERT_LIBRARIES', Buffer.from('x'), { replace: false }), 'invalid_name')
+    expectSecretsError(() => vault.setEntry(p.id, 'staging', 'PATH', Buffer.from('x'), { replace: false }), 'invalid_name')
+    expectSecretsError(() => vault.renameEntry(p.id, 'prod', 'NODE_ENV', 'LD_PRELOAD'), 'invalid_name')
+    expectSecretsError(() => vault.renameEntry(p.id, 'prod', 'PATH', 'GIT_CONFIG_GLOBAL'), 'invalid_name')
+    expectSecretsError(() => vault.updateEntry(p.id, 'prod', 'NODE_ENV', { toName: 'GIT_SSH_COMMAND' }), 'invalid_name')
+    expectSecretsError(() => vault.updateEntry(p.id, 'prod', 'PATH', { toEnv: 'staging' }), 'invalid_name')
+    expectSecretsError(() => vault.copyEntry({ projectId: p.id, env: 'prod', name: 'PATH' }, { projectId: p.id, env: 'staging' }, { replace: false }), 'invalid_name')
+    expect(JSON.stringify(vault.file)).toBe(before)
+  })
+
+  it('an entry that already has one can be edited in place, renamed away and removed; NODE_ENV is an ordinary name', async () => {
+    const { vault, p } = await legacy()
+    vault.setEntry(p.id, 'prod', 'PATH', Buffer.from('edited'), { replace: true })
+    expect(vault.updateEntry(p.id, 'prod', 'PATH', { notes: 'rename me' }).name).toBe('PATH')
+    expect(get(vault, 'PATH')).toBe('edited')
+    const id = vault.entry(p.id, 'prod', 'PATH')!.id
+    vault.renameEntry(p.id, 'prod', 'PATH', 'MY_PATH')
+    expect(vault.entry(p.id, 'prod', 'MY_PATH')!.id).toBe(id)
+    vault.renameEntry(p.id, 'prod', 'MY_PATH', 'PATH_BACKUP')
+    vault.removeEntry(p.id, 'prod', 'PATH_BACKUP')
+    expect(vault.entry(p.id, 'prod', 'PATH_BACKUP')).toBeUndefined()
+    vault.setEntry(p.id, 'staging', 'NODE_ENV', Buffer.from('staging'), { replace: false })
+    vault.copyEntry({ projectId: p.id, env: 'prod', name: 'NODE_ENV' }, { projectId: p.id, env: 'staging' }, { replace: true })
+  })
+
+  it('a copy onto an existing entry of that name replaces it (nothing new is created)', async () => {
+    const { vault, key } = await legacy()
+    const p = vault.file.projects.find(x => x.name === 'api')!
+    // Give staging its own legacy PATH, then copy prod's over it.
+    await vault.save(vaultPath, backupsDir)
+    await editOnDisk(f => {
+      const proj = f.projects.find(x => x.name === 'api')!
+      const src = proj.entries.find(e => e.env === 'prod' && e.name === 'NODE_ENV')!
+      proj.entries.push({ ...structuredClone(src), id: randomUUID(), name: 'PATH', env: 'staging' })
+      const { mac: _m, ...body } = f
+      f.mac = computeMac(deriveSubkeys(key, f.id).mac, body)
+    })
+    const v = await reopen(key)
+    v.copyEntry({ projectId: p.id, env: 'prod', name: 'PATH' }, { projectId: p.id, env: 'staging' }, { replace: true })
+    expect(v.decrypt(p.id, v.entry(p.id, 'staging', 'PATH')!).toString()).toBe('old-value')
+  })
+
+  it('setting a denied inject_as is invalid_request; removing one, or setting an allowed one, works', async () => {
+    const { vault, p } = await legacy()
+    expect(expectSecretsError(() => vault.updateEnvironment(p.id, 'prod', 'NODE_OPTIONS'), 'invalid_request').message)
+      .toBe('NODE_OPTIONS cannot be an inject_as variable: Node loads code from its --require and --import options\n'
+        + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust')
+    expectSecretsError(() => vault.updateEnvironment(p.id, 'staging', 'BASH_ENV'), 'invalid_request')
+    expectSecretsError(() => vault.addEnvironment(p.id, { name: 'qa', inject_as: 'PATH' }), 'invalid_request')
+    expect(p.environments.some(e => e.name === 'qa')).toBe(false)
+    vault.updateEnvironment(p.id, 'staging', null)
+    vault.updateEnvironment(p.id, 'staging', 'NODE_ENV')
+    vault.addEnvironment(p.id, { name: 'qa', inject_as: 'APP_ENV' })
+    expect(p.environments.find(e => e.name === 'staging')!.inject_as).toBe('NODE_ENV')
   })
 })
 

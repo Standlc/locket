@@ -4,7 +4,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { homeDir } from '../../src/paths.js'
-import { canonicalPath, defaultHome, foldedName, homeIsPrivate, isDefaultHome, isUpdateHome, prepareAppData, prepareHome, samePath, socketPathFits } from '../../src/app/main/home.js'
+import { separateVault, windowTitle } from '../../src/app/contracts.js'
+import {
+  accountDefaultHome, canonicalPath, defaultHome, foldedName, homeIsPrivate, isAccountDefaultHome, isDefaultHome, isUpdateHome,
+  prepareAppData, prepareHome, samePath, shownVault, socketPathFits,
+} from '../../src/app/main/home.js'
 
 let root: string
 let savedHome: string | undefined
@@ -202,10 +206,60 @@ describe('the default home', () => {
     }
   })
 
+  it('without --home, the app opens the default home of the user database, whatever $HOME says', () => {
+    const account = path.join(root, 'account')
+    vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), homedir: account })
+    process.env['HOME'] = path.join(root, 'lookalike')
+    expect(accountDefaultHome()).toBe(path.join(account, 'Library', 'Application Support', 'locket'))
+    // The CLI still follows $HOME, and passes --home.
+    expect(defaultHome()).toBe(path.join(root, 'lookalike', 'Library', 'Application Support', 'locket'))
+  })
+
   it('ignores a relative $HOME', () => {
     vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), homedir: root })
     process.env['HOME'] = 'relative'
     expect(defaultHome()).toBe(path.join(os.userInfo().homedir, 'Library', 'Application Support', 'locket'))
+  })
+})
+
+describe('the vault on screen', () => {
+  it('names every home but the account default one, by its real path, even one $HOME calls the default', () => {
+    const account = path.join(root, 'account')
+    vi.spyOn(os, 'userInfo').mockReturnValue({ ...os.userInfo(), homedir: account })
+    const own = prepareHome(path.join(account, 'Library', 'Application Support', 'locket'))
+    expect(shownVault(own)).toBeNull()
+    expect(isAccountDefaultHome(own)).toBe(true)
+    fs.symlinkSync(own, path.join(root, 'alias'))
+    expect(shownVault(prepareHome(path.join(root, 'alias')))).toBeNull()
+    // `open --env HOME=<root>/lookalike -a Locket --args --home <its default>`: isDefaultHome counts it, the window names it.
+    process.env['HOME'] = path.join(root, 'lookalike')
+    const lookalike = prepareHome(defaultHome())
+    expect(isDefaultHome(lookalike)).toBe(true)
+    expect(shownVault(lookalike)).toBe(lookalike)
+    const separate = prepareHome(path.join(root, 'v'))
+    expect(shownVault(separate)).toBe(separate)
+    expect(shownVault(prepareHome(path.join(account, 'Library', 'Application Support', 'locket-2')))).toBe(path.join(account, 'Library', 'Application Support', 'locket-2'))
+  })
+
+  it('shows a bidi override, a control character, a line separator or a blank Hangul filler in the path as U+FFFD', () => {
+    const tricky = prepareHome(path.join(root, 'x\u202etekcol\n'))
+    expect(shownVault(tricky)).toBe(path.join(root, 'x\uFFFDtekcol\uFFFD'))
+    const blank = prepareHome(path.join(root, 'v\u3164\u2028\uffa0'))
+    expect(shownVault(blank)).toBe(path.join(root, 'v\uFFFD\uFFFD\uFFFD'))
+  })
+
+  it('names the vault when the user database has no home for this user', () => {
+    vi.spyOn(os, 'userInfo').mockImplementation(() => { throw new Error('no entry') })
+    expect(shownVault(root)).toBe(root)
+    expect(() => accountDefaultHome()).toThrow()
+  })
+
+  it('titles the window with a separate vault, and only then', () => {
+    expect(windowTitle(false, null)).toBe('Locket')
+    expect(windowTitle(true, null)).toBe('Locket — Development')
+    expect(windowTitle(false, '/private/tmp/v')).toBe('Locket — Separate vault: /private/tmp/v')
+    expect(windowTitle(true, '/tmp/lsdev')).toBe('Locket — Development — Separate vault: /tmp/lsdev')
+    expect(separateVault('/private/tmp/v')).toBe('Separate vault: /private/tmp/v')
   })
 })
 

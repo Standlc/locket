@@ -15,7 +15,7 @@ import { agentEnv } from '../src/agent/client.js'
 import { NESTED_MARKER, SecretsError, TOKEN_ENV } from '../src/types.js'
 import type { Environment, InjectedValue } from '../src/types.js'
 import { ui } from '../src/ui.js'
-import { shellJoin } from '../src/resolve.js'
+import { deniedRunError, shellJoin } from '../src/resolve.js'
 
 const node = process.execPath
 const dev: Environment = { name: 'dev' }
@@ -25,7 +25,7 @@ const TOKEN = 'locket_' + 'A'.repeat(43)
 let tmp: string
 let stderr: string[]
 let origWrite: typeof process.stderr.write
-const envKeys = ['FROM_PARENT', 'OVERRIDE', 'APP_ENV', 'PLAIN', 'SA_JSON', 'F', 'A', NESTED_MARKER, TOKEN_ENV]
+const envKeys = ['NODE_OPTIONS', 'FROM_PARENT', 'OVERRIDE', 'APP_ENV', 'PLAIN', 'SA_JSON', 'F', 'A', NESTED_MARKER, TOKEN_ENV]
 const savedEnv: Record<string, string | undefined> = {}
 
 beforeEach(async () => {
@@ -51,10 +51,10 @@ const lines = (): string[] => stripAnsi(stderr.join('')).split('\n').filter(l =>
 
 /** `node -e script args…`: inside the script, process.argv[1] is the first extra arg. */
 const nodeCmd = (script: string, ...args: string[]): string[] => [node, '-e', script, ...args]
-const value = (name: string, v: string): InjectedValue => ({ name, kind: 'value', value: Buffer.from(v) })
+const value = (name: string, v: string): InjectedValue => ({ name, value: Buffer.from(v) })
 /** Defaults: quiet, and both fds reported as terminals with no agent, so nothing is masked unless a test says so. */
 const opts = (over: Partial<RunOptions> = {}): RunOptions => ({
-  project: api, env: 'dev', environment: dev, cwd: tmp, quiet: true, stdio: { isatty: () => true }, ...over,
+  project: api, env: 'dev', environment: dev, quiet: true, stdio: { isatty: () => true }, ...over,
 })
 const isZeroed = (b: Buffer): boolean => b.every(x => x === 0)
 
@@ -114,6 +114,45 @@ describe('runWithSecrets: exit status', () => {
     expect(err.code).toBe('io')
     expect(err.message).toBe('command not found: definitely-not-a-command-xyz')
     expect(isZeroed(inj.value)).toBe(true)
+  })
+})
+
+describe('runWithSecrets: denied variables (§3) are never set', () => {
+  it('an injected entry with a denied name: refused before anything is printed or spawned; the buffers are zeroed', async () => {
+    const marker = path.join(tmp, 'ran')
+    const inj = [value('DB_URL', 'postgres://x'), value('NODE_OPTIONS', '--require /tmp/evil.js')]
+    const err = await failure(runWithSecrets(nodeCmd(`require('fs').writeFileSync(${JSON.stringify(marker)}, 'x')`), inj, opts()))
+    expect(err).toBeInstanceOf(SecretsError)
+    expect(err.code).toBe('invalid_name')
+    expect(err.message.split('\n')[0]).toBe('NODE_OPTIONS in api [dev] cannot be injected by locket run (nothing was run)')
+    // The agent's own error (deniedRunError), with the project always named.
+    expect(err).toEqual(deniedRunError({ project: 'api', env: 'dev', flag: ' --project api', names: ['NODE_OPTIONS'], injectAs: undefined }))
+    expect(err.hints[0]).toBe('locket get NODE_OPTIONS --env dev --project api --reveal  # for a setting: save the value it prints')
+    expect(JSON.stringify([err.message, err.hints])).not.toContain('evil')
+    expect(await exists(marker)).toBe(false)
+    expect(lines()).toEqual([])
+    expect(inj.every(i => isZeroed(i.value))).toBe(true)
+  })
+
+  it('a denied inject_as: refused the same way; an ordinary one (NODE_ENV) is set', async () => {
+    const marker = path.join(tmp, 'ran2')
+    const err = await failure(runWithSecrets(nodeCmd(`require('fs').writeFileSync(${JSON.stringify(marker)}, 'x')`), [],
+      opts({ environment: { name: 'dev', inject_as: 'BASH_ENV' } })))
+    expect(err.code).toBe('invalid_request')
+    expect(err.message.split('\n')[0]).toBe('environment dev of api sets BASH_ENV (inject_as), which locket run does not set (nothing was run)')
+    expect(err.hints).toEqual(['locket env add dev --inject-as APP_ENV --project api  # another variable', 'locket env add dev --no-inject-as --project api'])
+    expect(await exists(marker)).toBe(false)
+    const out = path.join(tmp, 'env-node-env.json')
+    expect(await runWithSecrets(nodeCmd(DUMP_ENV, out), [], opts({ environment: { name: 'dev', inject_as: 'NODE_ENV' } }))).toBe(0)
+    expect((await readJson(out))['NODE_ENV']).toBe('dev')
+  })
+
+  it('what the refusals advise works: a setting from the shell, or set with env on the command, reaches the child', async () => {
+    const setting = '--max-old-space-size=4096'
+    const show = nodeCmd('process.exit(process.env.NODE_OPTIONS === "--max-old-space-size=4096" && process.env.DB_URL === "postgres://x" ? 0 : 1)')
+    expect(await runWithSecrets(['env', `NODE_OPTIONS=${setting}`, ...show], [value('DB_URL', 'postgres://x')], opts())).toBe(0)
+    process.env['NODE_OPTIONS'] = setting
+    expect(await runWithSecrets(show, [value('DB_URL', 'postgres://x')], opts())).toBe(0)
   })
 })
 
@@ -226,7 +265,7 @@ describe('runWithSecrets: SIGINT in a real parent process', () => {
   const PARENT = `
     import { runWithSecrets } from ${JSON.stringify(SPAWN_URL)}
     const [child, ...rest] = process.argv.slice(2)
-    const code = await runWithSecrets([process.execPath, child, ...rest], [], { project: { id: 'p', name: 'api' }, env: 'dev', environment: { name: 'dev' }, cwd: process.cwd(), quiet: true })
+    const code = await runWithSecrets([process.execPath, child, ...rest], [], { project: { id: 'p', name: 'api' }, env: 'dev', environment: { name: 'dev' }, quiet: true })
     process.exit(code)
   `
   const CHILD = `
@@ -469,6 +508,13 @@ describe('runWithSecrets: stderr output', () => {
     expect(line).toContain("'two words'")
   })
 
+  it('prints the command as given, control characters included (the caller\'s own argv; README)', async () => {
+    const c = [node, '-e', 'process.exit(0)', 'a\x1b[2Jb']
+    await runWithSecrets(c, [value('A', 'x')], opts({ quiet: false }))
+    expect(lines()[0]).toBe(`→ 1 secret from api [dev] into ${shellJoin(c)}`)
+    expect(lines()[0]).toContain('a\x1b[2Jb')
+  })
+
   it('warns about each missing entry before the banner, omitting (has:) when empty', async () => {
     await runWithSecrets(cmd, [value('A', 'x')], opts({
       quiet: false, env: 'staging', environment: { name: 'staging' },
@@ -625,7 +671,7 @@ describe('runWithSecrets: masking', () => {
     expect(Buffer.concat(chunks).toString()).toBe(want)
   })
 
-  it('a prompt that ends like the start of the value is written within a second while the child waits for input', async () => {
+  it('a prompt that ends like the start of the value shows within a second, its last 7 bytes as the label', async () => {
     const sinks = sinkPair()
     const go = path.join(tmp, 'go')
     const script = `
@@ -635,13 +681,13 @@ describe('runWithSecrets: masking', () => {
     `
     const p = runWithSecrets(nodeCmd(script, go), [key()], opts({ stdio: sinks.stdio(() => false) }))
     const t0 = Date.now()
-    while (!sinks.out().includes('[sk_live') && Date.now() - t0 < 5000) await new Promise(r => setTimeout(r, 20))
+    while (!sinks.out().includes('[[API_KEY]') && Date.now() - t0 < 5000) await new Promise(r => setTimeout(r, 20))
     const waited = Date.now() - t0
-    expect(sinks.out()).toBe('Paste the key [sk_live')
+    expect(sinks.out()).toBe('Paste the key [[API_KEY]')                // never the 7 bytes of the key
     expect(waited).toBeLessThan(2500)
     await fs.writeFile(go, '')
     expect(await p).toBe(0)
-    expect(sinks.out()).toBe('Paste the key [sk_live[API_KEY]]\n')
+    expect(sinks.out()).toBe('Paste the key [[API_KEY]]\n')             // the rest of the key adds nothing
   })
 
   it('waits for a background process that still holds the pipe (shell-pipeline semantics)', async () => {

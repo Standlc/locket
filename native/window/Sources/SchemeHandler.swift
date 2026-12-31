@@ -37,7 +37,6 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
 
     let root: URL
     private(set) var served: [String] = []
-    private(set) var refused: [String] = []
 
     init(root: URL) {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
@@ -89,7 +88,6 @@ final class AppSchemeHandler: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
 
     private func fail(_ task: any WKURLSchemeTask, _ url: URL?, _ status: Int) {
-        refused.append(url?.absoluteString ?? "<nil>")
         let u = url ?? Self.startURL
         task.didReceive(HTTPURLResponse(url: u, statusCode: status, httpVersion: "HTTP/1.1",
                                         headerFields: ["Content-Length": "0", "Cache-Control": "no-store",

@@ -26,9 +26,10 @@
  *    not null (for ops with a project ref; a pinned project drops `create.project`), and `env` = needs_unlock.env for
  *    ops whose `env` selects the environment (get, export, set, update_entry, remove, rename, import). Release
  *    the lock.
- * 6. A response with `grant` → `remembered until HH:MM for PROJECT [ENV] (KIND)  (locket grants ls)`; a `project`
- *    response's `warnings` → one `note: …` line each. Both always printed, by send() itself unless `report: false`
- *    (the command then prints them with reportOutcome() where its own lines put them).
+ * 6. A response with `grant` → `remembered until HH:MM for PROJECT [ENV] (KIND) from NAME (PID)  (locket grants ls)`
+ *    (NAME (PID): the session the grant is bound to); a `project` response's `warnings` → one `note: …` line each.
+ *    Both always printed, by send() itself unless `report: false` (the command then prints them with reportOutcome()
+ *    where its own lines put them).
  *
  * Passphrase strings are NFC-normalized; the Buffer from the prompt is zeroed after use. A `token_request` never gets
  * `needs_unlock` (the token panel has no passphrase path); if one arrives it is `internal`, nothing prompted.
@@ -43,7 +44,7 @@ import { ui } from '../ui.js'
 import { shellJoin } from '../resolve.js'
 import { zero } from '../crypto/index.js'
 import { askGrant, askGrantFrom, hasTty, readSecret, readSecretFrom, type PromptIO } from '../prompt/tty.js'
-import { count, when } from './format.js'
+import { count, displaySafe, when } from './format.js'
 
 export type { NeedsUnlock }
 
@@ -63,8 +64,6 @@ export interface Prompter {
 export interface SendOptions {
   /** Default: ttyPrompter() for this request (the /dev/tty prompts). */
   prompter?: Prompter
-  /** Passed by `run -q`; changes nothing here: the header and the remembered line are always printed. */
-  quiet?: boolean
   /** false: send() does not print the remembered line and the warnings; the command calls reportOutcome(). */
   report?: boolean
   /** Extra (tests): terminal for the default prompter. Default: /dev/tty, one open per prompt. */
@@ -224,7 +223,7 @@ export function unlockHeader(need: NeedsUnlock, req: Request): string[] {
   let first: string
   switch (need.reason) {
     case 'run': {
-      const command = 'caller' in req ? shellJoin(req.caller.command) : ''
+      const command = 'caller' in req ? displaySafe(shellJoin(req.caller.command)) : ''
       first = withPlace(`locket: ${command !== '' ? command : need.op} needs ${count(need.names.length, 'secret')}`, 'from', need)
       break
     }
@@ -233,12 +232,12 @@ export function unlockHeader(need: NeedsUnlock, req: Request): string[] {
         first = withPlace(`locket: export ${count(need.names.length, 'secret')}`, 'from', need)
       } else {
         const verb = req.type === 'get' && req.purpose === 'copy' ? 'copy' : 'reveal'
-        first = withPlace(`locket: ${verb} ${need.names.join(', ') || (req.type === 'get' ? req.name : 'a secret')}`, 'from', need)
+        first = withPlace(`locket: ${verb} ${displaySafe(need.names.join(', ') || (req.type === 'get' ? req.name : 'a secret'))}`, 'from', need)
       }
       break
     }
     case 'write':
-      first = withPlace(`locket: change ${need.names.length > 0 ? need.names.join(', ') : 'secrets'}`, 'in', need)
+      first = withPlace(`locket: change ${need.names.length > 0 ? displaySafe(need.names.join(', ')) : 'secrets'}`, 'in', need)
       break
     case 'admin':
     default:
@@ -246,25 +245,29 @@ export function unlockHeader(need: NeedsUnlock, req: Request): string[] {
       break
   }
   const lines = [first]
-  if (need.detail !== undefined && need.detail.trim() !== '') lines.push(need.detail.trim())
+  if (need.detail !== undefined && need.detail.trim() !== '') lines.push(displaySafe(need.detail.trim()))
   if (need.agent !== null) {
-    lines.push(`requested by an AI agent: ${need.agent}; this approval covers this request only`)
+    lines.push(`requested by an AI agent: ${displaySafe(need.agent)}; this approval covers this request only`)
   } else if (!need.verified) {
     const why = need.whyUnverified !== undefined && need.whyUnverified.trim() !== ''
       ? need.whyUnverified.trim()
       : 'the calling process could not be verified'
-    lines.push(`this approval covers this request only: ${why}`)
+    lines.push(`this approval covers this request only: ${displaySafe(why)}`)
   }
   return lines
 }
 
-/** `remembered until HH:MM for PROJECT [ENV] (runs|writes)  (locket grants ls)` (§13 step 6). */
+/**
+ * `remembered until HH:MM for PROJECT [ENV] (runs|writes) from NAME (PID)  (locket grants ls)` (§13 step 6): NAME (PID)
+ * is the session the grant is bound to (left out when an older agent does not say).
+ */
 export function rememberedLine(grant: GrantView, now: number = Date.now()): string {
   const kind = grant.kind === 'run' ? 'runs' : 'writes'
   const until = grant.until === 'lock'
     ? `the screen locks (at most until ${when(grant.expires_at, now)})`
     : when(grant.expires_at, now)
-  return `remembered until ${until} for ${grant.project.name} [${ui.envLabel(grant.env)}] (${kind})  (locket grants ls)`
+  const from = grant.root !== undefined ? ` from ${displaySafe(grant.root.name)} (${grant.root.pid})` : ''
+  return `remembered until ${until} for ${grant.project.name} [${ui.envLabel(grant.env)}] (${kind})${from}  (locket grants ls)`
 }
 
 /** The `project` response's warnings (one `note:` line each), then the remembered line of a created grant. */

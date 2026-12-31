@@ -38,6 +38,17 @@ export const RESERVED_ENV_NAMES: readonly string[] = ['all']
 export const PROJECT_NAME_RE = /^(?=.{1,100}$)[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$/
 
 export const MAX_VALUE_BYTES = 1024 * 1024
+/**
+ * A new passphrase (setup, passphrase change) has at least this many characters. The agent enforces it; the CLI checks
+ * it first with the same count (passphraseChars); the app's sheets count grapheme clusters (MIN_NEW_PASSPHRASE in
+ * app/sheets/model.ts), which is never more than the code points, so whatever a client accepts the agent accepts.
+ * Unlocking with an existing passphrase never applies it.
+ */
+export const MIN_PASSPHRASE_CHARS = 8
+/** The length of a passphrase as the minimum counts it: code points of its NFC form (not UTF-16 units, not bytes). */
+export function passphraseChars(passphrase: string): number {
+  return Array.from(passphrase.normalize('NFC')).length
+}
 /** Upper bound for a user grant, in minutes (12 hours). The approval panel's Custom… is 1..this. */
 export const MAX_GRANT_MINUTES = 720
 /** `until-lock` grants also end after this long (a missed lock notification must not leave them forever). */
@@ -61,10 +72,16 @@ export const PANEL_TIMEOUT_S = 60
 export const MIN_MASK_BYTES = 8
 /** Multi-line values: each line at least this long (bytes, after trimming) is masked on its own. */
 export const MASK_LINE_MIN_BYTES = 32
-/** A held-back prefix this short or shorter is written out after MASK_IDLE_FLUSH_MS without new output. */
+/**
+ * A held-back prefix this short or shorter is written out after MASK_IDLE_FLUSH_MS without new output; no pause lets
+ * more bytes of one possible occurrence out (run/mask.ts).
+ */
 export const MASK_IDLE_FLUSH_MAX_BYTES = 3
 export const MASK_IDLE_FLUSH_MS = 100
-/** After this long without new output every held-back byte is written out, so a paused program never stalls. */
+/**
+ * After this long without new output the held-back bytes are written out, or a label in their place when there are more
+ * than MASK_IDLE_FLUSH_MAX_BYTES of them (run/mask.ts), so a paused program never stalls.
+ */
 export const MASK_IDLE_RELEASE_MS = 1000
 
 /**
@@ -250,16 +267,16 @@ export interface MissingEntry {
 /** A decrypted value on its way to a child process. */
 export interface InjectedValue {
   name: string
-  kind: EntryKind
   value: Buffer
 }
 
 /**
- * A user grant (daemon memory only). Covers a request only when the requester's identity is kernel-verified and no
- * agent is in its process chain (ARCHITECTURE "Authorization"). `run`: covers `run` of (project, env) when every
- * injected entry is covered: `entryIds` 'all' = every entry of that project+env at the time of use; otherwise the ids
- * of the entries approved (a rename keeps the id, a new entry under a granted name has another id and is not
- * covered). `write`: covers the entry writes of ARCHITECTURE's table in (project, env); `names`/`entryIds` 'all'.
+ * A user grant (daemon memory only). Covers a request only when the requester's identity is kernel-verified, no
+ * agent is in its process chain, and its chain contains `root`, the session that approved the grant (ARCHITECTURE
+ * "Authorization"). `run`: covers `run` of (project, env) when every injected entry is covered: `entryIds` 'all' =
+ * every entry of that project+env at the time of use; otherwise the ids of the entries approved (a rename keeps the
+ * id, a new entry under a granted name has another id and is not covered). `write`: covers the entry writes of
+ * ARCHITECTURE's table in (project, env); `names`/`entryIds` 'all'.
  */
 export interface Grant {
   id: string                     // uuid
@@ -275,6 +292,13 @@ export interface Grant {
   expires_at: number             // epoch ms; until-lock: created_at + UNTIL_LOCK_MAX_MS
   /** Display only: the approving request's chain, nearest first ("locket ← zsh ← iTerm2"). */
   requester: string
+  /**
+   * The approving request's session root (its detection's root: the process that ran `locket`, such as the terminal
+   * shell). The grant covers only requests whose verified chain contains this process (insideSession), and ends when
+   * it exits. A request without a root, or whose root's parent is launchd or whose root runs from inside an app
+   * bundle, never creates a grant (grantRootOf).
+   */
+  root: ProcessRef & { name: string; path: string | null }
 }
 
 /** What the user picked in an approval (panel dropdown or terminal). minutes: integer 1..MAX_GRANT_MINUTES. */
@@ -445,7 +469,10 @@ export interface AgentDetection {
   agent: { name: string; pid: number | null; via: 'executable' | 'marker'; marker?: string } | null
   /**
    * Where a token from this requester would be bound: the agent's process (via executable); null for a marker-only
-   * agent; with no agent, the peer's parent unless it is launchd (then null).
+   * agent; with no agent, the process that ran `locket` (the peer's parent; for the packaged CLI, the parent of its
+   * launcher) unless it is launchd (then null). With no agent this is also where a user grant this requester approves
+   * is bound, unless the root's own parent is launchd or the root runs from inside an app bundle (detect.ts
+   * grantRootOf; then, as with no root, no grant).
    */
   root: (ProcessRef & { name: string; path: string | null }) | null
   chain: ChainItem[]
@@ -539,7 +566,7 @@ export type AuditOutcome =
 
 export interface AuditEntry {
   ts: string
-  op: string                // Request['type'], or 'lock' / 'token_end' for agent-initiated events
+  op: string                // Request['type'], or 'lock' / 'token_end' / 'grant_end' for agent-initiated events
   pid: number               // the peer's pid (verified when `verified`), else caller.pid
   client?: 'cli' | 'window' // caller.client (self-reported)
   project: string | null    // project name at the time

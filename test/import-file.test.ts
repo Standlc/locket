@@ -56,6 +56,39 @@ describe('file import preview', () => {
     expect(error.message).not.toContain('"value"')
   })
 
+  it('refuses a file naming a denied variable, whole, with its lines and the reason; values are not shown', () => {
+    const text = 'OK=fine\nPATH=/tmp/evil-bin:/usr/bin\nNODE_OPTIONS=--require ./evil.js\nPATH=/again\nNODE_ENV=production\n'
+    for (const parse of [(t: string) => parseImportFile(t, '.env'), (t: string) => importEntries(t, '.env')]) {
+      let caught: unknown
+      try { parse(text) } catch (e) { caught = e }
+      expect(caught).toBeInstanceOf(SecretsError)
+      const e = caught as SecretsError
+      expect(e.code).toBe('invalid_name')
+      expect(e.message).toBe('PATH, NODE_OPTIONS on lines 2, 3, 4 cannot be imported (nothing was imported)\n'
+        + 'PATH: it chooses which programs run\nNODE_OPTIONS: Node loads code from its --require and --import options\n'
+        + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust\n'
+        + "keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env PATH='VALUE' CMD\n"
+        + 'other processes can see command lines: give a secret another name instead\n'
+        + 'the file may hold the only copy of a setting: save it before you remove those lines, then import again')
+      expect(e.hints).toEqual([])   // the app shows only the message
+      expect(e.message).not.toContain('evil')
+    }
+    // One harmless setting: its own line, never its value, and never an advice to just remove it.
+    let one: unknown
+    try { importEntries('OK=fine\nNODE_OPTIONS=--max-old-space-size=4096\n', '.env') } catch (e) { one = e }
+    const lines = (one as SecretsError).message.split('\n')
+    expect(lines[0]).toBe('NODE_OPTIONS on line 2 cannot be imported (nothing was imported)')
+    expect(lines[3]).toBe("keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env NODE_OPTIONS='VALUE' CMD")
+    expect(lines.at(-1)).toBe('the file may hold the only copy of a setting: save it before you remove that line, then import again')
+    expect((one as SecretsError).message).not.toContain('4096')
+    // npm's settings in any letter case, and the other names added after review.
+    expect(() => parseImportFile('npm_config_script_shell=/tmp/x.sh\nPAGER=less\nOK=1\n', '.env')).toThrow(
+      /^npm_config_script_shell, PAGER on lines 1, 2 cannot be imported \(nothing was imported\)\nnpm_config_script_shell: npm reads it in any letter case/)
+    expect(parseImportFile('NODE_ENV=production\nLD_SDK_KEY=sdk-123\n', '.env')).toEqual([
+      { name: 'NODE_ENV', value: 'production' }, { name: 'LD_SDK_KEY', value: 'sdk-123' },
+    ])
+  })
+
   it('keeps the existing CLI tolerance for ignored lines and trailing text', () => {
     expect(importEntries('ignored\n=ignored\nA="value" ignored\nA=new', '.env')).toEqual([
       { name: 'A', value: 'value' }, { name: 'A', value: 'new' },

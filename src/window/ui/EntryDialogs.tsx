@@ -79,8 +79,8 @@ export function EditEntry({ entry, project, busy, actions, onClose }: {
           </div>
         </fieldset>
         <div className="row-actions end">
-          <Button type="button" variant="ghost-muted" size="sm" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button type="submit" size="sm" disabled={!canSave} data-testid="edit-save">Save</Button>
+          <Button type="button" variant="ghost-muted" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={!canSave} data-testid="edit-save">Save</Button>
         </div>
       </form>
     </Dialog>

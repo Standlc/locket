@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
-  environmentList, isValidEnvName, projectFlag, resolveRun, selectEnvironment, shellJoin,
+  deniedRunError, environmentList, isValidEnvName, projectFlag, resolveRun, selectEnvironment, shellJoin,
 } from '../src/resolve.js'
 import { projectSummary } from '../src/projects.js'
 import type { Entry, Environment, Project } from '../src/types.js'
@@ -219,6 +219,63 @@ describe('resolveRun', () => {
     const q = project(['prod', 'qa'], [['prod', 'A']])
     expect(resolveRun(q, 'qa')).toEqual({ chosen: [], missing: [{ name: 'A', has: ['prod'] }] })
     expect(resolveRun(project(['prod']), 'prod')).toEqual({ chosen: [], missing: [] })
+  })
+})
+
+describe('deniedRunError (§3)', () => {
+  const RULE = 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust'
+  const KEEP = 'keep a setting outside locket: save its value, remove the entry, then set it in your shell or on the command\n'
+    + 'other processes can see command lines: give a secret another name instead'
+
+  it('null when nothing is denied', () => {
+    expect(deniedRunError({ project: 'api', env: 'prod', flag: '', names: ['DB_URL', 'NODE_ENV'], injectAs: 'APP_ENV' })).toBeNull()
+    expect(deniedRunError({ project: 'api', env: 'prod', flag: '', names: [], injectAs: undefined })).toBeNull()
+    expect(deniedRunError({ project: 'api', env: 'prod', flag: '', names: [], injectAs: '' })).toBeNull()
+  })
+
+  it('one denied entry: read the value, then remove the entry, then set it on the command; or rename it', () => {
+    const e = deniedRunError({ project: 'api', env: 'prod', flag: '', names: ['DB_URL', 'NODE_OPTIONS'], injectAs: undefined })!
+    expect(e).toBeInstanceOf(SecretsError)
+    expect(e.code).toBe('invalid_name')
+    expect(e.message).toBe('NODE_OPTIONS in api [prod] cannot be injected by locket run (nothing was run)\n'
+      + `NODE_OPTIONS: Node loads code from its --require and --import options\n${RULE}\n${KEEP}`)
+    expect(e.hints).toEqual([
+      'locket get NODE_OPTIONS --env prod --reveal  # for a setting: save the value it prints',
+      'locket rm NODE_OPTIONS --env prod  # then remove the entry',
+      "locket run --env prod -- env NODE_OPTIONS='VALUE' CMD  # and set it in your shell or on the command",
+      'locket mv NODE_OPTIONS NEW_NAME --env prod  # for a secret: rename it instead',
+    ])
+  })
+
+  it('several: hints for every one (the run would be refused again for the ones left), with the project, quoted', () => {
+    const e = deniedRunError({ project: "it's", env: 'dev', flag: projectFlag("it's"), names: ['PATH', 'A', 'npm_config_prefix'], injectAs: 'BASH_ENV' })!
+    expect(e.message.split('\n')[0]).toBe("PATH, npm_config_prefix in it's [dev] cannot be injected by locket run (nothing was run)")
+    const at = `--env dev --project 'it'\\''s'`
+    expect(e.hints).toEqual([
+      `locket get PATH ${at} --reveal  # for a setting: save the value it prints`,
+      `locket get npm_config_prefix ${at} --reveal  # for a setting: save the value it prints`,
+      `locket rm PATH ${at}  # then remove the entry`,
+      `locket rm npm_config_prefix ${at}  # then remove the entry`,
+      `locket run ${at} -- env PATH='VALUE' npm_config_prefix='VALUE' CMD  # and set it in your shell or on the command`,
+      `locket mv PATH NEW_NAME ${at}  # for a secret: rename it instead`,
+      `locket mv npm_config_prefix NEW_NAME ${at}  # for a secret: rename it instead`,
+    ])
+  })
+
+  it('a DYLD_* setting is only offered on the command: macOS drops one set in the shell', () => {
+    const e = deniedRunError({ project: 'api', env: 'dev', flag: '', names: ['DYLD_LIBRARY_PATH', 'NODE_OPTIONS'], injectAs: undefined })!
+    const place = 'set it on the command (macOS drops DYLD_ variables set in the shell)'
+    expect(e.message).toContain(`remove the entry, then ${place}\n`)
+    expect(e.hints).toContain(`locket run --env dev -- env DYLD_LIBRARY_PATH='VALUE' NODE_OPTIONS='VALUE' CMD  # and ${place}`)
+    expect([e.message, ...e.hints!].join('\n')).not.toContain('in your shell')
+  })
+
+  it("a denied inject_as holds the environment's name: no setting to keep, another variable or none", () => {
+    const e = deniedRunError({ project: 'api', env: 'dev', flag: ' --project api', names: ['DB_URL'], injectAs: 'BASH_ENV' })!
+    expect(e.code).toBe('invalid_request')
+    expect(e.message).toBe('environment dev of api sets BASH_ENV (inject_as), which locket run does not set (nothing was run)\n'
+      + `BASH_ENV: bash runs the file it names before every script\n${RULE}`)
+    expect(e.hints).toEqual(['locket env add dev --inject-as APP_ENV --project api  # another variable', 'locket env add dev --no-inject-as --project api'])
   })
 })
 

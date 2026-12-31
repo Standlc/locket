@@ -9,12 +9,13 @@ import { fileURLToPath } from 'node:url'
 import { table, when } from '../src/cli/format.js'
 import { formatDotenv } from '../src/dotenv.js'
 import { requesterLines } from '../src/cli/commands/agent.js'
+import { outcomeCell } from '../src/cli/commands/log.js'
 import type { GrantView, Request, Response, StatusResponse, TokenView } from '../src/protocol.js'
 import type { AuditEntry } from '../src/types.js'
 import { DEFAULT_SETTINGS, NESTED_MARKER, TOKEN_ENV } from '../src/types.js'
 import {
-  API, IN_API, IN_NEW, IN_WEB, OUTSIDE, STATUS, WEB, cleanupHomes, errorText, fake, listFor, projectResponse,
-  resetOutput, startCapture, stderr, stdout, stopCapture, type ProjectSpec,
+  API, IN_API, IN_NEW, IN_WEB, OUTSIDE, STATUS, WEB, callerAt, cleanupHomes, entry, errorText, fake, listFor,
+  projectResponse, resetOutput, startCapture, stderr, stdout, stopCapture, type ProjectSpec,
 } from './helpers/cli.js'
 
 beforeEach(() => {
@@ -154,6 +155,13 @@ describe('env', () => {
     expect(await g.run(['env', 'add', 'staging', '--no-inject-as'])).toBe(0)
     expect(g.requests[1]).toMatchObject({ type: 'env_update', name: 'staging', inject_as: null })
     resetOutput()
+    // A denied variable is refused before any request (the agent would refuse it too).
+    const d = fake({ respond: () => projectResponse(API, IN_API) })
+    expect(await d.run(['env', 'add', 'staging', '--inject-as', 'PATH'])).toBe(2)
+    expect(stderr().split('\n')[0]).toBe('error: PATH cannot be an inject_as variable: it chooses which programs run')
+    expect(stderr()).not.toContain('keep a setting')   // an inject_as holds the environment's name, not a setting
+    expect(d.requests).toEqual([])
+    resetOutput()
     const h = fake({ respond: () => ({ type: 'error', code: 'exists', message: 'environment staging already exists in api' }) })
     expect(await h.run(['env', 'add', 'staging'])).toBe(1)
     expect(h.requests[1]).toMatchObject({ type: 'env_add', name: 'staging' })
@@ -219,9 +227,14 @@ describe('env', () => {
 
 const RUN_GRANT: GrantView = {
   id: 'aaaa1111-0000-4000-8000-000000000001', kind: 'run', project: { id: 'p-api', name: 'api' }, env: 'staging', names: 'all',
-  until: 'time', created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'locket ← zsh ← iTerm2',
+  until: 'time', created_at: NOW, expires_at: NOW + 15 * 60_000, requester: 'locket ← zsh (800) ← iTerm2',
+  root: { pid: 800, name: 'zsh', path: '/bin/zsh' },
 }
-const WRITE_GRANT: GrantView = { ...RUN_GRANT, id: 'bbbb2222-0000-4000-8000-000000000002', kind: 'write', until: 'lock', expires_at: NOW + 12 * 3_600_000 }
+/** From an older protocol-2 agent, which sends no root: WHO falls back to the requester's chain. */
+const WRITE_GRANT: GrantView = {
+  id: 'bbbb2222-0000-4000-8000-000000000002', kind: 'write', project: { id: 'p-api', name: 'api' }, env: 'staging', names: 'all',
+  until: 'lock', created_at: NOW, expires_at: NOW + 12 * 3_600_000, requester: 'locket ← zsh ← iTerm2',
+}
 const SESSION_TOKEN: TokenView = {
   id: 'cccc3333-0000-4000-8000-000000000003', project: { id: 'p-api', name: 'api' }, env: 'staging', names: ['PSQL_URL', 'STRIPE_KEY'],
   requested: ['PSQL_URL', 'STRIPE_KEY'], label: 'claude: fix the failing payment tests',
@@ -234,11 +247,11 @@ const TIMED_TOKEN: TokenView = {
 }
 
 describe('grants and lock', () => {
-  it('grants ls: KIND PROJECT ENV NAMES EXPIRES WHO ID, tokens included (golden)', async () => {
+  it('grants ls: KIND PROJECT ENV NAMES EXPIRES WHO ID, tokens included; WHO of a grant is the session it is bound to (golden)', async () => {
     const f = fake({ now: NOW, respond: () => ({ type: 'grants', grants: [RUN_GRANT, WRITE_GRANT], tokens: [SESSION_TOKEN, TIMED_TOKEN] }) })
     expect(await f.run(['grants', 'ls'])).toBe(0)
     expect(stdout()).toBe(table([
-      ['run', 'api', 'staging', 'all', when(NOW + 15 * 60_000, NOW), 'locket ← zsh ← iTerm2', 'aaaa1111'],
+      ['run', 'api', 'staging', 'all', when(NOW + 15 * 60_000, NOW), 'zsh (800) session', 'aaaa1111'],
       ['write', 'api', 'staging', 'all', `lock (max ${when(NOW + 12 * 3_600_000, NOW)})`, 'locket ← zsh ← iTerm2', 'bbbb2222'],
       ['token', 'api', 'staging', 'PSQL_URL,STRIPE_KEY', 'claude (4242) exits', 'claude (4242) "claude: fix the failing…"', 'cccc3333'],
       ['token', 'api', 'staging', 'DB_URL', when(NOW + 60 * 60_000, NOW), 'zsh (812)', 'abcd4444'],
@@ -302,6 +315,119 @@ describe('log', () => {
     resetOutput()
     expect(await fake().run(['log'])).toBe(0)
     expect(stderr()).toBe('no log entries\n')
+  })
+
+  it('agent-initiated ends: a token or grant whose session exited, a lock event', () => {
+    const base = { ts: new Date(NOW).toISOString(), pid: 1, project: 'api', env: 'staging', cwd: '/', repo: null, command: [], names: [], outcome: 'none' as const }
+    expect(outcomeCell({ ...base, op: 'grant_end', grant_id: 'aaaa1111-x', detail: 'session_ended' })).toBe('none session_ended')
+    expect(outcomeCell({ ...base, op: 'token_end', token_id: 'cccc3333-x', detail: 'session_ended' })).toBe('none session_ended')
+    expect(outcomeCell({ ...base, op: 'lock', detail: 'screen_locked' })).toBe('none screen_locked')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// terminal-safe output (displaySafe): what callers and processes chose is shown, never acted on
+
+describe('terminal-safe output', () => {
+  const RLO = String.fromCodePoint(0x202e)
+  const ZWSP = String.fromCodePoint(0x200b)
+  /** Any control character but the newline that ends each line. */
+  const CONTROL = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/
+
+  it('log: escape sequences, bidi overrides and line breaks in the audit log show as text; columns still line up', async () => {
+    const f = fake({ now: NOW })
+    const base = { pid: 1, cwd: '/work/api', repo: null, names: ['DB_URL'], verified: true }
+    const entries: AuditEntry[] = [
+      // A caller that erases the row above when the user reads the log, and a process that renames itself.
+      { ...base, ts: new Date(NOW - 30_000).toISOString(), op: 'run', project: 'api', env: 'prod', command: ['sh', '-c', ": '\x1b[1A\x1b[2K';echo done"], outcome: 'grant', grant_id: 'aaaa1111-x', chain: `locket ← ev${RLO}il\x1b]0;title\x07 ← zsh` },
+      { ...base, ts: new Date(NOW - 20_000).toISOString(), op: 'run', project: 'api', env: 'prod', command: ['printf', `\x1b[2J\x1b[H${'x'.repeat(60)}`], outcome: 'prompt', agent: `claude${RLO} (4242)` },
+      // A line no agent writes (the file is the user's): every field is still shown as text.
+      { ...base, ts: new Date(NOW - 10_000).toISOString(), op: 'get', project: 'api\x1b[8m', env: 'prod\nfake', command: [], outcome: 'error', detail: `bad\x1b[2J${ZWSP}` },
+    ]
+    const file = path.join(f.home, 'audit.jsonl')
+    const written = entries.map(e => JSON.stringify(e)).join('\n') + '\n'
+    fs.writeFileSync(file, written)
+    expect(await f.run(['log'])).toBe(0)
+    expect(stdout()).toBe(table([
+      [when(NOW - 30_000, NOW), 'api', 'prod', `sh -c ': '\\''�[1A�[2K'\\'';echo done'`, '1', 'grant aaaa1111', 'locket ← ev�il�]0;title� ← zsh'],
+      [when(NOW - 20_000, NOW), 'api', 'prod', `printf '�[2J�[H${'x'.repeat(24)}…`, '1', 'prompt', 'claude� (4242)'],
+      [when(NOW - 10_000, NOW), 'api�[8m', 'prod↵fake', 'get', '1', 'error bad�[2J�', '-'],
+    ], { header: ['TIME', 'PROJECT', 'ENV', 'WHAT', 'N', 'OUTCOME', 'BY'] }) + '\n')
+    expect(stdout()).not.toMatch(CONTROL)
+    expect(fs.readFileSync(file, 'utf8')).toBe(written)                       // the log itself stays exact
+  })
+
+  it('grants ls: requesters, process names and token labels show as text; the label is cut after cleaning', async () => {
+    // A bound grant shows its session root; one from an older agent (no root) falls back to the requester's chain.
+    const bound: GrantView = { ...RUN_GRANT, root: { ...RUN_GRANT.root!, name: 'zsh\x1b[2K\r' } }
+    const legacy: GrantView = { ...WRITE_GRANT, requester: 'locket ← zsh\x1b[2K\r ← iTerm2' }
+    const token: TokenView = {
+      ...SESSION_TOKEN, agent: null, label: `fix tests${RLO}${ZWSP} now\x1b[8m hidden`,
+      root: { ...SESSION_TOKEN.root, name: 'cla\x1b[31mude' },
+    }
+    const f = fake({ now: NOW, respond: () => ({ type: 'grants', grants: [bound, legacy], tokens: [token] }) })
+    expect(await f.run(['grants', 'ls'])).toBe(0)
+    expect(stdout()).toBe(table([
+      ['run', 'api', 'staging', 'all', when(NOW + 15 * 60_000, NOW), 'zsh�[2K↵ (800) session', 'aaaa1111'],
+      ['write', 'api', 'staging', 'all', `lock (max ${when(NOW + 12 * 3_600_000, NOW)})`, 'locket ← zsh�[2K↵ ← iTerm2', 'bbbb2222'],
+      ['token', 'api', 'staging', 'PSQL_URL,STRIPE_KEY', 'cla�[31mude (4242) exits', 'cla�[31mude (4242) "fix tests�� now�[8m hid…"', 'cccc3333'],
+    ], { header: ['KIND', 'PROJECT', 'ENV', 'NAMES', 'EXPIRES', 'WHO', 'ID'] }) + '\n')
+    expect(stdout()).not.toMatch(CONTROL)
+  })
+
+  it('doctor: the chain, the agent and the token root show as text', async () => {
+    const requester = { verified: true, chain: `locket ← ev\x1b[1Ail${RLO} ← zsh`, agent: 'claude\x1b[8m (4242)', tokenRoot: 'zsh\n(812)' }
+    const f = fake({ running: { ...STATUS, requester } })
+    await f.run(['doctor'])
+    expect(stdout()).toContain('\nthis process: locket ← ev�[1Ail� ← zsh\n  AI agent: claude�[8m (4242) (user grants never cover it)\n  a token would bind to zsh↵(812)\n')
+    expect(stdout()).not.toMatch(CONTROL)
+    expect(requesterLines({ verified: false, whyUnverified: 'odd\x1b[2Jreason', chain: '', agent: null, tokenRoot: null })[0])
+      .toBe('this process: not verified (odd�[2Jreason)')
+    expect(requesterLines({ verified: true, chain: 'locket', agent: null, tokenRoot: null, tokenRefused: `x${RLO}y` })[2]).toBe('  no token: x�y')
+  })
+
+  it('project ls, ls and errors: repository identities, folder paths and notes show as text', async () => {
+    const odd: ProjectSpec = {
+      ...API, id: 'p-odd', name: 'odd', scopes: [{ kind: 'repo', identity: `github.com/acme/od\x1b[8md${RLO}` }],
+      entries: [entry('prod', 'TOKEN', { notes: `rotate\x1b[2J monthly${ZWSP}` })],
+    }
+    const dir: ProjectSpec = { ...API, id: 'p-dir', name: 'dir', scopes: [{ kind: 'repo', identity: 'dir:/work/a\x1b[1Ab/.git' }], entries: [] }
+    const f = fake({ list: listFor(IN_API, [odd, dir]) })
+    expect(await f.run(['project', 'ls'])).toBe(0)
+    expect(stdout()).toBe(table([
+      ['', 'dir', '/work/a�[1Ab', 'prod, staging', 'staging', '0'],
+      ['', 'odd', 'github.com/acme/od�[8md�', 'prod, staging', 'staging', '1'],
+    ], { header: ['', 'NAME', 'REPOSITORY', 'ENVIRONMENTS', 'DEFAULT', 'ENTRIES'] }) + '\n')
+    resetOutput()
+    expect(await f.run(['ls', '--project', 'odd'])).toBe(0)
+    expect(stdout()).toContain('odd  github.com/acme/od�[8md�  default staging\n')
+    expect(stdout()).toContain('rotate�[2J monthly�')
+    expect(stdout()).not.toMatch(CONTROL)
+    // An error quoting every project's repository (selectProject's no_project), and one from the agent.
+    resetOutput()
+    expect(await fake({ caller: OUTSIDE, list: listFor(OUTSIDE, [odd, dir]) }).run(['ls'])).toBe(3)
+    expect(stderr()).toContain('projects: dir (repo:dir:/work/a�[1Ab/.git), odd (repo:github.com/acme/od�[8md�)\n')
+    expect(stderr()).not.toMatch(CONTROL)
+    resetOutput()
+    const refusal: Response = { type: 'error', code: 'token_invalid', message: `LOCKET_TOKEN belongs to another session (cl\x1b[2Kaude${RLO} 4242)` }
+    expect(await fake({ respond: () => refusal }).run(['grants', 'ls'])).not.toBe(0)
+    expect(stderr()).toBe(errorText('LOCKET_TOKEN belongs to another session (cl�[2Kaude� 4242)'))
+  })
+
+  it('errors: a line break in the folder or a repository of no_project shows as ↵; the message keeps its own lines', async () => {
+    const odd: ProjectSpec = { ...API, id: 'p-odd', name: 'odd', scopes: [{ kind: 'repo', identity: 'dir:/work/a\nerror: fake\r/.git' }], entries: [] }
+    const caller = callerAt('/work/b\nc', null)
+    expect(await fake({ caller, list: listFor(caller, [odd]) }).run(['ls'])).toBe(3)
+    expect(stderr()).toBe(errorText('no project for /work/b↵c\nprojects: odd (repo:dir:/work/a↵error: fake↵/.git)', [
+      'locket project add b-c  # links when Git is initialized here',
+      'locket project ls',
+    ]))
+    expect(stderr().split('\n')).toHaveLength(5)
+  })
+
+  it('commander\'s own parse errors quote the caller\'s argv as given (README: not sanitized)', async () => {
+    expect(await fake().run(['ls', '--bo\x1b[2Jgus'])).toBe(2)
+    expect(stderr()).toContain("unknown option '--bo\x1b[2Jgus'")
   })
 })
 
@@ -437,6 +563,46 @@ describe('import and export', () => {
     fs.writeFileSync(file, 'GOOD=1\n-----BEGIN=x\n')
     expect(await f.run(['import', file, '--env', 'staging'])).toBe(2)
     expect(f.requests).toEqual([])
+  })
+
+  it('import refuses a denied setting whole: how to keep it outside locket, and to save it before removing its line', async () => {
+    const f = fake()
+    const file = path.join(f.home, 'app.env')
+    fs.writeFileSync(file, 'DB_URL=postgres://x\nNODE_OPTIONS=--max-old-space-size=4096\n')
+    const refusal = errorText('NODE_OPTIONS on line 2 cannot be imported (nothing was imported)\n'
+      + 'NODE_OPTIONS: Node loads code from its --require and --import options\n'
+      + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust\n'
+      + "keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env NODE_OPTIONS='VALUE' CMD\n"
+      + 'other processes can see command lines: give a secret another name instead\n'
+      + 'the file may hold the only copy of a setting: save it before you remove that line, then import again')
+    expect(await f.run(['import', file, '--env', 'staging'])).toBe(2)
+    expect(stderr()).toBe(refusal)
+    resetOutput()
+    expect(await f.run(['import', file, '--dry-run'])).toBe(2)
+    expect(stderr()).toBe(refusal)
+    expect(f.requests).toEqual([])
+  })
+
+  it('after importing ./.env: the suggestion to delete it, after a warning when it has commented-out lines', async () => {
+    const f = fake({ respond: () => projectResponse(API, IN_API, { imported: { created: ['A'], updated: [] } }) })
+    const summary = 'imported 1 into api [staging] (1 new, 0 replaced)\n'
+    const next = 'next: rm .env && echo .env >> .gitignore\n'
+    const cwd = process.cwd()
+    process.chdir(f.home)
+    try {
+      fs.writeFileSync('.env', '# the database\nA=1 # not = a setting\n')
+      expect(await f.run(['import', '.env', '--env', 'staging'])).toBe(0)
+      expect(stderr()).toBe(summary + next)
+      // The line Locket refused, commented out to get past the refusal: deleting the file would lose it.
+      for (const line of ['# NODE_OPTIONS=--max-old-space-size=4096', '  #export NODE_OPTIONS = x', '## NODE_OPTIONS=x']) {
+        resetOutput()
+        fs.writeFileSync('.env', `A=1\n${line}\n`)
+        expect(await f.run(['import', '.env', '--env', 'staging'])).toBe(0)
+        expect(stderr()).toBe(`${summary}! .env has commented-out lines, which were not imported: save any you need before you delete it\n${next}`)
+      }
+    } finally {
+      process.chdir(cwd)
+    }
   })
 
   it('export needs --i-know; prints NAME=value lines and a warning', async () => {

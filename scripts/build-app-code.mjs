@@ -17,7 +17,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as esbuild from 'esbuild'
-import { buildUi, buildSheetScript, buildCss, BuildError, ROOT, SHEETS, SHEET_PAGES } from './lib/build-ui.mjs'
+import { buildUi, buildPage, buildCss, buildSheetHtml, sheetOptions, BuildError, ROOT, SHEETS, SHEET_PAGES, UI } from './lib/build-ui.mjs'
 
 const APP = path.join(ROOT, 'src', 'app')
 const PKG = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
@@ -65,10 +65,10 @@ function mainOptions(mode, out, updateFeed, signingTeam) {
   }
 }
 
-function preloadOptions(mode, out) {
+function preloadOptions(mode, out, pages = ['bridge', ...SHEET_PAGES]) {
   return {
     logLevel: 'warning', legalComments: 'none', charset: 'utf8',
-    entryPoints: Object.fromEntries(['bridge', ...SHEET_PAGES].map(name => [name, path.join(APP, 'preload', name + '.ts')])),
+    entryPoints: Object.fromEntries(pages.map(name => [name, path.join(APP, 'preload', name + '.ts')])),
     outdir: path.join(out, 'preload'),
     outExtension: { '.js': '.cjs' },
     bundle: true,
@@ -102,7 +102,7 @@ function checkPreloads(metafile) {
  * prefix and the test and dev switches with their parsers.
  */
 export const RELEASE_FORBIDDEN = [
-  '__locketTest', 'installTestHooks', 'recordingWriter', 'dev-reload', 'dev-status', 'dev-quit', 'devControls',
+  '__locketTest', 'installTestHooks', 'recordingWriter',
   'playwright-core/lib/server/electron', '--inspect=0', '--remote-debugging-port=0', '--offscreen', '--dev-url',
   'parseTestArgs', 'parseDevArgs',
 ]
@@ -137,47 +137,64 @@ export async function buildAppCode({ mode, out, updateFeed = '', signingTeam = n
   return out
 }
 
-/**
- * Watch mode for `npm run dev` (§8.1): a full build first, then esbuild contexts for the main process (onMain: the
- * app must restart) and for the preloads and sheet page (onReload: the window reloads). The main page itself is
- * served by Vite in development. Returns { dispose }.
- */
-export async function watchAppCode({ mode, out, onMain, onReload, onError = e => console.error(e) }) {
-  await buildAppCode({ mode, out })
-  const notify = (fn, what) => ({
-    name: `notify-${what}`,
-    setup(build) {
-      let first = true
-      build.onEnd(async result => {
-        if (first) { first = false; return }
-        if (result.errors.length > 0) return onError(new BuildError(`${what}: ${result.errors.length} error(s)`))
-        try {
-          if (what === 'sheets') await buildCss({ out: path.join(out, 'web'), browsers: BROWSERS, sheets: true })
-          await fn(what)
-        } catch (e) {
-          onError(e)
-        }
-      })
-    },
-  })
-  const main = await esbuild.context({ ...mainOptions(mode, out), plugins: [notify(onMain, 'main')] })
-  const pre = await esbuild.context({ ...preloadOptions(mode, out), plugins: [notify(onReload, 'preload')] })
-  const sheetOpts = {
-    logLevel: 'warning', legalComments: 'none', charset: 'utf8', target: CHROME_TARGET,
-    entryPoints: SHEET_PAGES.map(name => path.join(SHEETS, name + '.tsx')), outdir: path.join(out, 'web'),
-    bundle: true, minify: false, format: 'iife', platform: 'browser', jsx: 'automatic',
-    alias: { '@': path.join(ROOT, 'src', 'window', 'ui') },
-    define: { 'process.env.NODE_ENV': '"development"', __LOCKET_BUILD__: JSON.stringify(mode) },
-    tsconfig: path.join(APP, 'tsconfig.json'),
-    plugins: [notify(onReload, 'sheets')],
-  }
-  const sheets = await esbuild.context(sheetOpts)
-  await Promise.all([main.watch(), pre.watch(), sheets.watch()])
-  return { async dispose() { await Promise.all([main.dispose(), pre.dispose(), sheets.dispose()]) } }
-}
+// Vite handles the main page. Let esbuild track the dependencies of each Electron
+// entry separately. Rebuilding a shared component for a sheet never reloads the page.
+export async function watchAppCode({ mode, out, onMain, onPreload }) {
+  checkElectron()
+  if (mode !== 'dev' && mode !== 'test') throw new BuildError('Watch mode requires dev or test')
+  const web = path.join(out, 'web')
+  fs.mkdirSync(web, { recursive: true })
+  writePackageJson(out)
+  const contexts = []
+  const dispose = () => Promise.all(contexts.map(ctx => ctx.dispose()))
 
-// Kept for scripts that rebuild only the sheet script.
-export { buildSheetScript }
+  async function watch(options, { onChange, afterBuild, assets } = {}) {
+    const ready = Promise.withResolvers()
+    let first = true
+    const plugin = {
+      name: 'electron-watch',
+      setup(build) {
+        if (assets) build.onLoad({ filter: /\.tsx$/ }, () => ({ watchFiles: assets }))
+        build.onEnd(async result => {
+          try {
+            if (result.errors.length) throw new BuildError('Electron build failed')
+            await afterBuild?.(result)
+            if (first) ready.resolve()
+            else onChange?.()
+            first = false
+          } catch (error) {
+            if (first) ready.reject(error)
+            else console.error(error.message)
+          }
+        })
+      },
+    }
+    const ctx = await esbuild.context({ ...options, plugins: [...(options.plugins ?? []), plugin] })
+    contexts.push(ctx)
+    await ctx.watch()
+    await ready.promise
+  }
+
+  try {
+    await watch(mainOptions(mode, out), { onChange: onMain })
+    const afterBuild = result => checkPreloads(result.metafile)
+    await watch(preloadOptions(mode, out, ['bridge']), { afterBuild, onChange: onPreload })
+    await watch(preloadOptions(mode, out, SHEET_PAGES), { afterBuild })
+    await watch(sheetOptions({ out: web, target: CHROME_TARGET, mode }), {
+      assets: [path.join(UI, 'app.css'), ...SHEET_PAGES.map(name => path.join(SHEETS, name + '.html'))],
+      afterBuild() {
+        buildSheetHtml(web)
+        return buildCss({ out: web, browsers: BROWSERS, sheets: true })
+      },
+    })
+    // Keep a static page for a later CLI launch without --dev-url.
+    await buildPage({ out: web, target: CHROME_TARGET, mode })
+    return { dispose }
+  } catch (error) {
+    await dispose()
+    throw error
+  }
+}
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const args = process.argv.slice(2)

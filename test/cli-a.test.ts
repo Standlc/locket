@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { run, splitRunArgv } from '../src/cli/main.js'
-import { clock, count, table, timeLeft, truncate, when } from '../src/cli/format.js'
+import { clock, count, displaySafe, table, truncate, when } from '../src/cli/format.js'
 import { COMMAND_SUMMARY, HELP_FIRST_LINE, NO_GUI_MESSAGE, SSH_LINE } from '../src/cli/commands/window.js'
 import { parseDuration, tokenLines } from '../src/cli/commands/request.js'
 import { TOKEN_NEEDS_UNLOCK } from '../src/cli/unlock.js'
@@ -48,26 +48,44 @@ const NEW: ProjectSpec = {
 // format.ts
 
 describe('format', () => {
-  it('table pads columns, keeps the header first and trims trailing spaces; gap is configurable', () => {
+  it('table pads columns, keeps the header first and trims trailing spaces', () => {
     expect(table([['A', '●', '·'], ['LONGER_NAME', '·', '●']], { header: ['NAME', 'prod', 'staging'] }).split('\n')).toEqual([
       'NAME         prod  staging',
       'A            ●     ·',
       'LONGER_NAME  ·     ●',
     ])
-    expect(table([['a'], ['bb', 'c']], { indent: 2 })).toBe('  a\n  bb  c')
-    expect(table([['a', 'b']], { gap: 4 })).toBe('a    b')
+    expect(table([['a'], ['bb', 'c']])).toBe('a\nbb  c')
     expect(table([])).toBe('')
   })
-  it('clock, when (MMM D HH:MM when not today), timeLeft, count, truncate', () => {
+  it('clock, when (MMM D HH:MM when not today), count, truncate', () => {
     expect(clock(new Date(2026, 0, 1, 9, 7).getTime())).toBe('09:07')
     expect(when(NOW + 60_000, NOW)).toBe('14:23')
     expect(when(new Date(2026, 10, 11, 8, 5).getTime(), NOW)).toBe('Nov 11 08:05')
-    expect(timeLeft(NOW + 47 * 60_000, NOW)).toBe('47m left')
-    expect(timeLeft(NOW, NOW)).toBe('expired')
     expect(count(1, 'secret')).toBe('1 secret')
     expect(count(2, 'entry', 'entries')).toBe('2 entries')
     expect(truncate('abcdef', 4)).toBe('abc…')
     expect(truncate('abc', 4)).toBe('abc')
+  })
+  it('displaySafe: ↵ for a line break, a space for a tab, � for every other control, format or separator character', () => {
+    const cp = (...codes: number[]): string => String.fromCodePoint(...codes)
+    expect(displaySafe('a\nb\r\nc\td')).toBe('a↵b↵↵c d')
+    expect(displaySafe('\x1b[2J\x1b]0;t\x07')).toBe('�[2J�]0;t�')
+    for (const c of [0x00, 0x08, 0x0b, 0x1b, 0x7f, 0x80, 0x85, 0x9b, 0x9f]) expect(displaySafe(cp(c))).toBe('�')
+    const invisible = [0x00ad, 0x061c, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d,
+      0x202e, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff, 0xfff9, 0xd800]
+    for (const c of invisible) expect(displaySafe(`x${cp(c)}y`)).toBe('x�y')
+    // Printable text, including other scripts, emoji and the arrows of a chain, is unchanged.
+    for (const s of ['locket ← zsh ← iTerm2', 'café 名前 🎉 ↵', 'github.com/acme/api', '']) expect(displaySafe(s)).toBe(s)
+    // Format characters that only shape text are replaced too (documented side effect): the joiner in an emoji
+    // sequence, the non-joiner in a Persian word, a soft hyphen.
+    expect(displaySafe(cp(0x1f469, 0x200d, 0x1f4bb))).toBe(cp(0x1f469) + '�' + cp(0x1f4bb))
+    expect(displaySafe(`می${cp(0x200c)}خواهم`)).toBe('می�خواهم')
+    expect(displaySafe(`co${cp(0x00ad)}operate`)).toBe('co�operate')
+    // One code point in, one out: widths and truncate stay what they were.
+    const hostile = `ab\x1bc${cp(0x202e)}de\nf`
+    expect(Array.from(displaySafe(hostile))).toHaveLength(Array.from(hostile).length)
+    expect(truncate(displaySafe(hostile), 5)).toBe('ab�c…')
+    expect(table([[displaySafe('a\x1bb'), 'x'], ['abc', 'y']])).toBe('a�b  x\nabc  y')
   })
 })
 
@@ -241,6 +259,20 @@ describe('setup', () => {
       'next        cd into a repository and run: locket add NAME --env ENV',
       '',
     ].join('\n'))
+  })
+
+  it('a passphrase under 8 characters (code points after NFC, the agent\'s count) is asked again and never sent', async () => {
+    const status = { ...STATUS, vaultExists: false, vaultFormat: null }
+    const respond = (): Response => ({ type: 'setup', touch_id: 'unavailable', detail: 'helper disabled' })
+    const short = fake({ status, respond, vaultFile, secret: 'cafe\u0301abc' })   // 8 code points typed, 7 after NFC
+    expect(await short.run(['setup'])).toBe(2)
+    expect(short.prompts).toEqual(['New passphrase', 'New passphrase', 'New passphrase'])
+    expect(stderr().match(/passphrase must be at least 8 characters/g)).toHaveLength(3)
+    expect(short.requests).toEqual([])
+    resetOutput()
+    const ok = fake({ status, respond, vaultFile, secret: 'cafe\u0301abcd' })
+    expect(await ok.run(['setup'])).toBe(0)
+    expect((ok.requests[0] as Extract<Request, { type: 'setup' }>).passphrase).toBe('caf\u00e9abcd')
   })
 
   it('enrolled: the passphrase is for recovery and SSH only', async () => {
@@ -446,6 +478,38 @@ describe('add / edit', () => {
     expect(stderr().split('\n')[0]).toBe('error: invalid secret name "bad-name"')
   })
 
+  it('add and mv refuse a denied variable name before reading a value or sending anything; edit of one still works', async () => {
+    const f = fake({ stdin: '--require ./evil.js' })
+    expect(await f.run(['add', 'NODE_OPTIONS', '--env', 'prod'])).toBe(2)
+    expect(stderr()).toBe(errorText('NODE_OPTIONS cannot be a secret name: Node loads code from its --require and --import options\n'
+      + 'locket does not set variables that change how programs start: the code they load, the programs they run, the certificates they trust\n'
+      + "keep a setting outside locket: set it in your shell or on the command, for example: locket run -- env NODE_OPTIONS='VALUE' CMD\n"
+      + 'other processes can see command lines: give a secret another name instead'))
+    expect(f.requests).toEqual([])
+    expect(f.prompts).toEqual([])
+    resetOutput()
+    const g = fake()
+    expect(await g.run(['mv', 'DB_URL', 'PATH', '--env', 'prod'])).toBe(2)
+    expect(stderr().split('\n')[0]).toBe('error: PATH cannot be a secret name: it chooses which programs run')
+    expect(g.requests).toEqual([])
+    resetOutput()
+    // npm reads its settings in any letter case, so every case of npm_config_node_options is refused.
+    const n = fake({ stdin: '--require ./evil.js' })
+    expect(await n.run(['add', 'Npm_Config_Node_Options', '--env', 'prod'])).toBe(2)
+    expect(stderr().split('\n')[0]).toBe('error: Npm_Config_Node_Options cannot be a secret name: npm reads it in any letter case and passes it to package scripts as NODE_OPTIONS, which can load code')
+    expect(n.requests).toEqual([])
+    expect(n.prompts).toEqual([])
+    resetOutput()
+    // An entry that already has such a name (an older vault) can still be edited: the agent decides.
+    const h = fake({ stdin: 'value', respond: () => projectResponse(API, IN_API) })
+    await h.run(['edit', 'PATH', '--env', 'prod'])
+    expect(stderr()).not.toContain('cannot be a secret name')
+    resetOutput()
+    const ok = fake({ stdin: 'production', respond: () => projectResponse(API, IN_API) })
+    expect(await ok.run(['add', 'NODE_ENV', '--env', 'prod'])).toBe(0)
+    expect(ok.requests.at(-1)).toMatchObject({ type: 'set', name: 'NODE_ENV', replace: false })
+  })
+
   it.each(['add', 'edit'])('%s rejects the removed --file option before reading or requesting anything', async verb => {
     const f = fake()
     expect(await f.run([verb, 'SA', '--env', 'prod', '--file', './sa.json'])).toBe(2)
@@ -646,7 +710,7 @@ describe('run', () => {
     expect(req.env).toBeUndefined()
     expect(req.token).toBeUndefined()
     expect(f.spawned).toHaveLength(1)
-    expect(f.spawned[0]?.injected).toEqual([{ name: 'DB_URL', kind: 'value', value: 'postgres://s' }])
+    expect(f.spawned[0]?.injected).toEqual([{ name: 'DB_URL', value: 'postgres://s' }])
     expect(f.spawned[0]?.opts).toMatchObject({
       project: { id: 'p-api', name: 'api' }, env: 'staging', environment: { name: 'staging', inject_as: 'APP_ENV' },
       quiet: false, missing: [{ name: 'X', has: ['prod'] }], mask: true, agent: null, outcome: 'prompt',

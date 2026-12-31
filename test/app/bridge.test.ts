@@ -651,6 +651,15 @@ describe('folders and import files', () => {
       const priv = await t.call({ call: 'choose_import_file', projectId: BILLING })
       expect(priv).toEqual({ ok: false, error: { code: 'invalid_request', message: 'Choose a .env file outside the app’s private data folder.', hints: [] } })
       expect(JSON.stringify(priv)).not.toContain(home)
+
+      // A denied setting: the whole advice reaches the page (it has no hints to show), never the value.
+      fs.writeFileSync(path.join(dir, '.env'), 'NODE_OPTIONS=FAKE-IMPORTED-DRAFT-51c2\n')
+      t.presenter.importFile = path.join(dir, '.env')
+      t.agent.handler = req => ok(req['type'] === 'project_directory' ? { type: 'project_directory', directory: dir } : session(true))
+      const denied = errorOf(await t.call({ call: 'choose_import_file', projectId: BILLING }))
+      expect(denied.message!.split('\n').at(0)).toBe('NODE_OPTIONS on line 1 cannot be imported (nothing was imported)')
+      expect(denied.message!.split('\n').at(-1)).toBe('the file may hold the only copy of a setting: save it before you remove that line, then import again')
+      expect(denied.message).not.toContain('FAKE-IMPORTED')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
@@ -706,6 +715,11 @@ describe('selection, events and shutdown', () => {
     expect(await t.call({ call: 'remember_selection', projectId: API })).toEqual({ ok: true })
     expect(await t.call({ call: 'remember_selection', projectId: null })).toEqual({ ok: true })
     expect(t.state.remembered).toEqual([API, null])
+  })
+
+  it('ready names a vault other than the default one, for the page to show; the default vault is not named', async () => {
+    expect(await make({ vault: '/private/tmp/v' }).load()).toEqual({ ok: true, selection: { kind: 'last' }, vault: '/private/tmp/v' })
+    expect(await make({ vault: null }).load()).toEqual({ ok: true, selection: { kind: 'last' } })
   })
 
   it('sends events only to a trusted main frame after ready', async () => {

@@ -6,11 +6,10 @@
  * the Secure Enclave side of the agreement runs in the native helper).
  *
  * Vault format 2 (ARCHITECTURE §3) binds each value to its entry with entryAad() and the identity with IDENTITY_AAD_V2
- * (encryptWithAad / decryptWithAad). The format-1 AAD helpers (aadFor, encryptValue, decryptValue, IDENTITY_AAD) stay
- * for the migration, which decrypts 0.3 values; nothing writes format-1 ciphertexts any more.
+ * (encryptWithAad / decryptWithAad).
  */
 import {
-  ECDH, createCipheriv, createDecipheriv, createECDH, createHash, createHmac, generateKeyPairSync, hkdfSync, randomBytes,
+  ECDH, createCipheriv, createDecipheriv, createECDH, createHmac, generateKeyPairSync, hkdfSync, randomBytes,
   randomUUID, scrypt as scryptCallback, timingSafeEqual,
 } from 'node:crypto'
 import type {
@@ -21,8 +20,6 @@ import { SecretsError } from '../types.js'
 export const KEY_BYTES = 32
 export const NONCE_BYTES = 12
 export const SALT_BYTES = 16
-/** The `v1` suffix of the format-1 value AAD (aadFor). Format 2 uses entryAad(). */
-export const FORMAT_VERSION = 1
 /** Format 2 entry AAD prefix: `locket/entry/v2\0<project.id>\0<env>\0<entry.id>` (ARCHITECTURE §3). */
 export const ENTRY_AAD_PREFIX = 'locket/entry/v2'
 /** Format 2 AAD of the identity's private key. */
@@ -45,11 +42,6 @@ export const SE_HKDF_SALT = 'locket/se/v1'
 export const P256_PUBLIC_KEY_BYTES = 65
 /** Raw P-256 private scalar and ECDH shared secret (the X coordinate). */
 export const P256_SCALAR_BYTES = 32
-/** Format 1 (the migration only): the AAD parts of the identity's private key in a 0.3 vault. */
-export const IDENTITY_AAD = { secretId: '__identity__', env: '' } as const
-
-export interface AadParts { secretId: string; env: string }
-
 export interface Subkeys { enc: Buffer; mac: Buffer }
 
 const TAG_BYTES = 16
@@ -74,11 +66,6 @@ export function decodeBase64(s: unknown): Buffer | null {
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(s) || s.length % 4 !== 0) return null
   const buf = Buffer.from(s, 'base64')
   return buf.toString('base64') === s ? buf : null
-}
-
-/** Format 1 (the migration only): the AAD of one 0.3 value, `${secretId}\0${env}\0v${FORMAT_VERSION}` as UTF-8. Extra export. */
-export function aadFor(parts: AadParts): Buffer {
-  return Buffer.from(`${parts.secretId}\0${parts.env}\0v${FORMAT_VERSION}`, 'utf8')
 }
 
 /** True when the scrypt parameters are within the range unwrapWithPassphrase accepts. Extra export. */
@@ -149,28 +136,6 @@ export function deriveSubkeys(vaultKey: Buffer, vaultId: string): Subkeys {
   return { enc, mac }
 }
 
-/** AAD = `${secretId}\0${env}\0v${FORMAT_VERSION}` (UTF-8). Fresh random 12-byte nonce. `updated_at` = new Date(now).toISOString(). */
-export function encryptValue(enc: Buffer, plaintext: Buffer, aad: AadParts, now: number): EncryptedValue {
-  const nonce = randomBytes(NONCE_BYTES)
-  const ct = gcmSeal(enc, nonce, plaintext, aadFor(aad))
-  return {
-    nonce: nonce.toString('base64'),
-    ct: ct.toString('base64'),
-    updated_at: new Date(now).toISOString(),
-  }
-}
-
-/** Throws SecretsError('tampered') on auth failure (wrong key, wrong aad, modified ct) or malformed fields (nonce != 12 bytes, ct < 16 bytes). */
-export function decryptValue(enc: Buffer, value: EncryptedValue, aad: AadParts): Buffer {
-  const nonce = decodeBase64(value.nonce)
-  const ct = decodeBase64(value.ct)
-  if (nonce === null || nonce.length !== NONCE_BYTES) throw tampered(`malformed nonce for ${aad.secretId}/${aad.env}`)
-  if (ct === null || ct.length < TAG_BYTES) throw tampered(`malformed ciphertext for ${aad.secretId}/${aad.env}`)
-  const out = gcmOpen(enc, nonce, ct, aadFor(aad))
-  if (out === null) throw tampered(`value for ${aad.secretId}/${aad.env} failed to authenticate`)
-  return out
-}
-
 /**
  * Format 2 entry AAD: UTF-8 `locket/entry/v2` `\0` projectId `\0` env `\0` entryId. A ciphertext moved to another
  * entry, environment or project fails to decrypt.
@@ -214,11 +179,6 @@ export function plaintextLength(value: EncryptedValue): number | null {
   const ct = decodeBase64(value.ct)
   if (nonce === null || nonce.length !== NONCE_BYTES || ct === null || ct.length < TAG_BYTES) return null
   return ct.length - TAG_BYTES
-}
-
-/** Hex SHA-256 (token hashes). Strings are hashed as UTF-8. */
-export function sha256Hex(data: string | Buffer): string {
-  return createHash('sha256').update(typeof data === 'string' ? Buffer.from(data, 'utf8') : data).digest('hex')
 }
 
 /**
@@ -283,10 +243,7 @@ function serialize(value: unknown, ancestors: Set<object>): string | undefined {
   }
 }
 
-/**
- * HMAC-SHA256(K_mac, canonicalJson(file without `mac`)) as base64. Format 2, and format 1 for the migration's check of
- * the 0.3 file (the same construction in both formats).
- */
+/** HMAC-SHA256 over the canonical JSON of the vault file without its mac field. */
 export function computeMac(mac: Buffer, file: Omit<VaultFile, 'mac'>): string {
   // The runtime object may still carry a `mac` key (a full VaultFile): never include it.
   const { mac: _ignored, ...body } = file as VaultFile

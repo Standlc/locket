@@ -180,7 +180,6 @@ export interface FakeOptions {
   now?: number
   /** Agent status for agent status / doctor (null: not running). */
   running?: StatusResponse | null
-  readdir?: string[]
   vaultFile?: { format: 2; file: Awaited<ReturnType<CliDeps['readVaultFile']>> } | null
 }
 
@@ -190,7 +189,7 @@ export interface Fake {
   requests: Request[]
   prompts: string[]
   confirmLabels: string[]
-  spawned: { command: string[]; injected: { name: string; kind: string; value: string }[]; opts: Record<string, unknown> }[]
+  spawned: { command: string[]; injected: { name: string; value: string }[]; opts: Record<string, unknown> }[]
   passed: { command: string[]; env: string; ignored: boolean }[]
   copied: { value: string; seconds: number }[]
   launched: WindowLaunch[]
@@ -249,7 +248,7 @@ export function fake(o: FakeOptions = {}): Fake {
     stdoutIsTty: () => o.stdoutTty ?? false,
     copyToClipboard: async (value, seconds) => { copied.push({ value: value.toString('utf8'), seconds }) },
     runWithSecrets: async (command, injected, opts) => {
-      spawned.push({ command, injected: injected.map(i => ({ name: i.name, kind: i.kind, value: i.value.toString('utf8') })), opts: opts as unknown as Record<string, unknown> })
+      spawned.push({ command, injected: injected.map(i => ({ name: i.name, value: i.value.toString('utf8') })), opts: opts as unknown as Record<string, unknown> })
       return o.childCode ?? 0
     },
     passThrough: async (command, env, ignored) => { passed.push({ command, env, ignored }); return o.childCode ?? 0 },
@@ -278,7 +277,6 @@ export function fake(o: FakeOptions = {}): Fake {
       if (o.vaultFile === undefined || o.vaultFile === null) throw new SecretsError('no_vault', 'no vault')
       return o.vaultFile.file
     },
-    readdir: async () => o.readdir ?? [],
   }
   return {
     deps, home, requests, prompts, confirmLabels, spawned, passed, copied, launched, connects,

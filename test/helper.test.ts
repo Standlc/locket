@@ -1268,15 +1268,16 @@ describe.skipIf(!HAS_REAL_HELPER)('Helper × real helper', () => {
     ['an agent requester', { ...APPROVAL, agent: 'claude (4242)', chain: TOKEN.chain }],
     ['a write without until-lock', { ...APPROVAL, op: 'set', title: 'Add PSQL_URL', names: ['PSQL_URL'], missing: [], durations: ['once', 'minutes:15', 'minutes:60', 'minutes:240', 'custom'] }],
     ['setup (no project, no environment)', { ...APPROVAL, op: 'setup', title: 'Confirm Touch ID', project: null, env: null, names: [], missing: [], durations: [] }],
-    ['strings the TypeScript side must clean and clip', {
-      ...APPROVAL, title: `Run \u202enpm\u0007 ${'x'.repeat(400)}`, project: 'p\u0000'.repeat(200), names: ['A\uD800', 'B\u001b[31m', ...Array.from({ length: 300 }, (_, i) => `N${i}`)],
+    ['export with strings the TypeScript side must clean and clip', {
+      ...APPROVAL, op: 'export', title: `Export \u202estaging\u0007 ${'x'.repeat(400)}`, project: 'p\u0000'.repeat(200), names: ['A\uD800', 'B\u001b[31m', ...Array.from({ length: 300 }, (_, i) => `N${i}`)],
       command: 'c'.repeat(20000), cwd: '~/'.repeat(3000), detail: `  ${'d'.repeat(2000)}  `, maxMinutes: 9999,
       chain: Array.from({ length: 40 }, (_, i) => ({ name: i === 0 ? 'zsh \u2190 iTerm2' : `p${i}`, pid: 100 + i, agent: false, root: false })),
     }],
   ]
   for (const [name, panel] of sanitizedApprovals) {
     it(`approval panel accepted by the real helper: ${name}; its initial decision is Once`, async () => {
-      const sent = panelForWire(panel) as ApprovalPanel
+      const sent = panelForWire(panel)
+      if (typeof sent === 'string') throw new Error(sent)
       const r = await realRun('debug-decision', { panel: sent })
       expect(r).toEqual({ type: 'decision', enabled: true, decision: { kind: 'approval', choice: { type: 'once' } } })
       expect(parseDecision(r['decision'], sent)).toEqual(r['decision'])

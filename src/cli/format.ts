@@ -1,16 +1,15 @@
-/** Plain-text table, time and count formatting for CLI output. Owner: CLI. Never receives values. */
+/**
+ * Plain-text table, time and count formatting for CLI output, and displaySafe for strings others chose. Owner: CLI.
+ * Never receives values.
+ */
 
 export interface TableOptions {
   /** Column titles, printed as the first row. */
   header?: string[]
-  /** Spaces before every line. */
-  indent?: number
-  /** Spaces between columns (default 2). */
-  gap?: number
 }
 
 /**
- * Pad every column to its widest cell (header included), join cells with `gap` spaces (2), strip trailing spaces,
+ * Pad every column to its widest cell (header included), join cells with two spaces, strip trailing spaces,
  * and join lines with "\n" (no trailing newline). Cell widths are counted in code points, so ● · and other BMP
  * symbols line up; ANSI colour sequences do not count.
  */
@@ -20,8 +19,6 @@ export function table(rows: string[][], opts: TableOptions = {}): string {
   const columns = Math.max(...all.map(r => r.length))
   const widths: number[] = []
   for (let c = 0; c < columns; c++) widths.push(Math.max(0, ...all.map(r => width(r[c] ?? ''))))
-  const indent = ' '.repeat(Math.max(0, opts.indent ?? 0))
-  const gap = ' '.repeat(Math.max(1, opts.gap ?? 2))
   return all
     .map(r => {
       const cells: string[] = []
@@ -29,7 +26,7 @@ export function table(rows: string[][], opts: TableOptions = {}): string {
         const cell = r[c] ?? ''
         cells.push(c === columns - 1 ? cell : cell + ' '.repeat((widths[c] ?? 0) - width(cell)))
       }
-      return (indent + cells.join(gap)).replace(/\s+$/, '')
+      return cells.join('  ').trimEnd()
     })
     .join('\n')
 }
@@ -68,20 +65,32 @@ export function when(epochMs: number, now: number): string {
   return `${MONTHS[d.getMonth()]} ${d.getDate()} ${clock(epochMs)}`
 }
 
-/** "47m left" / "11h 2m left" / "expired". Minutes are rounded up so "1m left" is the smallest live value. */
-export function timeLeft(expiresAt: number, now: number): string {
-  const ms = expiresAt - now
-  if (ms <= 0) return 'expired'
-  const minutes = Math.ceil(ms / 60_000)
-  const h = Math.floor(minutes / 60)
-  const m = minutes % 60
-  if (h === 0) return `${m}m left`
-  return m === 0 ? `${h}h left` : `${h}h ${m}m left`
-}
-
 /** "1 secret" / "3 secrets". */
 export function count(n: number, singular: string, plural = `${singular}s`): string {
   return `${n} ${n === 1 ? singular : plural}`
+}
+
+/**
+ * What a terminal could act on, or what changes how a line reads: control characters (C0 with ESC and BEL, DEL, C1
+ * with CSI), format characters (bidi embeddings, overrides, isolates and marks, zero-width characters, U+2060-U+2064,
+ * U+FEFF, tag characters), U+2028 and U+2029, and lone surrogates.
+ */
+const UNSAFE_TERMINAL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu
+
+/**
+ * `text` safe to print on a terminal. The output listed in commands/README.md ("Output") passes every string that a
+ * caller or another process chose through it: commands, process names and chains, agent labels, token labels,
+ * requesters, paths, repository identities, notes, and every field of an audit entry. The run banner and commander's
+ * parse errors, which quote the caller's own argv, do not. Each unsafe character becomes one visible character, as the
+ * panels show them (native/helper DisplayText): `\n` and `\r` become `↵`, a tab a space, any other `�` (U+FFFD). So
+ * an escape sequence cannot move the cursor, erase or recolour a line, and a bidi override cannot reorder one. Some
+ * format characters only shape text, and become `�` too: the zero-width joiner inside emoji sequences and the tag
+ * characters of some flags (such an emoji shows in pieces), the zero-width non-joiner inside Persian and Indic words,
+ * and the soft hyphen. One code point in, one out: width() and truncate() count the same before and after. Apply it
+ * before adding colour.
+ */
+export function displaySafe(text: string): string {
+  return text.replace(UNSAFE_TERMINAL, c => (c === '\n' || c === '\r' ? '↵' : c === '\t' ? ' ' : '�'))
 }
 
 /** Truncate to `max` code points, the last one being "…". */

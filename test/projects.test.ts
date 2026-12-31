@@ -1,10 +1,10 @@
 /**
  * projects.ts (ARCHITECTURE §5): name candidates and collisions, resolution specificity and ties, selectProject's
- * errors byte for byte, createSuggestion, broad rules and shadowing warnings, masking and summaries.
+ * errors byte for byte, project creation suggestions, masking and summaries.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
-  compareProjectNames, createSuggestion, deriveProjectName, entryMasking, findProject,
+  compareProjectNames, createSuggestion, deriveProjectName, findProject,
   firstFreeSuffix, isValidProjectName, nameCandidates, projectRuleFor, projectSummary, repoRule,
   resolveProject, resolvedView, ruleOwner, sameProjectName, selectProject,
 } from '../src/projects.js'
@@ -203,6 +203,25 @@ describe('resolution', () => {
     expect(e.hints).toEqual(['locket ls --project a', 'locket ls --project b'])
   })
 
+  it('selectProject: a line break in the folder or a repository shows as ↵, so it cannot add a line to the error', () => {
+    // Repositories and a folder name that someone other than the reader chose.
+    const odd = proj('odd', repo('github.com/acme/a\nerror: fake\rline'))
+    const local = proj('local', dir(`${HOME}/x\ny`))
+    const none = caught(() => selectProject([odd, local], ctx(`${HOME}/new\nlocket project add evil`)))
+    expect(none.code).toBe('no_project')
+    expect(none.message).toBe(
+      'no project for ~/new↵locket project add evil\nprojects: local (repo:dir:~/x↵y/.git), odd (repo:github.com/acme/a↵error: fake↵line)')
+    expect(none.hints).toEqual(['locket project add new-locket-project-add-evil  # links when Git is initialized here', 'locket project ls'])
+    const pending = caught(() => selectProject([proj('p', projectRuleFor(ctx('/s\r\nt')))], ctx('/s\r\nt')))
+    expect(pending.message).toBe('no project for /s↵↵t\nprojects: p (repo:dir:/s↵↵t/.git)\ninitialize Git here to connect p')
+    const twin: RepoIdentity = { identity: 'github.com/acme/b\nc', commonDir: `${HOME}/b\nc/.git`, root: `${HOME}/b\nc` }
+    const tied = caught(() => selectProject([proj('b', repo(twin.identity)), proj('a', repo(`dir:${twin.commonDir}`))], ctx('/w\n/y', twin)))
+    expect(tied.code).toBe('ambiguous')
+    expect(tied.message).toBe('/w↵/y matches several projects equally:\n  a  repo:dir:~/b↵c/.git\n  b  repo:github.com/acme/b↵c')
+    // Only the message changes: the project keeps its identity.
+    expect(odd.scopes[0]!.identity).toBe('github.com/acme/a\nerror: fake\rline')
+  })
+
   it('resolvedView', () => {
     expect(resolvedView(all, ctx(`${HOME}/src/api`, API))).toEqual({
       kind: 'project', projectId: api.id, rule: repo('github.com/acme/api'), create: null,
@@ -263,12 +282,19 @@ describe('summaries', () => {
     return e
   }
 
-  it('entryMasking from the ciphertext length: too_short under 8 bytes, masked from 8; legacy tags are ignored', () => {
-    expect(entryMasking(entry('prod', 'A', 3, 'file'))).toBe('too_short')
-    expect(entryMasking(entry('prod', 'A', 0))).toBe('too_short')
-    expect(entryMasking(entry('prod', 'A', 7))).toBe('too_short')
-    expect(entryMasking(entry('prod', 'A', 8))).toBe('masked')
-    expect(entryMasking({ kind: 'value', value: { nonce: 'AAAA', ct: 'AAAA', updated_at: ISO } })).toBe('too_short')
+  it('derives masking from the ciphertext length for current and legacy entries', () => {
+    const malformed = entry('prod', 'MALFORMED', 8)
+    malformed.value.ct = 'AAAA'
+    const project: Project = {
+      ...proj('api', repo(API.identity)), created_at: ISO, environments: [{ name: 'prod' }],
+      entries: [entry('prod', 'LEGACY', 3, 'file'), entry('prod', 'EMPTY', 0),
+        entry('prod', 'SHORT', 7), entry('prod', 'MASKED', 8), malformed],
+    }
+    const { entries } = projectSummary(project, ctx('/tmp'))
+    expect(entries.map(e => [e.name, e.masking])).toEqual([
+      ['EMPTY', 'too_short'], ['LEGACY', 'too_short'], ['MALFORMED', 'too_short'], ['MASKED', 'masked'], ['SHORT', 'too_short'],
+    ])
+    expect(entries[0]?.empty).toBe(true)
   })
 
   it('projectSummary: entries by environment (project order) then name, metadata only, matchesCaller', () => {

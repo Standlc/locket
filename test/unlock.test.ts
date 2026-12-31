@@ -349,6 +349,19 @@ describe('the header (§13 step 3)', () => {
     ])
   })
 
+  it('what the caller chose (its command, the agent name, the reason) shows as text, never as terminal controls', () => {
+    const rlo = String.fromCodePoint(0x202e)
+    const hostile: Request = { type: 'run', v: PROTOCOL_VERSION, caller: { ...caller, command: ['npm', `test\x1b[1A\x1b[2K${rlo}`] } }
+    const lines = unlockHeader(need({ agent: `claude\x1b[8m${rlo} (4242)`, verified: true, whyUnverified: undefined, detail: 'line one\nline\x07two' }), hostile)
+    expect(lines.map(plain)).toEqual([
+      `locket: npm 'test�[1A�[2K�' needs 2 secrets from api [staging]`,
+      'line one↵line�two',
+      'requested by an AI agent: claude�[8m� (4242); this approval covers this request only',
+    ])
+    expect(unlockHeader(need({ whyUnverified: `odd\x1b[2J${rlo}` }), runReq).map(plain)[1]).toBe('this approval covers this request only: odd�[2J�')
+    for (const l of lines.map(plain)) expect(l).not.toMatch(/[\x00-\x1f\x7f-\x9f]/)
+  })
+
   it('verified: false says why', () => {
     expect(unlockHeader(need({ whyUnverified: 'the native helper could not read the calling process' }), runReq).map(plain)[1])
       .toBe('this approval covers this request only: the native helper could not read the calling process')
@@ -394,6 +407,15 @@ describe('rememberedLine, reportOutcome, expect', () => {
     const lock = { ...g, kind: 'write' as const, until: 'lock' as const, expires_at: now + 12 * 3_600_000 }
     expect(plain(rememberedLine(lock, now))).toBe(`remembered until the screen locks (at most until ${when(lock.expires_at, now)}) for api [staging] (writes)  (locket grants ls)`)
     expect(when(lock.expires_at, now)).toBe('Nov 9 10:00')
+  })
+
+  it('names the session the grant is bound to (left out when an older agent sends no root)', () => {
+    const now = new Date(2026, 10, 8, 22, 0).getTime()
+    const g: GrantView = {
+      id: 'g', kind: 'write', project: { id: 'p', name: 'api' }, env: 'staging', names: 'all', until: 'time', created_at: now,
+      expires_at: now + 60 * 60_000, requester: 'locket ← zsh (4242) ← iTerm2', root: { pid: 4242, name: 'zsh', path: '/bin/zsh' },
+    }
+    expect(plain(rememberedLine(g, now))).toBe('remembered until 23:00 for api [staging] (writes) from zsh (4242)  (locket grants ls)')
   })
 
   it('reportOutcome prints a run response\'s grant too', () => {

@@ -87,23 +87,18 @@ function dedupeNames(names: string[]): string[] {
  */
 export function nameCandidates(rule: ScopeRule): string[] {
   const raw: string[] = []
-  switch (rule.kind) {
-    case 'repo': {
-      if (rule.identity.startsWith('dir:')) {
-        const common = rule.identity.slice('dir:'.length)
-        const repoDir = common.endsWith('/.git') ? common.slice(0, -'/.git'.length) : common.replace(/\.git$/i, '')
-        const { base, parent } = lastTwo(repoDir.length === 0 ? '/' : repoDir)
-        raw.push(base)
-        if (parent !== '') raw.push(`${parent}/${base}`)
-      } else {
-        const segs = rule.identity.split('/').filter(s => s.length > 0)
-        const c = segs[segs.length - 1] ?? rule.identity
-        raw.push(c)
-        if (segs.length >= 2) raw.push(`${segs[segs.length - 2]}/${c}`)
-        raw.push(rule.identity)
-      }
-      break
-    }
+  if (rule.identity.startsWith('dir:')) {
+    const common = rule.identity.slice('dir:'.length)
+    const repoDir = common.endsWith('/.git') ? common.slice(0, -'/.git'.length) : common.replace(/\.git$/i, '')
+    const { base, parent } = lastTwo(repoDir.length === 0 ? '/' : repoDir)
+    raw.push(base)
+    if (parent !== '') raw.push(`${parent}/${base}`)
+  } else {
+    const segs = rule.identity.split('/').filter(s => s.length > 0)
+    const c = segs[segs.length - 1] ?? rule.identity
+    raw.push(c)
+    if (segs.length >= 2) raw.push(`${segs[segs.length - 2]}/${c}`)
+    raw.push(rule.identity)
   }
   return dedupeNames(raw.map(sanitizeName))
 }
@@ -189,23 +184,34 @@ export function resolveProject<P extends ProjectLike>(projects: readonly P[], ct
   return { kind: 'ambiguous', projects: winners.map(w => w.project).sort(byProjectName) }
 }
 
+/** `text` with each `\n` and `\r` shown as `↵`, so a folder or repository cannot add a line to an error message. */
+function oneLine(text: string): string {
+  return text.replace(/[\n\r]/g, '↵')
+}
+
+/** A repository association as an error message quotes it: formatScopeRule with `~`, on one line (oneLine). */
+function ruleText(r: ScopeRule): string {
+  return oneLine(formatScopeRule(r, { tilde: true }))
+}
+
 function scopesText(p: ProjectLike): string {
-  return p.scopes.map(r => formatScopeRule(r, { tilde: true })).join(', ')
+  return p.scopes.map(ruleText).join(', ')
 }
 
 /**
  * The project a request acts on (ARCHITECTURE §5.2): `ref` → findProject; else cwd resolves it.
  * `none` → `no_project` with a project-add hint. Outside Git, a project links to its selected folder once Git
  * is initialized there; an existing pending binding gets initialization and explicit-selection hints instead.
- * `ambiguous` → `ambiguous` with explicit project-selection hints. DIR is displayPath(cwd).
+ * `ambiguous` → `ambiguous` with explicit project-selection hints. DIR is displayPath(cwd). DIR and the repositories
+ * show each `\n` and `\r` as `↵` (oneLine).
  */
 export function selectProject<P extends ProjectLike>(projects: readonly P[], ctx: ScopeContext, ref?: ProjectRef): P {
   if (ref !== undefined) return findProject(projects, ref)
   const r = resolveProject(projects, ctx)
   if (r.kind === 'project') return r.project
-  const dir = displayPath(ctx.cwd)
+  const dir = oneLine(displayPath(ctx.cwd))
   if (r.kind === 'ambiguous') {
-    const lines = r.projects.map(p => `  ${p.name}  ${formatScopeRule(bestMatch(p.scopes, ctx) ?? p.scopes[0]!, { tilde: true })}`)
+    const lines = r.projects.map(p => `  ${p.name}  ${ruleText(bestMatch(p.scopes, ctx) ?? p.scopes[0]!)}`)
     const hints = r.projects.map(p => `locket ls --project ${shellJoin([p.name])}`)
     throw new SecretsError('ambiguous', `${dir} matches several projects equally:\n${lines.join('\n')}`, hints)
   }
@@ -253,7 +259,7 @@ export function createSuggestion(projects: readonly ProjectLike[], ctx: ScopeCon
 export function resolvedView(projects: readonly ProjectLike[], ctx: ScopeContext): Resolved {
   const r = resolveProject(projects, ctx)
   switch (r.kind) {
-    case 'project': return { kind: 'project', projectId: r.project.id, rule: r.rule, create: createSuggestion(projects, ctx) }
+    case 'project': return { kind: 'project', projectId: r.project.id, rule: r.rule, create: null }
     case 'none': return { kind: 'none', create: createSuggestion(projects, ctx) }
     case 'ambiguous': return { kind: 'ambiguous', projectIds: r.projects.map(p => p.id) }
   }
@@ -271,10 +277,6 @@ function valueSummary(value: Entry['value']): Pick<EntrySummary, 'masking' | 'em
   const length = plaintextLength(value)
   if (length === 0) return { masking: 'too_short', empty: true }
   return { masking: length === null || length < MIN_MASK_BYTES ? 'too_short' : 'masked' }
-}
-
-export function entryMasking(entry: Pick<Entry, 'kind' | 'value'>): EntrySummary['masking'] {
-  return valueSummary(entry.value).masking
 }
 
 /** Metadata of one project for `list` and `project` responses: entries sorted by environment (project order), then name. */

@@ -73,10 +73,10 @@ interface Base {
    */
   auth?: ClientAuth
   /**
-   * The grant to create once this request has been freshly approved: honoured only where needs_unlock said
-   * `canGrant` (validated: minutes 1..MAX_GRANT_MINUTES, `until-lock` only while lock notifications run, else
-   * `error invalid_request` before the passphrase is checked); ignored without validation elsewhere. On the Touch ID
-   * path the panel's choice replaces it.
+   * The grant to create once this request has been freshly approved, bound to this request's session root: honoured
+   * only where needs_unlock said `canGrant` (validated: minutes 1..MAX_GRANT_MINUTES, `until-lock` only while lock
+   * notifications run, else `error invalid_request` before the passphrase is checked); ignored without validation
+   * elsewhere. On the Touch ID path the panel's choice replaces it.
    */
   grant?: GrantChoice
 }
@@ -108,13 +108,6 @@ export type Request =
   | { type: 'window_session_end'; v: typeof PROTOCOL_VERSION; caller: CallerContext }
   /** Creates the vault (format 2, no projects); then, with a usable helper and caller.gui, enrols Touch ID. */
   | { type: 'setup'; v: typeof PROTOCOL_VERSION; caller: CallerContext; passphrase: string }
-  /**
-   * Format 1 → 2. `dryRun: true`: no authorization, responds the plan (metadata only). `dryRun: false`: fresh
-   * approval, `planDigest` must equal the digest of the plan recomputed now (else invalid_request), then backup,
-   * convert, save; every grant and token is revoked. `copyCatchAll` (default true: what 0.3 runs saw) copies the
-   * catch-all's names into every other project that lacks them. On a format-2 vault: `error invalid_request`
-   * "already format 2".
-   */
   /** Every project with its environments and entry metadata, plus how caller.cwd resolves. No authorization. */
   | ({ type: 'list' } & Base)
   /**
@@ -270,6 +263,11 @@ export interface GrantView {
   created_at: number
   expires_at: number
   requester: string
+  /**
+   * The session the grant is bound to (ARCHITECTURE "User grants"): it covers only requests from inside that
+   * process's session. Always sent by this agent; absent from an older protocol-2 agent, whose grants are unbound.
+   */
+  root?: { pid: number; name: string; path: string | null }
 }
 
 export interface TokenView {
@@ -300,7 +298,11 @@ export type NeedsUnlock = {
   env: string | null
   names: string[]
   missing: MissingEntry[]
-  /** A duration other than once may be chosen (never for agents, unverified requesters, reveals, admin ops). */
+  /**
+   * A duration other than once may be chosen (never for agents, unverified requesters, a requester without a session
+   * root to bind the grant to (the process that ran `locket` is launchd, its own parent is launchd, or it runs from
+   * inside an app bundle: detect.ts grantRootOf), reveals, admin ops).
+   */
   canGrant: boolean
   /** Present when canGrant: what kind of grant the choice creates. */
   grantKind?: 'run' | 'write'
@@ -447,7 +449,7 @@ export interface ImportEntry { name: string; value: string }
 
 /** UI → native, through the script message handler with reply named `locket` (WKScriptMessageHandlerWithReply). */
 export type BridgeCall =
-  | { call: 'ready' }                                                   // reply: selection
+  | { call: 'ready' }                                                   // reply: selection, and vault when not the default
   /** Install the staged release offered by the host and restart the app. */
   | { call: 'install_update'; version: string }
   /** Native app authentication/status. No passphrase or reusable credential crosses this bridge. */
@@ -494,7 +496,8 @@ export type BridgeCall =
   | { call: 'remember_selection'; projectId: string | null }
 
 export type BridgeReply =
-  | { ok: true; response?: WindowResponse; selection?: WindowSelection; clearsInSeconds?: number; session?: WindowSessionState; importFile?: ImportFile; editValue?: string; revealedValue?: string; hidesInSeconds?: number }
+  /** `vault` (the `ready` reply only): the vault's path when it is not the account's default one; the page shows it. */
+  | { ok: true; response?: WindowResponse; selection?: WindowSelection; vault?: string; clearsInSeconds?: number; session?: WindowSessionState; importFile?: ImportFile; editValue?: string; revealedValue?: string; hidesInSeconds?: number }
   | { ok: false; error: { code: ErrorCode; message: string; hints: string[] } }
   | { ok: false; cancelled: true }
 

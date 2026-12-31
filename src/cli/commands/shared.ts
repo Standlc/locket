@@ -21,8 +21,9 @@ import type { ScopeContext } from '../../scopes.js'
 import { displayPath } from '../../scopes.js'
 import type { CallerContext, ProjectRef, ScopeRule } from '../../types.js'
 import { NAME_RE, RESERVED_NAME_PREFIX, SEEDED_ENVIRONMENTS, SecretsError } from '../../types.js'
+import { deniedEnvName, deniedNameMessage } from '../../denied-names.js'
 import { ui } from '../../ui.js'
-import { table } from '../format.js'
+import { displaySafe, table } from '../format.js'
 
 export type ListResponse = Extract<Response, { type: 'list' }>
 export type ProjectResponse = Extract<Response, { type: 'project' }>
@@ -59,6 +60,16 @@ export function invalidNameError(name: string): SecretsError {
   )
 }
 
+/**
+ * A name the agent refuses to create an entry under, or to set as inject_as (denied-names.ts), checked here before a
+ * value is read or a panel shown: the agent's own error, or null when the name is allowed. The agent still decides.
+ */
+export function deniedNameError(name: string, what: 'secret name' | 'inject_as variable' = 'secret name'): SecretsError | null {
+  const why = deniedEnvName(name)
+  if (why === null) return null
+  return new SecretsError(what === 'secret name' ? 'invalid_name' : 'invalid_request', deniedNameMessage(name, why, what))
+}
+
 /** `[staging]` with the environment in colour. */
 export function envTag(env: string): string {
   return `[${ui.envLabel(env)}]`
@@ -69,11 +80,14 @@ export function placeText(project: string, env: string): string {
   return `${project} ${envTag(env)}`
 }
 
-/** Repository labels, including a local folder waiting for Git. */
+/**
+ * Repository labels, including a local folder waiting for Git; terminal-safe (displaySafe), since an identity comes
+ * from a remote URL or a folder path that whoever created the project chose.
+ */
 export function repositoryText(scopes: readonly ScopeRule[]): string {
-  return scopes.map(r => r.identity.startsWith('dir:')
+  return scopes.map(r => displaySafe(r.identity.startsWith('dir:')
     ? displayPath(r.identity.slice(4).replace(/\/\.git\/?$/, ''))
-    : r.identity).join(', ')
+    : r.identity)).join(', ')
 }
 
 /** The project a command acts on, as the client sees it before sending (see the module header). */
@@ -130,14 +144,14 @@ export interface EnvChoice {
  * The environment of a command (ARCHITECTURE §6 and §13): `explicit` must exist in the target, else, for a write that
  * may create it (`create`) on a TTY, `"E" doesn't exist in PROJECT yet. Create it? [y/N]` (y → createEnv, n →
  * `cancelled`); without a TTY (or for other commands) the `unknown_env` error. Without `explicit`: the default, else
- * `no_env` with the one-off hint (`onceHint`, or the run form for `command`). For a project that does not exist yet
+ * `no_env` with the one-off hint from `onceHint` when supplied. For a project that does not exist yet
  * the `locket env ls` hint is dropped (it would list another project).
  */
 export async function chooseEnv(
   deps: CliDeps, t: Target, explicit: string | undefined,
-  opts: { create?: boolean; onceHint?: (env: string) => string; command?: string[] } = {},
+  opts: { create?: boolean; onceHint?: (env: string) => string } = {},
 ): Promise<EnvChoice> {
-  const sel = { projectFlag: t.flag, ...(opts.onceHint !== undefined ? { onceHint: opts.onceHint } : {}), ...(opts.command !== undefined ? { command: opts.command } : {}) }
+  const sel = { projectFlag: t.flag, onceHint: opts.onceHint }
   if (explicit !== undefined && !t.holder.environments.some(e => e.name === explicit)) {
     if (opts.create === true && isValidEnvName(explicit) && deps.hasTty()) {
       if (await deps.confirm(`${JSON.stringify(explicit)} doesn't exist in ${t.name} yet. Create it?`, false)) return { env: explicit, createEnv: true }

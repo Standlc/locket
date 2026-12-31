@@ -15,9 +15,9 @@ import { agentCommand } from '../../src/cli/context.js'
 import { launchWindowWith, resolveWindow, WINDOW_DEV_BUNDLE_ID, type LaunchDeps } from '../../src/window/launch.js'
 import { IN_API, IN_NEW, cleanupHomes, fake, startCapture, stderr, stopCapture } from '../helpers/cli.js'
 
-/** A checkout with the dev app (§8.2): <repo>/src/window/launch.ts, .tmp-dist/electron-dev/{Locket Dev.app,build}. */
+/** A checkout with the dev app (§8.2): <repo>/src/window/launch.ts, stock Electron and built app code. */
 const REPO = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ls-co-')))
-const DEV_BUNDLE = path.join(REPO, '.tmp-dist', 'electron-dev', 'Locket Dev.app')
+const DEV_BUNDLE = path.join(REPO, 'node_modules', 'electron', 'dist', 'Electron.app')
 const DEV_BUILD = path.join(REPO, '.tmp-dist', 'electron-dev', 'build')
 fs.mkdirSync(path.join(DEV_BUNDLE, 'Contents', 'MacOS'), { recursive: true })
 fs.mkdirSync(DEV_BUILD, { recursive: true })

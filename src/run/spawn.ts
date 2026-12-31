@@ -35,6 +35,9 @@
  *   not reach the auto-started agent, pbcopy, the clipboard clearer or `ps`; nor does any NODE_* variable.
  * - The packaged launcher moves NODE_*, OPENSSL_*, DYLD_* and ICU_DATA into LOCKET_CHILD_<name>.
  *   takeLauncherEnv removes those from the CLI environment and restores them only for the user's command.
+ * - Never sets a denied variable (denied-names.ts): an injected entry or an inject_as with such a name (an agent of an
+ *   older version could return one) → SecretsError before anything is printed or spawned; the agent refuses such a run
+ *   itself before asking for approval.
  * - Zero every injected Buffer right after spawn returns.
  * - Output (stderr, unless quiet), before spawning. This is the only place missing-entry warnings are printed (the
  *   unlock header in cli/unlock.ts does not repeat them), so `run -q` suppresses them here:
@@ -52,7 +55,7 @@ import type { ProjectLabel } from '../protocol.js'
 import type { Environment, InjectedValue, MissingEntry } from '../types.js'
 import { MASK_IDLE_FLUSH_MS, MASK_IDLE_RELEASE_MS, NESTED_MARKER, SecretsError, TOKEN_ENV } from '../types.js'
 import { ui } from '../ui.js'
-import { shellJoin } from '../resolve.js'
+import { deniedRunError, projectFlag, shellJoin } from '../resolve.js'
 import { Masker, maskPatterns } from './mask.js'
 import type { MaskPattern } from './mask.js'
 
@@ -61,8 +64,6 @@ export interface RunOptions {
   project: ProjectLabel
   env: string
   environment: Environment
-  /** The directory the run was resolved from. The child inherits this process's cwd. */
-  cwd: string
   quiet?: boolean
   missing?: MissingEntry[]
   /** Masking on (default). `--no-mask` → false: both streams inherited. */
@@ -384,6 +385,18 @@ function spawnAndWait(
 }
 
 /**
+ * The CLI's own guard (module header): never set a denied variable, whatever the agent returned. The hints always name
+ * the project: the response does not say whether it came from the directory, and they remove and rename entries.
+ */
+function refuseDeniedVariables(injected: InjectedValue[], opts: RunOptions): void {
+  const refused = deniedRunError({
+    project: opts.project.name, env: opts.env, flag: projectFlag(opts.project.name),
+    names: injected.map(i => i.name), injectAs: opts.environment.inject_as,
+  })
+  if (refused !== null) throw refused
+}
+
+/**
  * process.env without TOKEN_ENV (a token presented to `locket run` never reaches the child), with the NODE_*
  * variables the launcher handed over (takeLauncherEnv) back under their own names.
  */
@@ -398,6 +411,7 @@ export async function runWithSecrets(command: string[], injected: InjectedValue[
 
   try {
     if (command.length === 0) throw noCommand()
+    refuseDeniedVariables(injected, opts)
 
     const isatty = opts.stdio?.isatty ?? ((fd: 1 | 2) => tty.isatty(fd))
     const mask = opts.mask !== false

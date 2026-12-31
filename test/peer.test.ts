@@ -3,8 +3,9 @@
  * native/helper/build.sh; skipped when it is not built), with node clients this test starts on a Unix socket it
  * serves: the client's identity and verified chain, markers matched on the client only, `peer_gone` for a client that
  * left before the capture, the socket resumed after the call (the client's end and close still arrive and
- * server.close() completes), an adopted (orphaned) client, session binding through insideSession, and `proc_exit` for
- * a killed child through the helper's `watch` and helperExitWatcher. No UI: `peer` and `watch` never show anything.
+ * server.close() completes), an adopted (orphaned) client, session binding through insideSession (and a user grant
+ * bound to a session root against a double fork away from it), and `proc_exit` for a killed child through the helper's
+ * `watch` and helperExitWatcher. No UI: `peer` and `watch` never show anything.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
@@ -16,13 +17,18 @@ import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { Helper, type HelperWatch, type ProcExitWhy } from '../src/native/helper.js'
 import { defaultPeerIdentityProvider, helperExitWatcher, inspectPeerAnswer } from '../src/native/peer.js'
-import { insideSession } from '../src/agent/detect.js'
+import { detectAgent, insideSession } from '../src/agent/detect.js'
+import { GrantStore, grantEligible } from '../src/agent/grants.js'
 import type { PeerIdentity, PeerIdentityProvider, ProcessInfo, ProcessRef } from '../src/types.js'
+import { DEFAULT_SETTINGS } from '../src/types.js'
 
 const REAL_HELPER = fileURLToPath(new URL('../native/helper/bin/locket-helper', import.meta.url))
 const HAS_REAL_HELPER = process.platform === 'darwin' && fs.existsSync(REAL_HELPER)
 
-/** The client: connects, says hi, then obeys `bye` (end), `exit`, `spawn` (a copy of itself, which connects too). */
+/**
+ * The client: connects, says hi, then obeys `bye` (end), `exit`, `spawn` (a copy of itself, which connects too),
+ * `detach` (a copy of itself through `sh -c '… &'`: the shell exits at once, so launchd adopts the copy).
+ */
 const CLIENT = `
 const net = require('node:net')
 const { spawn } = require('node:child_process')
@@ -35,6 +41,7 @@ s.on('data', d => {
     if (cmd === 'bye') s.end()
     if (cmd === 'exit') process.exit(0)
     if (cmd === 'spawn') spawn(process.execPath, [__filename, sock], { stdio: 'ignore', env: { PATH: process.env.PATH } })
+    if (cmd === 'detach') spawn('/bin/sh', ['-c', '"$0" "$1" "$2" </dev/null >/dev/null 2>&1 &', process.execPath, __filename, sock], { stdio: 'ignore', env: { PATH: process.env.PATH } })
   }
 })
 s.on('close', () => process.exit(0))
@@ -226,6 +233,37 @@ describe.skipIf(!HAS_REAL_HELPER)('kernel peer identity through the real helper'
     expect(insideSession(other, ref)).toBe(false)
     expect(insideSession(grandchild, { ...ref, uniqueid: ref.uniqueid + 1 })).toBe(false)
     expect(insideSession(grandchild, { ...ref, start: ref.start + 1 })).toBe(false)
+  })
+
+  it('a user grant bound to a session root covers a process it starts, not the same program double-forked away from it', async () => {
+    const root = client()
+    const rs = await accepted()
+    const rootId = verified(await provider.identify(rs, { markers: [] }))
+    const r = rootId.chain[0]!
+    const grants = new GrantStore()
+    const now = Date.now()
+    grants.add({ type: 'minutes', minutes: 15 }, 'write', 'p-api', 'staging', 'all', { requester: 'test', root: { ...refOf(r), name: 'node', path: r.path } }, now)
+    rs.write('spawn\n')
+    const child = verified(await provider.identify(await accepted(), { markers: [] }))
+    pids.push(child.peer.pid)
+    expect(child.chain[1]!.pid).toBe(root.pid)
+    expect(grants.coveringWrite('p-api', 'staging', child, now)).not.toBeNull()
+    rs.write('detach\n')
+    const ds = await accepted()
+    let detached = verified(await provider.identify(ds, { markers: [] }))
+    pids.push(detached.peer.pid)
+    // Read again until the intermediate shell has exited and launchd has adopted the copy.
+    for (let i = 0; i < 300 && detached.chain[1]!.pid !== 1; i++) {
+      await new Promise(res => setTimeout(res, 10))
+      detached = verified(await provider.identify(ds, { markers: [] }))
+    }
+    // launchd's link is `adopted`, or `parent` when the kernel already records launchd as the parent: either way the
+    // root is gone from the chain.
+    expect(detached.chain.map(p => p.pid)).toEqual([detached.peer.pid, 1])
+    expect(detached.chain[0]!.ppid).toBe(1)
+    const d = detectAgent(detached, DEFAULT_SETTINGS)
+    expect([d.agent, d.root, grantEligible(detached, d)]).toEqual([null, null, true])   // agent-free, but no session
+    expect(grants.coveringWrite('p-api', 'staging', detached, now)).toBeNull()
   })
 
   it('a raw answer passes every §8.1 check (inspectPeerAnswer) with the markers sent and our uid', async () => {

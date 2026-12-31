@@ -1,7 +1,7 @@
 /**
- * Sessions: the live user grants (kind, project, environment, names, expiry, requester) and agent tokens (agent,
- * label as "calls itself", project, environment, names, expiry or "until NAME (PID) exits", bound to, with the root's
- * path), each with Revoke, plus Lock.
+ * Sessions: the live user grants (kind, project, environment, names, expiry, requester, bound to: the session they
+ * cover, with the root's path) and agent tokens (agent, label as "calls itself", project, environment, names, expiry
+ * or "until NAME (PID) exits", bound to, with the root's path), each with Revoke, plus Lock.
  */
 import { useState } from 'react'
 import type { GrantView, TokenView } from '../../protocol.js'
@@ -43,6 +43,12 @@ export function Sessions({ grants, tokens, now, busy, onRevoke, onLock }: {
                 </div>
                 <div className="session-line mono">{namesText(g.names)}</div>
                 <div className="session-line session-meta muted">{grantExpiry(g, now)} · approved from {g.requester}</div>
+                {g.root !== undefined && (
+                  <details className="session-details"><summary>Access details</summary>
+                    <div className="session-line muted">bound to {g.root.name} ({g.root.pid}){g.root.path !== null ? ` ${g.root.path}` : ''}</div>
+                    <div className="session-line muted small">Covers commands started from that session only. Other terminal tabs and detached processes are asked again.</div>
+                  </details>
+                )}
               </div>
               <Button type="button" variant="destructive-outline" disabled={busy}
                 aria-label={`Revoke ${g.kind} approval for ${g.project.name} [${g.env}]`}

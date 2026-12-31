@@ -1,12 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { createPrivateKey, createPublicKey, diffieHellman } from 'node:crypto'
-import { createCipheriv, createHash } from 'node:crypto'
+import { createCipheriv, createPrivateKey, createPublicKey, diffieHellman } from 'node:crypto'
 import {
-  ENTRY_AAD_PREFIX, FORMAT_VERSION, IDENTITY_AAD, IDENTITY_AAD_V2, KEY_BYTES, NONCE_BYTES, PROTECTOR_PASSPHRASE_AAD,
+  ENTRY_AAD_PREFIX, IDENTITY_AAD_V2, KEY_BYTES, NONCE_BYTES, PROTECTOR_PASSPHRASE_AAD,
   SALT_BYTES, SCRYPT_DEFAULTS, SCRYPT_TEST,
-  aadFor, canonicalJson, computeMac, constantTimeEqual, createPassphraseProtector, decodeBase64, decryptValue,
-  decryptWithAad, deriveSubkeys, encryptValue, encryptWithAad, entryAad, generateIdentity, generateVaultKey,
-  isValidScryptParams, plaintextLength, randomId, sha256Hex, unwrapWithPassphrase, verifyMac, zero,
+  canonicalJson, computeMac, constantTimeEqual, createPassphraseProtector, decodeBase64,
+  decryptWithAad, deriveSubkeys, encryptWithAad, entryAad, generateIdentity, generateVaultKey,
+  isValidScryptParams, plaintextLength, randomId, unwrapWithPassphrase, verifyMac, zero,
 } from '../src/crypto/index.js'
 import { DEFAULT_SETTINGS, SecretsError } from '../src/types.js'
 import type { PassphraseProtector, SecureEnclaveProtector, VaultFile } from '../src/types.js'
@@ -109,8 +108,9 @@ describe('keys and subkeys', () => {
     expect(k.equals(Buffer.alloc(32))).toBe(true)
     expect(before.enc.equals(copy)).toBe(true)
     const pt = Buffer.from('hello')
-    const ev = encryptValue(before.enc, pt, { secretId: 's', env: 'dev' }, NOW)
-    expect(decryptValue(before.enc, ev, { secretId: 's', env: 'dev' }).toString()).toBe('hello')
+    const aad = entryAad({ projectId: 'p', env: 'dev', entryId: 's' })
+    const ev = encryptWithAad(before.enc, pt, aad, NOW)
+    expect(decryptWithAad(before.enc, ev, aad).toString()).toBe('hello')
   })
 
   it('deriveSubkeys rejects a key of the wrong length', () => {
@@ -118,83 +118,49 @@ describe('keys and subkeys', () => {
   })
 })
 
-describe('encryptValue / decryptValue (format 1: the migration reads 0.3 values with them)', () => {
+describe('format 2: entryAad, encryptWithAad / decryptWithAad, plaintextLength', () => {
   const enc = deriveSubkeys(Buffer.alloc(32, 9), 'vault').enc
-  const aad = { secretId: 'secret-1', env: 'dev' }
+  const ids = { projectId: '0b7e5a1c-2c3d-4e5f-8a9b-0c1d2e3f4a5b', env: 'staging', entryId: '91d2b3c4-5e6f-4a7b-8c9d-0e1f2a3b4c5d' }
+
+  const aad = entryAad(ids)
 
   it('round-trips text, binary and empty plaintexts and stamps updated_at from now', () => {
     for (const pt of [Buffer.from('postgres://u:p@h/db'), Buffer.from([0, 255, 1, 254, 0]), Buffer.alloc(0), Buffer.alloc(70000, 0xab)]) {
-      const ev = encryptValue(enc, pt, aad, NOW)
+      const ev = encryptWithAad(enc, pt, aad, NOW)
       expect(ev.updated_at).toBe('2026-01-02T03:04:05.678Z')
       expect(Buffer.from(ev.nonce, 'base64').length).toBe(NONCE_BYTES)
       expect(Buffer.from(ev.ct, 'base64').length).toBe(pt.length + 16)
-      const out = decryptValue(enc, ev, aad)
+      const out = decryptWithAad(enc, ev, aad)
       expect(out.equals(pt)).toBe(true)
       expect(out).not.toBe(pt)
     }
   })
 
-  it('uses a fresh nonce on every call', () => {
-    const pt = Buffer.from('same')
-    const a = encryptValue(enc, pt, aad, NOW)
-    const b = encryptValue(enc, pt, aad, NOW)
-    expect(a.nonce).not.toBe(b.nonce)
-    expect(a.ct).not.toBe(b.ct)
-  })
-
-  it('aad binds secret id, environment and format version', () => {
-    expect(aadFor({ secretId: 'abc', env: 'dev' }).toString('utf8')).toBe(`abc\0dev\0v${FORMAT_VERSION}`)
-    expect(aadFor(IDENTITY_AAD).toString('utf8')).toBe('__identity__\0\0v1')
-  })
-
-  it('relabelling a ciphertext to another environment fails with tampered', () => {
-    const ev = encryptValue(enc, Buffer.from('prod-value'), { secretId: 's', env: 'prod' }, NOW)
-    expectSecretsError(() => decryptValue(enc, ev, { secretId: 's', env: 'staging' }), 'tampered')
-    expectSecretsError(() => decryptValue(enc, ev, { secretId: 's', env: 'all' }), 'tampered')
-    expect(decryptValue(enc, ev, { secretId: 's', env: 'prod' }).toString()).toBe('prod-value')
-  })
-
-  it('relabelling a ciphertext to another secret id fails with tampered', () => {
-    const ev = encryptValue(enc, Buffer.from('v'), { secretId: 'id-1', env: 'dev' }, NOW)
-    expectSecretsError(() => decryptValue(enc, ev, { secretId: 'id-2', env: 'dev' }), 'tampered')
-  })
-
-  it('a different key fails with tampered', () => {
-    const ev = encryptValue(enc, Buffer.from('v'), aad, NOW)
-    const other = deriveSubkeys(Buffer.alloc(32, 10), 'vault').enc
-    expectSecretsError(() => decryptValue(other, ev, aad), 'tampered')
-  })
-
   it('flipping any byte of the ciphertext, tag or nonce fails with tampered', () => {
-    const ev = encryptValue(enc, Buffer.from('twelve bytes'), aad, NOW)
-    expectSecretsError(() => decryptValue(enc, { ...ev, ct: flipByte(ev.ct, 0) }, aad), 'tampered')
-    expectSecretsError(() => decryptValue(enc, { ...ev, ct: flipByte(ev.ct, 5) }, aad), 'tampered')
-    expectSecretsError(() => decryptValue(enc, { ...ev, ct: flipByte(ev.ct, -1) }, aad), 'tampered')
-    expectSecretsError(() => decryptValue(enc, { ...ev, nonce: flipByte(ev.nonce, 3) }, aad), 'tampered')
+    const ev = encryptWithAad(enc, Buffer.from('twelve bytes'), aad, NOW)
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, ct: flipByte(ev.ct, 0) }, aad), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, ct: flipByte(ev.ct, 5) }, aad), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, ct: flipByte(ev.ct, -1) }, aad), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, nonce: flipByte(ev.nonce, 3) }, aad), 'tampered')
   })
 
   it('rejects malformed fields before touching the cipher', () => {
-    const ev = encryptValue(enc, Buffer.from('x'), aad, NOW)
-    expectSecretsError(() => decryptValue(enc, { ...ev, nonce: Buffer.alloc(11).toString('base64') }, aad), 'tampered')
-    expectSecretsError(() => decryptValue(enc, { ...ev, nonce: Buffer.alloc(13).toString('base64') }, aad), 'tampered')
-    expectSecretsError(() => decryptValue(enc, { ...ev, ct: Buffer.alloc(15).toString('base64') }, aad), 'tampered')
-    expectSecretsError(() => decryptValue(enc, { ...ev, ct: '' }, aad), 'tampered')
-    expectSecretsError(() => decryptValue(enc, { ...ev, ct: 'not base64!!' }, aad), 'tampered')
-    expectSecretsError(() => decryptValue(enc, { ...ev, nonce: 'AAAA AAAAAAAAAAA=' }, aad), 'tampered')
-    expectSecretsError(() => decryptValue(enc, { ...ev, ct: 123 as unknown as string }, aad), 'tampered')
+    const ev = encryptWithAad(enc, Buffer.from('x'), aad, NOW)
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, nonce: Buffer.alloc(11).toString('base64') }, aad), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, nonce: Buffer.alloc(13).toString('base64') }, aad), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, ct: Buffer.alloc(15).toString('base64') }, aad), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, ct: '' }, aad), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, ct: 'not base64!!' }, aad), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, nonce: 'AAAA AAAAAAAAAAA=' }, aad), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, ct: 123 as unknown as string }, aad), 'tampered')
   })
 
   it('a 16-byte ciphertext (empty plaintext) is the smallest accepted and still authenticated', () => {
-    const ev = encryptValue(enc, Buffer.alloc(0), aad, NOW)
+    const ev = encryptWithAad(enc, Buffer.alloc(0), aad, NOW)
     expect(Buffer.from(ev.ct, 'base64').length).toBe(16)
-    expect(decryptValue(enc, ev, aad).length).toBe(0)
-    expectSecretsError(() => decryptValue(enc, { ...ev, ct: flipByte(ev.ct, 2) }, aad), 'tampered')
+    expect(decryptWithAad(enc, ev, aad).length).toBe(0)
+    expectSecretsError(() => decryptWithAad(enc, { ...ev, ct: flipByte(ev.ct, 2) }, aad), 'tampered')
   })
-})
-
-describe('format 2: entryAad, encryptWithAad / decryptWithAad, plaintextLength, sha256Hex', () => {
-  const enc = deriveSubkeys(Buffer.alloc(32, 9), 'vault').enc
-  const ids = { projectId: '0b7e5a1c-2c3d-4e5f-8a9b-0c1d2e3f4a5b', env: 'staging', entryId: '91d2b3c4-5e6f-4a7b-8c9d-0e1f2a3b4c5d' }
 
   it('the constants match ARCHITECTURE §3 byte for byte', () => {
     expect(ENTRY_AAD_PREFIX).toBe('locket/entry/v2')
@@ -231,7 +197,7 @@ describe('format 2: entryAad, encryptWithAad / decryptWithAad, plaintextLength, 
       const err = expectSecretsError(() => decryptWithAad(enc, v, entryAad(other)), 'tampered')
       expect(err.message).toBe('vault integrity check failed: a value failed to authenticate')
     }
-    expectSecretsError(() => decryptWithAad(enc, v, Buffer.from(aadFor({ secretId: ids.entryId, env: 'staging' }))), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, v, Buffer.from(`${ids.entryId}\0staging\0v1`)), 'tampered')
     expectSecretsError(() => decryptWithAad(deriveSubkeys(Buffer.alloc(32, 10), 'vault').enc, v, entryAad(ids)), 'tampered')
     expectSecretsError(() => decryptWithAad(enc, { ...v, ct: flipByte(v.ct, 0) }, entryAad(ids)), 'tampered')
     expectSecretsError(() => decryptWithAad(enc, { ...v, nonce: Buffer.alloc(11).toString('base64') }, entryAad(ids)), 'tampered')
@@ -241,7 +207,7 @@ describe('format 2: entryAad, encryptWithAad / decryptWithAad, plaintextLength, 
   it('the identity key under IDENTITY_AAD_V2 does not open with the format-1 identity AAD', () => {
     const v = encryptWithAad(enc, Buffer.alloc(32, 1), Buffer.from(IDENTITY_AAD_V2), NOW)
     expect(decryptWithAad(enc, v, Buffer.from(IDENTITY_AAD_V2)).equals(Buffer.alloc(32, 1))).toBe(true)
-    expectSecretsError(() => decryptValue(enc, v, IDENTITY_AAD), 'tampered')
+    expectSecretsError(() => decryptWithAad(enc, v, Buffer.from('__identity__\0\0v1')), 'tampered')
   })
 
   it('plaintextLength is the decoded ct length minus the 16-byte tag, without the key; null when malformed', () => {
@@ -253,12 +219,6 @@ describe('format 2: entryAad, encryptWithAad / decryptWithAad, plaintextLength, 
     expect(plaintextLength({ ...v, ct: 'not base64!' })).toBeNull()
     expect(plaintextLength({ ...v, nonce: Buffer.alloc(13).toString('base64') })).toBeNull()
     expect(plaintextLength(null as unknown as typeof v)).toBeNull()
-  })
-
-  it('sha256Hex hashes strings as UTF-8 and buffers as bytes', () => {
-    expect(sha256Hex('')).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
-    expect(sha256Hex('locket_é')).toBe(createHash('sha256').update(Buffer.from('locket_é', 'utf8')).digest('hex'))
-    expect(sha256Hex(Buffer.from([0, 1, 2]))).toBe(createHash('sha256').update(Buffer.from([0, 1, 2])).digest('hex'))
   })
 })
 

@@ -93,13 +93,12 @@ export function register(program: Command, deps: CliDeps): void {
         ...(only !== undefined ? { only } : {}),
         ...(strict ? { strict: true } : {}),
       }
-      const res = deps.expect(await deps.send(ctx.client, req, { quiet }), 'run')
-      const injected: InjectedValue[] = res.values.map(v => ({ name: v.name, kind: v.kind, value: Buffer.from(v.value, 'base64') }))
+      const res = deps.expect(await deps.send(ctx.client, req), 'run')
+      const injected: InjectedValue[] = res.values.map(v => ({ name: v.name, value: Buffer.from(v.value, 'base64') }))
       const code = await deps.runWithSecrets(command, injected, {
         project: res.project,
         env: res.env,
         environment: res.environment,
-        cwd: ctx.caller.cwd,
         quiet,
         missing: res.missing,
         mask: opts.mask,

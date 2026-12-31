@@ -2,10 +2,11 @@
  * The app's entry (docs/electron-app.md §7.2 Startup, §7.3 main.ts; 0.4 main.swift). The order is the rule:
  *
  * 1. The argv check (args.ts) before anything else: a refusal logs the flag name and exits 64, before any window.
- * 2. The home (home.ts): absolute, 0700, real, ours; in dev and test builds never the default home, whatever spelling
- *    reached it (exit 64, checked again on the real path before anything else uses it); its socket paths fit
- *    sun_path. Then userData = `<home>/app` (0700), set before anything touches userData, and no saved window state is
- *    ever restored.
+ * 2. The home (home.ts): --home, else the account's default home from the user database (never $HOME); absolute,
+ *    0700, real, ours; in dev and test builds never the default home, whatever spelling reached it (exit 64, checked
+ *    again on the real path before anything else uses it); its socket paths fit sun_path. Then userData =
+ *    `<home>/app` (0700), set before anything touches userData, and no saved window state is ever restored. A home
+ *    other than the account's default one is named in the window title, the page and the sheets (home.ts shownVault).
  * 3. Electron's single instance lock (in userData, so one instance per home): a second instance quits at once and the
  *    first brings its window forward (second-instance).
  * 4. No host name resolution (hardening.ts HOST_RESOLVER_RULES, every build), locket:// registered as privileged
@@ -36,9 +37,9 @@ import { parseDevArgs, parseReleaseArgs, parseTestArgs } from './args.js'
 import { Bridge } from './bridge.js'
 import { windowEnvironmentRefusals } from './environment.js'
 import { HOST_RESOLVER, HOST_RESOLVER_RULES, prepareSession, proxyConfig, WEBRTC_POLICY } from './hardening.js'
-import { defaultHome, HomeError, isDefaultHome, isUpdateHome, prepareAppData, prepareHome, socketPathFits } from './home.js'
-import { devControls, startHost } from './host.js'
-import type { DevControls, HostServer } from './host.js'
+import { accountDefaultHome, HomeError, isDefaultHome, isUpdateHome, prepareAppData, prepareHome, shownVault, socketPathFits } from './home.js'
+import { startHost } from './host.js'
+import type { HostServer } from './host.js'
 import { createLogger } from './log.js'
 import { installMenu, showUpdateCheckResult } from './menu.js'
 import { otherInstancesRunning } from './other-instances.js'
@@ -86,7 +87,7 @@ function start(): void {
   let home: string
   let userData: string
   try {
-    home = prepareHome(rawHome ?? defaultHome())
+    home = prepareHome(rawHome ?? accountDefaultHome())
   } catch (e) {
     exitNow(EXIT_FAIL, 'error', { message: e instanceof HomeError ? e.message : 'home: cannot prepare' })
   }
@@ -128,6 +129,7 @@ function start(): void {
 
   const build = __LOCKET_BUILD__
   const isDefault = isDefaultHome(home)
+  const vault = shownVault(home)
   let stopping: (() => Promise<void>) | null = null
   const quitAfterCleanup = attachQuitHandlers(app, () => stopping?.() ?? Promise.resolve())
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, () => app.quit())
@@ -143,7 +145,7 @@ function start(): void {
     await prepareSession(session.fromPartition(MAIN_PARTITION), { build, devOrigin: devUrl?.origin ?? null, webRoot, log, label: 'main' })
 
     const activation = loadActivation(addonPath(build, { resourcesPath: process.resourcesPath, appPath, arch: process.arch }), log)
-    const main = new MainWindow({ appPath, build, offscreen, devUrl, log, activation })
+    const main = new MainWindow({ appPath, build, offscreen, devUrl, vault, log, activation })
     mainWindow = main
     if (testHooks !== null) {
       testHooks.mainWindow = main.win
@@ -152,13 +154,13 @@ function start(): void {
       testHooks.runPanel = model => presentConsentPanel(runPanel, model, true)
     }
 
-    const sheets = new Sheets({ main, appPath, build, offscreen, log, testHooks })
+    const sheets = new Sheets({ main, appPath, build, offscreen, vault, log, testHooks })
     sheets.attach(ipcMain)
     if (testHooks !== null) testHooks.presenter = sheets
     const state = openWindowState(paths.windowState, build, log)
     const agent = createAgentLink({ paths, build, log, state, execPath: fs.realpathSync(process.execPath) })
     const bridge = new Bridge({
-      paths, build, devOrigin: devUrl?.origin ?? null, presenter: sheets, approvalUi: main.approvalUi, agent, state, log,
+      paths, build, devOrigin: devUrl?.origin ?? null, vault, presenter: sheets, approvalUi: main.approvalUi, agent, state, log,
       writeText: __LOCKET_BUILD__ === 'test' && testHooks !== null ? text => { testHooks.clipboard.push(text) } : text => clipboard.writeText(text),
       onAuthenticate: () => main.bringForward('authenticate', true),
       isWindowFocused: () => app.isActive() && !main.win.isDestroyed() && main.win.isFocused(),
@@ -180,13 +182,9 @@ function start(): void {
     }
     main.win.once('closed', () => sheets.closeAll())
 
-    let dev: DevControls | null = null
-    if (__LOCKET_BUILD__ !== 'release' && devUrl !== null) {
-      dev = devControls({ url: devUrl.url, quit: () => app.quit(), reload: () => { if (!main.win.isDestroyed()) main.load() } })
-    }
     try {
       host = await startHost({
-        paths, bridge, state, log, dev, isDefaultHome: isDefault,
+        paths, bridge, state, log, isDefaultHome: isDefault,
         bringForward: activate => main.bringForward('show', activate),
       })
     } catch (e) {

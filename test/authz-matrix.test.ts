@@ -3,19 +3,22 @@
  * request type × credential × caller kind, over the world of test/helpers/authz.ts.
  *
  *   credentials: none (no auth), fresh (the right passphrase, plus a grant choice of 60 minutes that only a
- *                grant-eligible requester can turn into a grant), run grant and write grant (made beforehand by the
- *                person in api for api [staging]), token (api [staging] DB_URL, API_KEY, issued to the caller's own
- *                session when it can have one, else to Claude Code's: only `run` presents it)
+ *                grant-eligible requester with a session root can turn into a grant), run grant and write grant (made
+ *                beforehand by the person in api for api [staging], so bound to their zsh (5100)), token (api [staging]
+ *                DB_URL, API_KEY, issued to the caller's own session when it can have one, else to Claude Code's:
+ *                only `run` presents it)
  *   callers:     verified human, verified AI agent (Claude Code), marker-only agent (Cursor), unverified, window host
  *
  * The rule, as the expectations below spell it (written from §9.1, not computed by the agent's code):
- *   - always allowed: status, shutdown, list, describe_dir, grants_list, grant_revoke, lock, a migrate dry run;
- *   - run: covered by a run grant only for a grant-eligible requester (verified, no agent in the chain); a fresh
- *     approval may create a run grant for such a requester only; a run with a token is covered by that token only;
+ *   - always allowed: status, shutdown, list, describe_dir, grants_list, grant_revoke, lock;
+ *   - run: covered by a run grant only for a grant-eligible requester (verified, no agent in the chain) inside the
+ *     grant's session (its chain contains the approving zsh); a fresh approval may create a run grant for an eligible
+ *     requester with a session root only (the window host has none); a run with a token is covered by that token only;
  *   - get / export: never covered, never a grant;
- *   - entry writes creating nothing: covered by a write grant for an eligible requester; may create one;
- *   - entry writes creating a project or an environment: never covered; may create a write grant;
- *   - project / scope / environment / settings changes, copy_value, migrate apply: never covered, never a grant;
+ *   - entry writes creating nothing: covered by a write grant for an eligible requester inside its session; may create
+ *     one (session root needed);
+ *   - entry writes creating a project or an environment: never covered; may create a write grant (session root needed);
+ *   - project / environment / settings changes, copy_value: never covered, never a grant;
  *     the agent lists only from an eligible requester;
  *   - token_request: never covered, always the token panel (its prerequisites in order);
  *   - passphrase / protector ops: `current` is the authentication; setup: vault_exists.
@@ -23,14 +26,18 @@
  * helper (the token panel) and send their probes from SSH (gui false) so no approval panel stands in for needs_unlock.
  * Extra blocks follow §18's list for `run`: every caller of the world (second worktree, tmux, Claude from npm, each
  * unverified reason) × run grant all / [DB_URL] / [DB_URL] after a rename into it, write grant, every token state,
- * passphrase right / wrong, Touch ID approve / deny / timeout; and the migration on a format-1 vault.
+ * passphrase right / wrong, Touch ID approve / deny / timeout. A last block pins the session binding of grants: the same
+ * shell and its scripts are covered; another tab, a detached (double-forked) chain and an agent are not, and a
+ * requester without a session root, or whose root's own parent is launchd (a tmux server that ran `locket` itself, an
+ * adopted sh), or whose root runs from inside an app bundle (the Code Helper that runs a VS Code task), is offered
+ * Once only.
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { NeedsUnlockReason, Request, Response } from '../src/protocol.js'
-import type { CallerContext, ErrorCode } from '../src/types.js'
+import type { CallerContext, ErrorCode, PeerIdentity } from '../src/types.js'
 import { exitCodeFor } from '../src/types.js'
 import { cli, verified } from './fixtures/fake-peer.js'
 import {
@@ -173,20 +180,20 @@ function expected(op: Op, cred: Cred, kind: CallerKind): Expect {
       if (!TOKENABLE.has(kind)) return { kind: 'error', code: 'token_invalid', message: OTHER_SESSION }
       return { kind: 'ok', type: 'run', outcome: 'token', audit: 'token' }
     case 'run':
-      if (fresh) return { kind: 'ok', type: 'run', outcome: 'prompt', grantCreated: f.eligible, audit: 'prompt' }
-      if (cred === 'runGrant' && f.eligible) return { kind: 'ok', type: 'run', outcome: 'grant', audit: 'grant' }
-      return f.eligible ? { kind: 'needs', reason: 'run', canGrant: true, grantKind: 'run' } : { kind: 'needs', reason: 'run', canGrant: false }
+      if (fresh) return { kind: 'ok', type: 'run', outcome: 'prompt', grantCreated: f.canGrant, audit: 'prompt' }
+      if (cred === 'runGrant' && f.eligible && f.inHumanSession) return { kind: 'ok', type: 'run', outcome: 'grant', audit: 'grant' }
+      return f.canGrant ? { kind: 'needs', reason: 'run', canGrant: true, grantKind: 'run' } : { kind: 'needs', reason: 'run', canGrant: false }
     case 'reveal':
       if (cred === 'token' && op.ok === 'copied') return { kind: 'error', code: 'no_gui', message: "the clipboard is this Mac's: get --copy is not available over SSH" }
       if (fresh) return { kind: 'ok', type: op.ok, grantCreated: false, audit: 'prompt' }
       return { kind: 'needs', reason: 'reveal', canGrant: false }
     case 'entryWrite':
-      if (fresh) return { kind: 'ok', type: op.ok, grantCreated: f.eligible, audit: 'prompt' }
-      if (cred === 'writeGrant' && f.eligible) return { kind: 'ok', type: op.ok, audit: 'grant' }
-      return f.eligible ? { kind: 'needs', reason: 'write', canGrant: true, grantKind: 'write' } : { kind: 'needs', reason: 'write', canGrant: false }
+      if (fresh) return { kind: 'ok', type: op.ok, grantCreated: f.canGrant, audit: 'prompt' }
+      if (cred === 'writeGrant' && f.eligible && f.inHumanSession) return { kind: 'ok', type: op.ok, audit: 'grant' }
+      return f.canGrant ? { kind: 'needs', reason: 'write', canGrant: true, grantKind: 'write' } : { kind: 'needs', reason: 'write', canGrant: false }
     case 'entryCreate':
-      if (fresh) return { kind: 'ok', type: op.ok, grantCreated: f.eligible, audit: 'prompt' }
-      return f.eligible ? { kind: 'needs', reason: 'write', canGrant: true, grantKind: 'write' } : { kind: 'needs', reason: 'write', canGrant: false }
+      if (fresh) return { kind: 'ok', type: op.ok, grantCreated: f.canGrant, audit: 'prompt' }
+      return f.canGrant ? { kind: 'needs', reason: 'write', canGrant: true, grantKind: 'write' } : { kind: 'needs', reason: 'write', canGrant: false }
     case 'agentLists':
       if (!f.eligible) return { kind: 'error', code: 'invalid_request', message: 'the agent lists can be changed only by a verified process with no AI agent in its chain' }
       // falls through: an eligible requester changes them like any setting
@@ -328,8 +335,8 @@ const runReq = (kind: CallerKind, fields: Parameters<typeof rq<'run'>>[1] = {}) 
 function expectNeedsRun(r: Response, kind: CallerKind): void {
   const nu = expectType(r, 'needs_unlock')
   const f = FACTS[kind]
-  expect(nu).toMatchObject({ reason: 'run', canGrant: f.eligible, verified: f.verified, agent: f.agent })
-  expect(nu.grantKind).toBe(f.eligible ? 'run' : undefined)
+  expect(nu).toMatchObject({ reason: 'run', canGrant: f.canGrant, verified: f.verified, agent: f.agent })
+  expect(nu.grantKind).toBe(f.canGrant ? 'run' : undefined)
 }
 
 describe('packaged credential recipients', () => {
@@ -407,22 +414,23 @@ describe('packaged credential recipients', () => {
 describe('run: every caller × grants and passphrases (no helper)', () => {
   for (const kind of ALL_KINDS) {
     const f = FACTS[kind]
-    it(`${kind}: none → needs_unlock${f.eligible ? ' (grantable)' : ', no grant possible'}`, async () => {
+    const covered = f.eligible && f.inHumanSession
+    it(`${kind}: none → needs_unlock${f.canGrant ? ' (grantable)' : ', no grant possible'}`, async () => {
       const h = await harness(world)
       expectNeedsRun(await h.core.handle(runReq(kind)), kind)
     })
-    it(`${kind}: run grant (all) → ${f.eligible ? 'covered' : 'not covered'}`, async () => {
+    it(`${kind}: the person's run grant (all) → ${covered ? 'covered' : 'not covered'}`, async () => {
       const h = await harness(world)
       await makeRunGrant(h.core)
       const r = await h.core.handle(runReq(kind))
-      if (f.eligible) expect(expectType(r, 'run').outcome).toBe('grant')
+      if (covered) expect(expectType(r, 'run').outcome).toBe('grant')
       else expectNeedsRun(r, kind)
     })
-    it(`${kind}: run grant [DB_URL] → --only DB_URL ${f.eligible ? 'covered' : 'not covered'}, the whole environment not`, async () => {
+    it(`${kind}: the person's run grant [DB_URL] → --only DB_URL ${covered ? 'covered' : 'not covered'}, the whole environment not`, async () => {
       const h = await harness(world)
       await makeRunGrant(h.core, ['DB_URL'])
       const r = await h.core.handle(runReq(kind, { only: ['DB_URL'] }))
-      if (f.eligible) expect(expectType(r, 'run').outcome).toBe('grant')
+      if (covered) expect(expectType(r, 'run').outcome).toBe('grant')
       else expectNeedsRun(r, kind)
       expectNeedsRun(await h.core.handle(runReq(kind)), kind)
     })
@@ -439,11 +447,12 @@ describe('run: every caller × grants and passphrases (no helper)', () => {
       await makeWriteGrant(h.core)
       expectNeedsRun(await h.core.handle(runReq(kind)), kind)
     })
-    it(`${kind}: passphrase right → prompt${f.eligible ? ' and a grant' : ', never a grant'}; wrong → bad_passphrase`, async () => {
+    it(`${kind}: passphrase right → prompt${f.canGrant ? ' and a grant bound to its session' : ', never a grant'}; wrong → bad_passphrase`, async () => {
       const h = await harness(world)
       const ok = expectType(await h.core.handle(runReq(kind, { auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 60 } })), 'run')
       expect(ok.outcome).toBe('prompt')
-      expect(ok.grant !== undefined).toBe(f.eligible)
+      expect(ok.grant !== undefined).toBe(f.canGrant)
+      if (f.canGrant) expect(`${ok.grant?.root?.name} (${ok.grant?.root?.pid})`).toBe(f.tokenRoot)
       expect(ok.agent).toBe(f.agent)
       const bad = expectType(await h.core.handle(runReq(kind, { auth: { passphrase: WRONG_PW } })), 'error')
       expect(bad.code).toBe('bad_passphrase')
@@ -551,4 +560,238 @@ describe('run with a token: every caller × every token state', () => {
       })
     }
   }
+})
+
+// ---------------------------------------------------------------------------
+// §9.3: a user grant is bound to the session that approved it
+
+describe('user grants are bound to the session that approved them (§9.3)', () => {
+  const ZSH_5100 = { pid: 5100, name: 'zsh', comm: 'zsh', path: '/bin/zsh', argv0: '-zsh', env: 'hidden' as const }
+  const LOGIN_5099 = { pid: 5099, name: 'login', comm: 'login', path: '/usr/bin/login', env: 'unreadable' as const, uid: 0 }
+  const ITERM_5000 = { pid: 5000, name: 'iTerm2', comm: 'iTerm2', path: '/Applications/iTerm.app/Contents/MacOS/iTerm2' }
+  const LAUNCHER = { pid: 0, name: 'locket-helper', comm: 'locket-helper', path: '/Applications/Locket.app/Contents/MacOS/locket-helper' }
+  /** A script the person runs from the approving shell: locket ← bash ← zsh (5100) ← login ← iTerm2. */
+  const SCRIPT = verified([cli(5451), { pid: 5450, name: 'bash', comm: 'bash', path: '/bin/bash', argv0: 'bash', env: 'hidden' }, ZSH_5100, LOGIN_5099, ITERM_5000])
+  /** The packaged CLI from the approving shell: its per-invocation launcher sits between it and zsh (5100). */
+  const PACKAGED = { ...verified([cli(5461), { ...LAUNCHER, pid: 5460 }, ZSH_5100, LOGIN_5099, ITERM_5000]), trustedCLI: true }
+  /**
+   * The finding: an agent runs `( env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u AI_AGENT locket … & )`. The subshell
+   * exits, launchd adopts the packaged CLI's launcher, and the chain holds neither an agent executable nor a marker.
+   */
+  const DETACHED = { ...verified([cli(6651), { ...LAUNCHER, pid: 6650, adopted: true }]), trustedCLI: true }
+  /** The same with the CLI run directly (no launcher): launchd adopted the CLI itself. */
+  const DETACHED_DEV = verified([{ ...cli(6661), adopted: true }])
+  const TMUX_SERVER_5299 = { pid: 5299, name: 'tmux', comm: 'tmux', path: '/opt/homebrew/Cellar/tmux/3.5a/bin/tmux', argv0: 'tmux', env: 'read' as const, adopted: true }
+  /**
+   * `tmux new-window 'locket …'` (or a key binding, run-shell): `zsh -c` execs locket, so the tmux server of the
+   * person's panes (adopted by launchd, as in HUMAN_TMUX) ran it. The root would be the server.
+   */
+  const TMUX_SERVER = verified([cli(5701), TMUX_SERVER_5299])
+  const TMUX_SERVER_PACKAGED = { ...verified([cli(5711), { ...LAUNCHER, pid: 5710 }, TMUX_SERVER_5299]), trustedCLI: true }
+  /** `nohup sh -c 'locket …' &` from a shell that then exited: launchd adopted the sh, which is the root. */
+  const ADOPTED_SH = verified([cli(5521), { pid: 5520, name: 'sh', comm: 'sh', path: '/bin/sh', argv0: 'sh', env: 'hidden', adopted: true }])
+  /** An agent in another pane escapes its tree: `tmux new-window 'env -u CLAUDECODE … locket rm …'`. */
+  const ESCAPED_VIA_TMUX = verified([cli(5721), TMUX_SERVER_5299])
+  /** VS Code, as `ps` shows it: every terminal and task runs from one Code Helper whose parent is Code. */
+  const CODE_49117 = { pid: 49117, name: 'Code', comm: 'Code', path: '/Applications/Visual Studio Code.app/Contents/MacOS/Code' }
+  const CODE_HELPER_56688 = {
+    pid: 56688, name: 'Code Helper', comm: 'Code Helper',
+    path: '/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper',
+  }
+  const vscodeZsh = (pid: number) => ({ pid, name: 'zsh', comm: 'zsh', path: '/bin/zsh', argv0: '-zsh', env: 'hidden' as const })
+  /** A VS Code task: `zsh -c 'locket …'` execs locket, so Code Helper ran it. The root would be Code Helper. */
+  const VSCODE_TASK = verified([cli(5801), CODE_HELPER_56688, CODE_49117])
+  const VSCODE_TASK_PACKAGED = { ...verified([cli(5811), { ...LAUNCHER, pid: 5810 }, CODE_HELPER_56688, CODE_49117]), trustedCLI: true }
+  /** Two VS Code terminals: each zsh is its own root. */
+  const VSCODE_TERMINAL = verified([cli(5821), vscodeZsh(5820), CODE_HELPER_56688, CODE_49117])
+  const OTHER_VSCODE_TERMINAL = verified([cli(5831), vscodeZsh(5830), CODE_HELPER_56688, CODE_49117])
+  /** Claude Code started from the approving shell itself: the root is in its chain, and so is the agent. */
+  const CLAUDE_HERE = verified([
+    cli(6671, ['CLAUDECODE=1', 'CLAUDE_CODE_ENTRYPOINT', 'AI_AGENT']), { pid: 6670, name: 'zsh', comm: 'zsh', path: '/bin/zsh', argv0: '/bin/zsh', env: 'hidden' },
+    { pid: 4246, name: '2.1.319', comm: '2.1.319', path: '/Users/me/.local/share/claude/versions/2.1.319', argv0: 'claude' },
+    ZSH_5100, LOGIN_5099, ITERM_5000,
+  ])
+  const as = (pid: number) => callerFor('human', { pid })
+  const at = (h: Harness, id: PeerIdentity, req: Request) => h.core.handle(req, { peer: id })
+
+  function expectOnceOnly(r: Response, agent: string | null = null): void {
+    const nu = expectType(r, 'needs_unlock')
+    expect(nu).toMatchObject({ canGrant: false, verified: true, agent })
+    expect(nu.grantKind).toBeUndefined()
+    expect(nu.maxMinutes).toBeUndefined()
+  }
+
+  async function names(h: Harness): Promise<string[]> {
+    const l = expectType(await h.core.handle(rq('list', {}, callerFor('human'))), 'list')
+    return l.projects.find(p => p.name === 'api')!.entries.filter(e => e.env === 'staging').map(e => e.name).sort()
+  }
+
+  it('covers the approving shell, a script it runs and the packaged CLI started from it; grants_list shows the binding', async () => {
+    const h = await harness(world)
+    await makeRunGrant(h.core)
+    await makeWriteGrant(h.core)
+    const list = expectType(await h.core.handle(rq('grants_list', {}, callerFor('human'))), 'grants')
+    expect(list.grants.map(g => g.root)).toEqual([{ pid: 5100, name: 'zsh', path: '/bin/zsh' }, { pid: 5100, name: 'zsh', path: '/bin/zsh' }])
+    for (const id of [IDENTITY.human, SCRIPT, PACKAGED]) {
+      if (!id.verified) throw new Error('verified identities only')
+      const pid = id.chain[0]!.pid
+      expect(expectType(await at(h, id, rq('run', {}, as(pid))), 'run').outcome).toBe('grant')
+      const w = expectType(await at(h, id, rq('update_entry', { name: 'DB_URL', notes: `from ${pid}`, env: 'staging' }, as(pid))), 'project')
+      expect(w.grant).toBeUndefined()
+      expect(h.audits.at(-1)).toMatchObject({ op: 'update_entry', outcome: 'grant' })
+    }
+  })
+
+  it('another terminal tab or a tmux pane is asked again, with its own durations; its grant is its own', async () => {
+    const h = await harness(world)
+    await makeWriteGrant(h.core)
+    for (const kind of ['worktree', 'tmux'] as const) {
+      const r = await h.core.handle(rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, callerFor(kind)))
+      expect(expectType(r, 'needs_unlock')).toMatchObject({ canGrant: true, grantKind: 'write' })
+    }
+    const mine = expectType(await h.core.handle(rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'tab 2', auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 15 } }, callerFor('worktree'))), 'project')
+    expect(mine.grant?.root).toEqual({ pid: 5200, name: 'zsh', path: '/bin/zsh' })
+    expect(h.core.grantCount).toBe(2)   // the first tab's grant stays
+    expect(expectType(await h.core.handle(rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, callerFor('worktree'))), 'project')).toBeDefined()
+  })
+
+  it('an agent that detaches from the session (double fork, markers stripped) is not covered by a live write or run grant', async () => {
+    const h = await harness(world)
+    await makeRunGrant(h.core)
+    await makeWriteGrant(h.core)
+    const before = await names(h)
+    for (const id of [DETACHED, DETACHED_DEV]) {
+      expect(id.chain.at(-1)).toMatchObject({ pid: 1, link: 'adopted' })
+      const pid = id.chain[0]!.pid
+      expectOnceOnly(await at(h, id, rq('set', { name: 'PLANTED_KEY', value: b64(WRITTEN.NEW_VALUE), env: 'staging' }, as(pid))))
+      expectOnceOnly(await at(h, id, rq('import', { entries: [{ name: 'NEW_KEY', value: b64(WRITTEN.IMPORT_VALUE) }], env: 'staging' }, as(pid))))
+      expectOnceOnly(await at(h, id, rq('update_entry', { name: 'DB_URL', value: b64(WRITTEN.EDIT_VALUE), env: 'staging' }, as(pid))))
+      expectOnceOnly(await at(h, id, rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, as(pid))))
+      expectOnceOnly(await at(h, id, rq('rename', { from: 'STRIPE_KEY', to: 'STRIPE_SECRET', env: 'staging' }, as(pid))))
+      expectOnceOnly(await at(h, id, rq('run', {}, as(pid))))
+    }
+    expect(await names(h)).toEqual(before)
+    expect(h.audits.filter(a => a.outcome === 'grant')).toEqual([])
+  })
+
+  it('an AI agent started from the approving shell is still never covered, though the root is in its chain', async () => {
+    const h = await harness(world)
+    await makeWriteGrant(h.core)
+    expectOnceOnly(await at(h, CLAUDE_HERE, rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, as(6671))), 'claude (4246)')
+  })
+
+  it('a requester without a session root is offered Once only: the passphrase path ignores its grant choice', async () => {
+    const h = await harness(world)
+    for (const [id, req] of [
+      [DETACHED, rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'n', auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 60 } }, as(6651))],
+      [DETACHED_DEV, rq('run', { auth: { passphrase: PW }, grant: { type: 'until-lock' } }, as(6661))],
+      [IDENTITY.window, rq('update_entry', { project: { id: world.ids.api }, env: 'staging', name: 'DB_URL', notes: 'w', auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 60 } }, callerFor('window'))],
+    ] as const) {
+      const r = await at(h, id, req)
+      expect(r.type).not.toBe('error')
+      expect((r as { grant?: unknown }).grant).toBeUndefined()
+    }
+    expect(h.core.grantCount).toBe(0)
+  })
+
+  it('a requester without a session root is offered Once only: the panel has no durations, a duration answered anyway creates nothing', async () => {
+    const h = await harness(world, { helper: true, mode: 'approve:minutes:60' })
+    const w = expectType(await at(h, DETACHED, rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'n' }, as(6651))), 'project')
+    expect(w.grant).toBeUndefined()
+    const r = expectType(await at(h, DETACHED_DEV, rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, as(6661))), 'project')
+    expect(r.grant).toBeUndefined()
+    expect(h.core.grantCount).toBe(0)
+    const panels = (await fs.readFile(h.helperLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l) as { sub: string; request: { panel?: { durations: string[]; chain: unknown[] } } | null })
+      .filter(c => c.sub === 'se-agree').map(c => c.request!.panel!)
+    expect(panels.map(p => p.durations)).toEqual([[], []])
+    // The person in a shell still gets the durations, and the grant is bound to that shell.
+    const mine = expectType(await h.core.handle(rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'm' }, callerFor('human'))), 'project')
+    expect(mine.grant?.root).toEqual({ pid: 5100, name: 'zsh', path: '/bin/zsh' })
+  })
+
+  it("a root whose parent is launchd (a tmux server running `tmux new-window 'locket …'`, an adopted sh) is offered Once only, so the new-window escape finds no grant", async () => {
+    const h = await harness(world)
+    // The person's own shells still get durations: a terminal tab's zsh and a tmux pane's zsh.
+    for (const kind of ['human', 'tmux'] as const) {
+      expect(expectType(await h.core.handle(rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, callerFor(kind))), 'needs_unlock')).toMatchObject({ canGrant: true, grantKind: 'write' })
+    }
+    for (const id of [TMUX_SERVER, TMUX_SERVER_PACKAGED, ADOPTED_SH]) {
+      expect(id.chain.at(-1)).toMatchObject({ pid: 1, link: 'adopted' })
+      const pid = id.chain[0]!.pid
+      expectOnceOnly(await at(h, id, rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'n' }, as(pid))))
+      expectOnceOnly(await at(h, id, rq('run', {}, as(pid))))
+      // The passphrase path ignores the grant choice: approved once, nothing remembered.
+      const w = expectType(await at(h, id, rq('update_entry', { name: 'DB_URL', env: 'staging', notes: `once ${pid}`, auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 60 } }, as(pid))), 'project')
+      expect(w.grant).toBeUndefined()
+      const r = expectType(await at(h, id, rq('run', { auth: { passphrase: PW }, grant: { type: 'until-lock' } }, as(pid))), 'run')
+      expect(r.grant).toBeUndefined()
+    }
+    expect(h.core.grantCount).toBe(0)
+    // The person's grants, from a terminal tab and from a tmux pane, do not cover a process tmux started for an agent.
+    await makeWriteGrant(h.core)
+    const pane = expectType(await h.core.handle(rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'pane', auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 60 } }, callerFor('tmux'))), 'project')
+    expect(pane.grant?.root).toEqual({ pid: 5300, name: 'zsh', path: '/bin/zsh' })
+    const before = await names(h)
+    expectOnceOnly(await at(h, ESCAPED_VIA_TMUX, rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, as(5721))))
+    expect(await names(h)).toEqual(before)
+    expect(h.audits.filter(a => a.outcome === 'grant' && a.pid === 5721)).toEqual([])
+  })
+
+  it('a root inside an app bundle (a VS Code task run by Code Helper) is offered Once only; a VS Code terminal keeps durations, and its grant is its own', async () => {
+    const h = await harness(world)
+    for (const id of [VSCODE_TASK, VSCODE_TASK_PACKAGED]) {
+      const pid = id.chain[0]!.pid
+      expectOnceOnly(await at(h, id, rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'n' }, as(pid))))
+      expectOnceOnly(await at(h, id, rq('run', {}, as(pid))))
+      const w = expectType(await at(h, id, rq('update_entry', { name: 'DB_URL', env: 'staging', notes: `once ${pid}`, auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 240 } }, as(pid))), 'project')
+      expect(w.grant).toBeUndefined()
+    }
+    expect(h.core.grantCount).toBe(0)
+    // A VS Code terminal's zsh is the root, although its parent, Code Helper, is in a bundle.
+    expect(expectType(await at(h, VSCODE_TERMINAL, rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, as(5821))), 'needs_unlock'))
+      .toMatchObject({ canGrant: true, grantKind: 'write' })
+    const mine = expectType(await at(h, VSCODE_TERMINAL, rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'terminal', auth: { passphrase: PW }, grant: { type: 'minutes', minutes: 240 } }, as(5821))), 'project')
+    expect(mine.grant?.root).toEqual({ pid: 5820, name: 'zsh', path: '/bin/zsh' })
+    expect(expectType(await at(h, VSCODE_TERMINAL, rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'again' }, as(5821))), 'project').grant).toBeUndefined()
+    // Another VS Code terminal and a task are asked again: their chains do not contain that zsh.
+    const before = await names(h)
+    expect(expectType(await at(h, OTHER_VSCODE_TERMINAL, rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, as(5831))), 'needs_unlock'))
+      .toMatchObject({ canGrant: true, grantKind: 'write' })
+    expectOnceOnly(await at(h, VSCODE_TASK, rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, as(5801))))
+    expect(await names(h)).toEqual(before)
+    expect(h.core.grantCount).toBe(1)
+  })
+
+  it('a root whose parent is launchd gets a panel without durations, and a duration answered anyway creates nothing', async () => {
+    const h = await harness(world, { helper: true, mode: 'approve:minutes:60' })
+    for (const [id, req] of [
+      [TMUX_SERVER, rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'n' }, as(5701))],
+      [TMUX_SERVER_PACKAGED, rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'p' }, as(5711))],
+      [ADOPTED_SH, rq('remove', { name: 'STRIPE_KEY', env: 'staging' }, as(5521))],
+    ] as const) {
+      const r = expectType(await at(h, id, req), 'project')
+      expect(r.grant).toBeUndefined()
+    }
+    expect(h.core.grantCount).toBe(0)
+    const mine = expectType(await h.core.handle(rq('update_entry', { name: 'DB_URL', env: 'staging', notes: 'm' }, callerFor('human'))), 'project')
+    expect(mine.grant?.root).toEqual({ pid: 5100, name: 'zsh', path: '/bin/zsh' })
+    const panels = (await fs.readFile(h.helperLog, 'utf8')).trim().split('\n').map(l => JSON.parse(l) as { sub: string; request: { panel?: { durations: string[] } } | null })
+      .filter(c => c.sub === 'se-agree').map(c => c.request!.panel!)
+    expect(panels.map(p => p.durations.length > 0)).toEqual([false, false, false, true])
+  })
+
+  it('a grant ends when its session root exits (audited grant_end); the exit is watched while it lives', async () => {
+    const h = await harness(world)
+    await makeWriteGrant(h.core)
+    const human = IDENTITY.human
+    if (!human.verified) throw new Error('verified identity needed')
+    const zsh = human.chain[1]!
+    expect(h.exits.active()).toContainEqual({ pid: zsh.pid, uniqueid: zsh.uniqueid, start: zsh.start })
+    h.exits.exit(zsh.pid)
+    // The grant ends at once; its audit entry follows after the audit file append, so wait for that.
+    for (let i = 0; i < 500 && !h.audits.some(a => a.op === 'grant_end'); i++) await new Promise(r => setTimeout(r, 10))
+    expect(h.core.grantCount).toBe(0)
+    expect(h.audits.find(a => a.op === 'grant_end')).toMatchObject({ op: 'grant_end', outcome: 'none', detail: 'session_ended', project: 'api', env: 'staging' })
+    expect(h.exits.active()).toEqual([])
+  })
 })

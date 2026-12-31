@@ -23,14 +23,8 @@
 #  10  the Electron window (§7.4, §10.5): focus hand-off to the helper's panel, clicks during approval, secure input in
 #      the passphrase sheet, the Touch ID panel over the window
 #
-# The window: `locket window` (parts 1, 5 M2) now opens the Electron dev app .tmp-dist/electron-dev/Locket
-# Dev.app (made by `npm run dev`). The 0.4 Swift window (native/window/bin) is still used by part 5's fake-agent steps
-# until the cutover; the helper no longer attests it (it has no pin for it), so its edits ask for approval each time.
-# The dev window gets an edit session when the dev helper and the dev app carry your Team ID:
-#   CODESIGN_IDENTITY="Apple Development: …" bash native/helper/build.sh   (and the same identity for npm run dev)
-# or, on a Mac with no signing identity, by the ad hoc dev app's code hash (docs/electron-app.md §8.2, dev only):
-# npm run dev signs the dev app ad hoc, then builds the dev helper pinning its CDHash. A dev helper built before the
-# dev app was made or re-signed attests nothing: run npm run dev again (it rebuilds the helper).
+# The window uses the checkout's Electron with code built by `npm run dev`.
+# The separate Swift window is still used by part 5's fake-agent steps.
 #
 # Safety:
 # - Everything runs against throwaway homes (LOCKET_HOME=/tmp/lsXXXX): ~/Library/Application Support/
@@ -38,7 +32,7 @@
 # - Your installed `locket` (dist/, 0.3.0 until you switch) and its running agent are left alone: this script never
 #   runs `npm run build` and never uses dist/. It runs this checkout's CLI from source (tsx); the agent it auto-starts
 #   is `node --import <repo tsx loader> <repo>/src/agent/main.ts`, the dev form the helper's launcher check accepts,
-#   with the dev helper (native/helper/bin) and the dev window (.tmp-dist/electron-dev, com.locket.app.dev).
+#   with the dev helper (native/helper/bin) and the dev window (.tmp-dist/electron-dev/build).
 # - Part 2 step "copy" and M19d replace your clipboard with a dummy value (cleared 30 s later).
 # - On exit (normal, error or Ctrl-C) every agent, window and fake agent this script started is stopped and the
 #   throwaway homes are deleted. The Secure Enclave keys it creates live only as blobs inside those homes.
@@ -69,7 +63,7 @@ unset LOCKET_HELPER LOCKET_TOKEN __LOCKET_RUN_ENV
 
 HELPER="$ROOT/native/helper/bin/locket-helper"
 APP="$ROOT/native/window/bin/Locket.app"
-DEV_APP="$ROOT/.tmp-dist/electron-dev/Locket Dev.app"
+DEV_BUILD="$ROOT/.tmp-dist/electron-dev/build"
 RELEASE_APP="$ROOT/.tmp-dist/app-release/$( [ "$(uname -m)" = arm64 ] && echo arm64 || echo x64 )/Locket.app"
 TSX_CLI="$ROOT/node_modules/tsx/dist/cli.mjs"
 [ -f "$TSX_CLI" ] || die "run npm install first (node_modules/tsx is missing)"
@@ -78,7 +72,7 @@ if [ ! -x "$HELPER" ]; then
   say "  bash native/helper/build.sh && bash native/helper/test.sh"
   exit 1
 fi
-[ -d "$DEV_APP" ] || say "note: no $DEV_APP yet (npm run dev makes it): parts 1, 5 (M2) and 10 need it"
+[ -d "$DEV_BUILD" ] || say "note: no $DEV_BUILD yet (npm run dev makes it): parts 1, 5 (M2) and 10 need it"
 [ -d "$APP" ] || say "note: no Swift window ($APP; bash native/window/build.sh): part 5 needs it"
 
 TEST_HOME="$(mktemp -d /tmp/lsXXXX)" || die "mktemp failed"
@@ -669,8 +663,6 @@ if part 10 "the Electron window (docs/electron-app.md §7.4, §10.5)"; then
   setup_vault
   say "Uses the dev app on this run's home. In another terminal, at the checkout:"
   say "  npm run dev -- --home '$TEST_HOME'"
-  say "(edits get an edit session: with your Apple Development identity by its Team ID, or with none by the ad hoc"
-  say " dev app's pinned code hash; see the top of this script)."
   pause "Is the dev window open?"
   step "focus hand-off: the helper's panel takes keyboard focus"
   todo "in the window, Reveal DEMO_TOKEN; do not click anything; press Escape, then Reveal again and press Return"
@@ -715,7 +707,7 @@ if part 10 "the Electron window (docs/electron-app.md §7.4, §10.5)"; then
   pause "Ready?"
   verdict "drag strip and window controls"
   step "no network socket"
-  todo "while the window is open, in another terminal: lsof -nP -a -p \"\$(pgrep -d, -f 'Locket Dev.app/Contents/MacOS/Electron')\" -i"
+  todo "while the window is open, in another terminal: lsof -nP -a -p \"\$(pgrep -d, -f 'Electron.app/Contents/MacOS/Electron .*/.tmp-dist/electron-dev/build')\" -i"
   expect "only the Vite connection to 127.0.0.1 (dev app); on a release build (part 9): no line at all"
   pause "Ready?"
   verdict "no network socket"

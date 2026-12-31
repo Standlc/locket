@@ -49,10 +49,7 @@ app, the helper apps and the app with an entitlements file (script below). A tin
    code has none. A Developer ID signature gives every binary the same Team ID, so the release is not affected, but:
    - **scripts/build-app.mjs signs Electron's code without the hardened runtime when ad hoc** (node and the helper
      keep it; verify-app.mjs expects exactly that), so a local ad hoc build starts;
-   - the dev app (§8.2) signed ad hoc keeps the hardened runtime instead, with
-     `packaging/entitlements/app-dev-adhoc.plist` (`allow-jit` and `disable-library-validation`, the stand-in of
-     step 2): the dev helper's ad hoc fallback requires CS_RUNTIME, and the runtime still blocks DYLD_* injection and
-     debugger attach. Only the dev app drops library validation; no build we ship does.
+   - `npm run dev` now uses stock Electron directly. It does not re-sign the Electron bundle.
 2. To answer the entitlement question anyway, the spike copy only (never a build we ship) added
    `com.apple.security.cs.disable-library-validation` in place of the matching Team ID:
    - with `allow-jit` (+ that stand-in): launch in 0.4-1.6 s, the page rendered (`#p` text, a canvas pixel read back

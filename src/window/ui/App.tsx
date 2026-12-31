@@ -3,7 +3,9 @@
  * bridge (`status`, `list`, `grants_list`, polled every 2 s while visible and after every operation); the page keeps
  * only what the user is doing (selection, drafts, open forms), including newly typed or selected import-file
  * drafts until their form closes. Rows and Edit receive saved values only after fresh native reveal approval;
- * passphrases and tokens stay native, and ordinary agent replies are metadata only.
+ * passphrases and tokens stay native, and ordinary agent replies are metadata only. A vault other than the account's
+ * default one (the `ready` reply's `vault`) is named on every screen: a badge in the title-bar band, and the unlock
+ * and setup screens.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
@@ -11,9 +13,8 @@ import type {
   WindowResponse,
   WindowSessionState,
 } from '../../protocol.js'
-import type { EntryKind, ScopeRule, WindowSelection } from '../../types.js'
+import type { ScopeRule, WindowSelection } from '../../types.js'
 import type { Bridge } from './bridge.js'
-import { sameRule } from './format.js'
 import { parseImportFile } from '../../import-file.js'
 import { SecretsError } from '../../types.js'
 import { Sidebar } from './Sidebar.js'
@@ -22,7 +23,7 @@ import { FolderPlus, Plus, Terminal } from 'lucide-react'
 import { ProjectPane, type PaneProject } from './ProjectPane.js'
 import { NewProject } from './NewProject.js'
 import { Sessions } from './Sessions.js'
-import { AgentDown, LockedScreen, SetupScreen, Starting } from './Screens.js'
+import { AgentDown, LockedScreen, SetupScreen, Starting, VaultBadge } from './Screens.js'
 import { ApprovalOverlay, AppNotice, type Notice } from './Parts.js'
 import { FeedbackProvider } from './feedback.js'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -32,6 +33,20 @@ export const DRAFT_KEY = '__draft__'
 export interface DraftProject {
   name: string
   scope: ScopeRule
+}
+
+/** The draft pane's key: a draft for another scope is another pane, so changing the scope closes any open form. */
+export function draftKey(draft: DraftProject): string {
+  return `${DRAFT_KEY}:${draft.scope.identity}`
+}
+
+/**
+ * The draft after a `create` selection that names no saved project. Any process of this user can send one over
+ * window.sock; App applies it only while no draft form is open (draftForm). The same scope keeps the draft as the
+ * user left it, name included. Another scope replaces it, and its pane remounts (draftKey).
+ */
+export function nextDraft(current: DraftProject | null, sel: { name: string; scope: ScopeRule }): DraftProject {
+  return current !== null && current.scope.identity === sel.scope.identity ? current : { name: sel.name, scope: sel.scope }
 }
 
 export type View =
@@ -47,18 +62,11 @@ export interface AppProps {
   now?: () => number
 }
 
-/** What a value save names: an existing project, or the draft created together with its first secret. */
-export interface SaveTarget {
-  projectId: string | null
-  env: string
-  createEnv: boolean
-}
-
 export interface Actions {
   reveal(projectId: string, env: string, name: string): Promise<{ value: string; hidesInSeconds: number } | null>
   copy(projectId: string, env: string, name: string): Promise<boolean | null>
   copyName(name: string): Promise<boolean>
-  saveValue(t: SaveTarget, entry: { name: string; kind: EntryKind; replace: boolean; value: string }): Promise<boolean>
+  saveValue(entry: { projectId: string | null; env: string; name: string; value: string }): Promise<boolean>
   editEntry(entry: Omit<Extract<BridgeCall, { call: 'edit_entry' }>, 'call'>): Promise<boolean>
   revealEditValue(projectId: string, env: string, name: string): Promise<string | null>
   chooseImportFile(projectId: string): Promise<{ name: string; entries: ImportEntry[] } | null>
@@ -70,7 +78,7 @@ export interface Actions {
 
 function errorNotice(r: Extract<BridgeReply, { ok: false }>): Notice | null {
   if ('cancelled' in r) return null
-  return { tone: 'error', text: r.error.message, hints: r.error.hints ?? [] }
+  return { text: r.error.message, hints: r.error.hints ?? [] }
 }
 
 function useLatest<T>(v: T): { readonly current: T } {
@@ -94,10 +102,14 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
   const [updateVersion, setUpdateVersion] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [windowSession, setWindowSession] = useState<WindowSessionState | null>(null)
+  /** The vault's path when the host says it is not the account's default one (the `ready` reply). */
+  const [vault, setVault] = useState<string | null>(null)
   const initialUnlockAttempted = useRef(false)
 
   /** A selection from the host (launch, or a second `locket`) waiting for the projects to be known. */
   const [pendingSel, setPendingSel] = useState<WindowSelection | null>(null)
+  /** A draft's Add-secret or new-environment form is open (ProjectPane onDraftForm): pendingSel waits for it. */
+  const [draftForm, setDraftForm] = useState(false)
   const [readyDone, setReadyDone] = useState(false)
 
   const viewRef = useLatest(view)
@@ -154,18 +166,21 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
     if (v.kind === 'project') void bridge.call({ call: 'remember_selection', projectId: v.id })
   }, [bridge])
 
-  // Applies a pending selection once the projects are known; keeps the view on a project that exists.
+  // Applies a pending selection once the projects are known and no draft form is open; keeps the view on a project
+  // that exists.
   useEffect(() => {
     if (projects === null) return
     if (pendingSel !== null) {
+      // Applying it now could close the draft's form and lose what the user typed.
+      if (draftForm) return
       setPendingSel(null)
       const sel = pendingSel
       if (sel.kind === 'create') {
-        const existing = projects.find(p => p.scopes.some(r => sameRule(r, sel.scope)))
+        const existing = projects.find(p => p.scopes.some(r => r.identity === sel.scope.identity))
         if (existing !== undefined) {
           setView({ kind: 'project', id: existing.id })
         } else {
-          setDraft({ name: sel.name, scope: sel.scope })
+          setDraft(current => nextDraft(current, sel))
           setView({ kind: 'draft' })
         }
         return
@@ -187,7 +202,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       const next: View = first !== undefined ? { kind: 'project', id: first.id } : { kind: 'none' }
       if (next.kind !== view.kind || (next.kind === 'project' && view.kind === 'project' && next.id !== view.id)) setView(next)
     }
-  }, [projects, pendingSel, readyDone, view])
+  }, [projects, pendingSel, draftForm, readyDone, view])
 
   // ---------------------------------------------------------------------------------------------- bridge events, polling
 
@@ -215,6 +230,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
     void (async () => {
       const r = await bridge.call({ call: 'ready' })
       if (!live) return
+      setVault(r.ok && typeof r.vault === 'string' && r.vault !== '' ? r.vault : null)
       setPendingSel(r.ok && r.selection !== undefined ? r.selection : { kind: 'last' })
       setReadyDone(true)
       await refresh()
@@ -329,21 +345,19 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       }
       return reply.ok
     },
-    async saveValue(t, entry) {
-      const project = t.projectId !== null
-        ? { id: t.projectId }
+    async saveValue({ projectId, env, name, value }) {
+      const project = projectId !== null
+        ? { id: projectId }
         : draft !== null ? { create: { name: draft.name, scopes: [draft.scope] } } : null
       if (project === null) return false
-      const call: BridgeCall = { call: 'set_value', project, env: t.env, name: entry.name, kind: entry.kind, replace: entry.replace, value: entry.value }
-      if (t.createEnv) call.createEnv = true
-      const r = await act(call)
+      const r = await act({ call: 'set_value', project, env, name, kind: 'value', replace: false, value })
       if (r === null || !r.ok) return false
       const res = r.response
       absorb(res)
       if (res?.type === 'project') {
         const id = res.project.id
-        setTabs(cur => ({ ...cur, [id]: t.env }))
-        if (t.projectId === null) {
+        setTabs(cur => ({ ...cur, [id]: env }))
+        if (projectId === null) {
           setDraft(null)
           select({ kind: 'project', id })
         }
@@ -383,7 +397,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       try {
         return { name: r.importFile.name, entries: parseImportFile(r.importFile.text, r.importFile.name) }
       } catch (error) {
-        setNotice({ tone: 'error', text: error instanceof SecretsError ? error.message : 'This file could not be imported.', hints: [] })
+        setNotice({ text: error instanceof SecretsError ? error.message : 'This file could not be imported.', hints: [] })
         return null
       } finally {
         r.importFile.text = ''
@@ -422,6 +436,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
     main = (
       <SetupScreen
         busy={busy}
+        vault={vault}
         onSetup={async () => {
           await act({ call: 'setup' })
         }}
@@ -431,7 +446,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
   } else if (windowSession === null) {
     main = agentDown !== null ? <AgentDown notice={agentDown} /> : <Starting />
   } else if (!windowSession.unlocked) {
-    main = <LockedScreen busy={busy} available={windowSession.available} reason={windowSession.reason}
+    main = <LockedScreen busy={busy} available={windowSession.available} reason={windowSession.reason} vault={vault}
       onUnlock={() => { initialUnlockAttempted.current = true; void unlockWindow() }} onRetry={() => { void refresh() }} />
   } else if (view.kind === 'sessions') {
     main = (
@@ -447,7 +462,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
   } else {
     let pane: PaneProject | null = null
     if (view.kind === 'draft' && draft !== null) {
-      pane = { key: DRAFT_KEY, id: null, name: draft.name, scopes: [draft.scope], environments: [{ name: 'prod' }], default_env: null, entries: [] }
+      pane = { key: draftKey(draft), id: null, name: draft.name, scopes: [draft.scope], environments: [{ name: 'prod' }], default_env: null, entries: [] }
     } else if (view.kind === 'project') {
       const p = list.find(x => x.id === view.id)
       if (p !== undefined) pane = { key: p.id, id: p.id, name: p.name, scopes: p.scopes, environments: p.environments, default_env: p.default_env, entries: p.entries }
@@ -473,6 +488,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
             if (env !== undefined) setTabs(cur => ({ ...cur, [id]: env }))
             select({ kind: 'project', id })
           }}
+          onDraftForm={setDraftForm}
         />
       )
   }
@@ -513,6 +529,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
         />
       )}
       {waiting && <ApprovalOverlay />}
+      {vault !== null && <VaultBadge vault={vault} />}
     </div>
     </FeedbackProvider>
     </TooltipProvider>

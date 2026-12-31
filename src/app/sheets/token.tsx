@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Checkbox } from '@/components/ui/checkbox'
-import { ConsentDuration, ConsentFooter, ConsentHeading } from './consent-form.js'
+import { ConsentDuration, ConsentFooter, ConsentHeading, useInitialFocus, useReview } from './consent-form.js'
+import { allShown, initialFocus, windowCue } from './review.js'
 import { durations, validAnswer } from './token-model.js'
 import type { TokenPanelHost, TokenPresentation } from './token-model.js'
 
@@ -9,12 +10,20 @@ declare global {
   interface Window { tokenPanel?: TokenPanelHost }
 }
 
+/**
+ * Allow stays disabled until each region marked data-review (the title, the count of secrets and the duration) has
+ * been on screen (review.ts), and while the answer is invalid.
+ */
 export function TokenForm({ model, host }: { model: TokenPresentation; host: TokenPanelHost }) {
   const [checked, setChecked] = useState(() => model.names.map(() => true))
   const [duration, setDuration] = useState({ duration: model.duration, amount: model.amount, unit: model.unit })
+  const form = useRef<HTMLFormElement>(null)
+  const allow = useRef<HTMLButtonElement>(null)
+  const review = useReview(form)
   const answer = { selected: checked.flatMap((on, i) => on ? [i] : []), ...duration }
-  const valid = validAnswer(answer, model.names.length)
-  return <form className="sheet form ui-p-5 ui-break-words" onSubmit={e => {
+  const valid = validAnswer(answer, model.names.length) && allShown(review)
+  useInitialFocus(initialFocus({ approvable: valid, review, command: null }), allow)
+  return <form ref={form} className="sheet form ui-px-5 ui-pt-5 ui-break-words" onSubmit={e => {
     e.preventDefault()
     if (valid) host.submit(answer)
   }}>
@@ -22,7 +31,7 @@ export function TokenForm({ model, host }: { model: TokenPresentation; host: Tok
       {model.noAgent && <p className="muted">{model.noAgent}</p>}
     </ConsentHeading>
     <fieldset className="field">
-      <legend className="ui-w-full">
+      <legend className="ui-w-full" data-review="count of secrets">
         <span className="ui-flex ui-items-baseline ui-justify-between ui-gap-2">
           Secrets <span className="muted ui-text-[11px] ui-font-normal">{answer.selected.length} of {model.names.length} selected</span>
         </span>
@@ -36,7 +45,8 @@ export function TokenForm({ model, host }: { model: TokenPresentation; host: Tok
       </ul>
     </fieldset>
     <ConsentDuration value={duration} onChange={setDuration} options={durations} units={['minutes', 'hours', 'days']} limit="Up to 30 days" />
-    <ConsentFooter approve="Allow" valid={valid} onDeny={() => host.cancel()}>
+    <ConsentFooter approve="Allow" valid={valid} cue={windowCue(review)} approveRef={allow} className="ui-pb-5"
+      onDeny={() => host.cancel()}>
       {model.label && <p className="session-line">{model.label}</p>}
       <p className="session-line">{model.bound}</p>
       <p className="session-line muted mono">{model.chain}</p>
