@@ -548,8 +548,9 @@ describe('agent status and doctor', () => {
     expect(await f.run(['agent', 'stop'], { connect })).toBe(1)
     expect(sent).toEqual([{ type: 'shutdown', v: 2 }])
     expect(stderr()).toContain('the agent has not stopped yet; if an approval is open, answer it and the agent stops')
-    expect(stderr()).toMatch(/^  LOCKET_HOME=\S+ locket agent stop +# check again after answering$/m)
-    expect(stderr()).toContain(`kill -9 $(cat ${f.home}/agent.pid)`)
+    // Bare commands: pasted into an interactive zsh, a trailing `# …` would become arguments.
+    expect(stderr()).toMatch(/^  LOCKET_HOME=\S+ locket agent stop$/m)
+    expect(stderr().split('\n')).toContain(`  kill -9 $(cat ${f.home}/agent.pid)`)
     expect(stderr()).not.toMatch(/was not running|kill \$/)
     resetOutput()
     // The stop never reached the agent: do not promise that answering the approval ends it.

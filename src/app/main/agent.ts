@@ -309,8 +309,8 @@ export function createAgentLink(opts: AgentLinkOptions): AgentLinkState {
           return false
         }
         while (remaining() > 0) {
+          // 'unknown' is not final: an agent that is closing can accept the connection and drop it before it is verified.
           const state = await probe(opts.paths.socket, remaining(), authenticate)
-          if (state === 'unknown') return false
           if (state === 'absent' && agentPidGone(opts.paths.pidFile)) {
             verified = true
             return true

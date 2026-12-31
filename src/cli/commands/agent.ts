@@ -274,9 +274,11 @@ export function register(program: Command, deps: CliDeps): void {
       if (!(await waitForGone(p.socket, STOP_WAIT_MS))) {
         if (queued) {
           // Not a plain kill: the agent would close its socket, look gone, and still wait for the approval.
-          throw new SecretsError('io', 'the agent has not stopped yet; if an approval is open, answer it and the agent stops', [
-            `${stopAgentHint(home)}  # check again after answering`,
-            `kill -9 $(cat ${shellJoin([p.pidFile])})  # or end it now, without answering`,
+          // The hints are bare commands: an interactive zsh does not take `# …` as a comment.
+          throw new SecretsError('io', 'the agent has not stopped yet; if an approval is open, answer it and the agent stops\n'
+            + 'run the first command to check again after answering, or the second to end the agent now without answering', [
+            stopAgentHint(home),
+            `kill -9 $(cat ${shellJoin([p.pidFile])})`,
           ])
         }
         throw new SecretsError('io', `the agent did not stop within ${STOP_WAIT_MS / 1000} s`, [

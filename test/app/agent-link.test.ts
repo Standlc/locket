@@ -188,6 +188,29 @@ describe('agent shutdown for a staged update', () => {
     expect(await l.send({ type: 'status' })).toMatchObject({ ok: false })
   })
 
+  it('keeps checking when the closing agent drops a connection before it is verified', async () => {
+    const paths = pathsFor(dir)
+    // As the release authenticator: the connection counts only once the agent has sent its first byte.
+    const authenticate = (socket: net.Socket): Promise<void> => new Promise((resolve, reject) => {
+      const check = (): void => {
+        if (socket.read(1) !== null) { socket.off('readable', check); resolve() } else if (socket.readableEnded) reject(new Error('refused'))
+      }
+      socket.on('readable', check)
+      socket.once('close', () => reject(new Error('refused')))
+    })
+    let connections = 0
+    const server = net.createServer(conn => {
+      conn.on('error', () => undefined)
+      if (++connections > 1) { conn.destroy(); server.close(); return }
+      conn.write(' ')
+      conn.once('data', () => reply(conn, { type: 'ok' }))
+    })
+    servers.push(server)
+    await new Promise<void>(r => server.listen(paths.socket, r))
+    expect(await link(dir, { authenticate }).link.stopForUpdate(2_000)).toBe(true)
+    expect(connections).toBe(2)
+  })
+
   it('stops an agent already starting and suppresses subsequent poll-driven starts', async () => {
     const r = devRepo()
     const paths = pathsFor(dir)
