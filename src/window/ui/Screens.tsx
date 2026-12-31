@@ -1,19 +1,10 @@
-/** Whole-window screens: starting, setup (no vault), the agent being down; and the badge naming a separate vault. */
+/** Whole-window screens: starting, setup (no vault), the agent being down. */
 import type { Notice } from './Parts.js'
-import { separateVault } from '../../app/contracts.js'
 import { Button } from '@/components/ui/button'
 import { Fingerprint, LockKeyhole, WifiOff } from 'lucide-react'
 
 export function Starting(): React.JSX.Element {
   return <section className="center" data-testid="starting"><div className="loading-state" role="status"><div className="spinner" aria-hidden="true" /><span>Opening your vault…</span></div></section>
-}
-
-/**
- * A vault other than the account's default one, named in the title-bar band above every screen and dialog. It takes
- * no clicks: the band drags the window.
- */
-export function VaultBadge({ vault }: { vault: string }): React.JSX.Element {
-  return <div className="vault-badge" role="note" data-testid="vault-badge">{separateVault(vault)}</div>
 }
 
 /** The unlock and setup screens' line for a vault other than the default one. */

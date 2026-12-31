@@ -4,8 +4,7 @@
  * only what the user is doing (selection, drafts, open forms), including newly typed or selected import-file
  * drafts until their form closes. Rows and Edit receive saved values only after fresh native reveal approval;
  * passphrases and tokens stay native, and ordinary agent replies are metadata only. A vault other than the account's
- * default one (the `ready` reply's `vault`) is named on every screen: a badge in the title-bar band, and the unlock
- * and setup screens.
+ * default one (the `ready` reply's `vault`) is named in the sidebar and on the unlock and setup screens.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
@@ -23,7 +22,7 @@ import { FolderPlus, Plus, Terminal } from 'lucide-react'
 import { ProjectPane, type PaneProject } from './ProjectPane.js'
 import { NewProject } from './NewProject.js'
 import { Sessions } from './Sessions.js'
-import { AgentDown, LockedScreen, SetupScreen, Starting, VaultBadge } from './Screens.js'
+import { AgentDown, LockedScreen, SetupScreen, Starting } from './Screens.js'
 import { ApprovalOverlay, AppNotice, type Notice } from './Parts.js'
 import { FeedbackProvider } from './feedback.js'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -499,6 +498,7 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
           draft={draft}
           view={view}
           sessionCount={sessionCount}
+          vault={vault}
           onSelect={(id) => select({ kind: 'project', id })}
           onDraft={() => setView({ kind: 'draft' })}
           onNew={() => setNewProjectOpen(true)}
@@ -523,7 +523,6 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
         />
       )}
       {waiting && <ApprovalOverlay />}
-      {vault !== null && <VaultBadge vault={vault} />}
     </div>
     </FeedbackProvider>
     </TooltipProvider>

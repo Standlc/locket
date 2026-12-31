@@ -11,14 +11,18 @@ import { DRAFT_KEY, draftKey, nextDraft } from '../../src/window/ui/App.js'
 import { TooltipProvider } from '../../src/window/ui/components/ui/tooltip.js'
 import { scopeSummary } from '../../src/window/ui/format.js'
 import { AddSecret, DraftTarget, ProjectPane, type PaneProject } from '../../src/window/ui/ProjectPane.js'
-import { LockedScreen, SetupScreen, VaultBadge } from '../../src/window/ui/Screens.js'
+import { LockedScreen, SetupScreen } from '../../src/window/ui/Screens.js'
+import { Sidebar } from '../../src/window/ui/Sidebar.js'
 
 const noop = (): void => undefined
 
 describe('a separate vault', () => {
-  it('the badge names it', () => {
-    expect(renderToStaticMarkup(createElement(VaultBadge, { vault: '/private/tmp/v' })))
-      .toBe('<div class="vault-badge" role="note" data-testid="vault-badge">Separate vault: /private/tmp/v</div>')
+  it('the sidebar names it, and says nothing for the default vault', () => {
+    const sidebar = (vault: string | null): string => renderToStaticMarkup(createElement(TooltipProvider, null, createElement(Sidebar, {
+      projects: [], draft: null, view: { kind: 'none' }, sessionCount: 0, vault, onSelect: noop, onDraft: noop, onNew: noop, onSessions: noop,
+    })))
+    expect(sidebar('/private/tmp/v')).toMatch(/role="note" tabindex="0" aria-label="Separate vault: \/private\/tmp\/v"[\s\S]*<span>Separate vault<\/span>/)
+    expect(sidebar(null)).not.toContain('Separate vault')
   })
 
   it('the unlock and setup screens name it in full; the default vault is not mentioned', () => {

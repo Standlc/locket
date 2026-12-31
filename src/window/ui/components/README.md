@@ -15,8 +15,9 @@ The interface puts projects in the sidebar, environments in keyboard-navigable t
 project header. The native window has a transparent, untitled title bar: the page fills the window, with the
 standard macOS controls above the sidebar and an invisible native drag region across the top 24px. Reserve 40px above the sidebar
 content and at least 24px above pane controls, including at compact widths.
-A window on a vault other than the account's default one shows `Separate vault: PATH` in a warning-coloured badge
-centred in that band, above every screen and dialog, and the unlock and setup screens name the path in full.
+A window on a vault other than the account's default one shows `Separate vault` in the warning colour above Sessions
+at the bottom of the sidebar, with the path on hover or keyboard focus. The unlock and setup screens and the passphrase
+dialogs name the path in full.
 The sidebar starts with the Projects label and add button, followed by text-only project rows;
 it has no brand header, search field, or project-total count. Per-project secret counts remain. The section label
 and add button align with the project rows. Project and Sessions navigation share the same 24px row style as inputs.
