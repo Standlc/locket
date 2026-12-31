@@ -7,7 +7,7 @@
  *   never $HOME: `open --env HOME=/tmp/x -a Locket` must not move the app to another vault. LOCKET_HOME is not
  *   consulted: the app takes any other home from --home only (the CLI passes it, from LOCKET_HOME or $HOME).
  * - shownVault: the account's default home (by real path) is not named on screen; any other home is, by its real path
- *   (contracts.ts shownText), in the window title, a badge in the window and the unlock and setup screens
+ *   (contracts.ts shownText), in the window title, the sidebar and the unlock and setup screens
  *   and sheets (main.ts passes it on).
  * - isDefaultHome compares canonical paths (0.4 compared realpath(3) results): realpath(3) of the path as given, which
  *   gives the on-disk case (Node's JS realpath keeps the typed case) and resolves a link before the `..` after it, as

@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode, Ref, RefObject } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
 import { cn } from '@/lib/utils'
 import { allShown, measurePart, measureReview } from './review.js'
 import type { FocusTarget, Review, ReviewLayout, ScrollMetrics, ScrollPart } from './review.js'
@@ -46,17 +48,17 @@ export function ConsentDuration({ value, onChange, options, units, limit }: {
 }) {
   return <div className="ui-grid ui-gap-2" data-review="duration">
     <div className="ui-flex ui-items-center ui-justify-between ui-gap-2">
-      <label className="ui-font-medium" htmlFor="panel-duration">Duration</label>
-      <select id="panel-duration" value={value.duration} onChange={e => onChange({ ...value, duration: e.target.value })}>
+      <FieldLabel htmlFor="panel-duration">Duration</FieldLabel>
+      <NativeSelect id="panel-duration" value={value.duration} onChange={e => onChange({ ...value, duration: e.target.value })}>
         {options.map(([raw, label]) => <option key={raw} value={raw}>{label}</option>)}
-      </select>
+      </NativeSelect>
     </div>
     {value.duration === 'custom' && <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-2">
       <Input className="ui-w-16" aria-label="Custom duration" aria-describedby="duration-limit" inputMode="numeric" maxLength={6}
         value={value.amount} onChange={e => onChange({ ...value, amount: e.target.value })} />
-      <select aria-label="Duration unit" value={value.unit} onChange={e => onChange({ ...value, unit: e.target.value })}>
+      <NativeSelect aria-label="Duration unit" value={value.unit} onChange={e => onChange({ ...value, unit: e.target.value })}>
         {units.map(u => <option key={u}>{u}</option>)}
-      </select>
+      </NativeSelect>
       <span id="duration-limit" className="muted">{limit}</span>
     </div>}
   </div>
@@ -65,8 +67,7 @@ export function ConsentDuration({ value, onChange, options, units, limit }: {
 /**
  * Deny and Approve / Allow, sticky at the bottom of the window when the form is taller than it (review.ts; app.css
  * .consent-footer). The form's bottom padding belongs to the footer (`className`), so it stays under the buttons when
- * the footer sticks. Without a top rule, a 12 px band of background above the buttons is taken back from the gap above
- * by a negative margin: a form that fits is laid out as before. Approve is never autofocused (useInitialFocus decides).
+ * the footer sticks. Approve is never autofocused (useInitialFocus decides).
  * `cue` names the first part of the request not yet on screen (review.ts windowCue). It lies over the content just
  * above the footer instead of taking space: the main process sizes the window to the form, which starts in a smaller
  * window, and a line that came and went with that first size would make the window jump. It is always laid out, and
@@ -77,15 +78,14 @@ export function ConsentFooter({ approve, valid, cue, approveRef, className, onDe
   approve: string; valid: boolean; cue: string | null; approveRef: Ref<HTMLButtonElement>; className?: string
   onDeny(): void; children?: ReactNode
 }) {
-  return <footer className={cn('consent-footer ui-flex ui-flex-wrap ui-items-center ui-gap-3 ui-pt-3', className,
-    children ? 'ui-border-0 ui-border-t ui-border-solid ui-border-border' : '-ui-mt-3')}>
+  return <footer className={cn('consent-footer ui-flex ui-flex-wrap ui-items-center ui-gap-3 ui-pt-4 ui-border-0 ui-border-t ui-border-solid ui-border-border', className)}>
     <p id="window-cue" className="consent-cue muted" data-cue="window" data-shown={cue ? '' : undefined}
       aria-hidden={cue ? undefined : true}>{cue ?? '\u00a0'}</p>
     {children && <details className="session-details ui-min-w-0 ui-flex-1 open:ui-basis-full">
       <summary>Request details</summary>
       {children}
     </details>}
-    <div className="modal-actions ui-ml-auto">
+    <div className="ui-ml-auto ui-flex ui-items-center ui-gap-2">
       <Button type="button" variant="ghost-muted" onClick={onDeny}>Deny</Button>
       <Button ref={approveRef} type="submit" disabled={!valid} aria-describedby={cue ? 'window-cue' : undefined}>{approve}</Button>
     </div>

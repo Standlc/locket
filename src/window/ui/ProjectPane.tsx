@@ -12,7 +12,7 @@ import type { EntrySummary, ImportEntry, ProjectSummary } from '../../protocol.j
 import type { Environment, ScopeRule } from '../../types.js'
 import { ENV_NAME_RE, NAME_RE, PROJECT_NAME_RE, RESERVED_ENV_NAMES, RESERVED_NAME_PREFIX } from '../../types.js'
 import type { Actions } from './App.js'
-import { Confirm, Dialog, Menu, Tip, plainInput } from './Parts.js'
+import { Confirm, Dialog, DialogScrollArea, Menu, Tip, plainInput, useDialogExit } from './Parts.js'
 import { EditEntry } from './EntryDialogs.js'
 import { ProjectSettings } from './ProjectSettings.js'
 import { PasswordInput, secretValueProblem } from './PasswordInput.js'
@@ -22,6 +22,8 @@ import { ImportSecrets } from './ImportSecrets.js'
 import { scopeSummary } from './format.js'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DialogFooter, DialogForm } from '@/components/ui/dialog'
+import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { MoreHorizontal, Plus, Settings2, Upload } from 'lucide-react'
@@ -60,7 +62,7 @@ export function projectNameProblem(name: string, projects: readonly { name: stri
 
 /** In a draft's forms: saving creates the project, for this scope (format.ts scopeSummary, shown whole). */
 export function DraftTarget({ id, name, scope, what }: { id?: string; name: string; scope: string; what: 'secret' | 'environment' }): React.JSX.Element {
-  return <p className="field-hint" id={id} data-testid="draft-target">Creates the project {name} for <code className="ui-break-all">{scope}</code> with this {what}.</p>
+  return <FieldDescription id={id} data-testid="draft-target">Creates the project {name} for <code className="ui-break-all">{scope}</code> with this {what}.</FieldDescription>
 }
 
 /** The project's repository scope (format.ts scopeSummary), truncated, whole on hover or keyboard focus. */
@@ -100,7 +102,11 @@ export function ProjectPane(props: {
   const [envDraft, setEnvDraft] = useState('')
   const [adding, setAdding] = useState(false)
   const [settings, setSettings] = useState(false)
+  // Moving or deleting a secret removes its row before the dialog has finished closing.
+  const [entryDialog, setEntryDialog] = useState<{ kind: 'edit' | 'delete'; entry: EntrySummary } | null>(null)
   const [importing, setImporting] = useState<{ name: string; entries: ImportEntry[]; env: string } | null>(null)
+  const envDialog = useDialogExit(() => { setAddingEnv(false); setEnvDraft('') })
+  const secretDialog = useDialogExit(() => setAdding(false))
   const tabId = useId()
   const pendingEnvFocus = useRef<string | null>(null)
   const addEnvButton = useRef<HTMLButtonElement>(null)
@@ -116,6 +122,8 @@ export function ProjectPane(props: {
   }, [draftForm, onDraftForm])
 
   const inTab = project.entries.filter(e => e.env === current)
+  const selectedEntry = entryDialog && inTab.find(e => e.id === entryDialog.entry.id)
+  const entry = selectedEntry ?? entryDialog?.entry
 
   const startImport = async (event: React.MouseEvent<HTMLButtonElement>): Promise<void> => {
     event.currentTarget.focus()
@@ -132,8 +140,7 @@ export function ProjectPane(props: {
     })
     if (response?.type !== 'project') return
     pendingEnvFocus.current = name
-    setAddingEnv(false)
-    setEnvDraft('')
+    envDialog.close()
     props.onCreated(response.project.id, name)
   }
 
@@ -149,7 +156,7 @@ export function ProjectPane(props: {
                 onChange={e => props.onRenameDraft(e.target.value.trim())} {...plainInput} data-testid="draft-name" />
               <ScopeBadge scope={scope} />
             </div>
-            {nameProblem !== null && <div className="field-error" id={`${tabId}-project-error`}>{nameProblem}</div>}
+            {nameProblem !== null && <FieldError id={`${tabId}-project-error`}>{nameProblem}</FieldError>}
           </div>
         ) : (
           <div className="title-row">
@@ -199,7 +206,7 @@ export function ProjectPane(props: {
 
       {addingEnv && (
         <Dialog title="Add an environment"
-          onClose={() => { if (!busy) { setAddingEnv(false); setEnvDraft('') } }}
+          dialog={envDialog} busy={busy}
           onCloseFocusTarget={() => {
             const name = pendingEnvFocus.current
             pendingEnvFocus.current = null
@@ -207,22 +214,22 @@ export function ProjectPane(props: {
             return (name === null ? null : Array.from(document.querySelectorAll<HTMLElement>('[role="tab"][data-env]'))
               .find(tab => tab.dataset.env === name)) ?? addEnvButton.current
           }}>
-          <form className="form" aria-busy={busy} onSubmit={event => { event.preventDefault(); void addEnv() }}>
-            <div className="modal-body">
-              <label className="field">
-                <span className="muted">New environment</span>
-                <Input aria-label="New environment" placeholder="development" value={envDraft} disabled={busy}
+          <DialogForm aria-busy={busy} onSubmit={event => { event.preventDefault(); void addEnv() }}>
+            <DialogScrollArea>
+              <Field>
+                <FieldLabel htmlFor={`${tabId}-new-env`}>New environment</FieldLabel>
+                <Input id={`${tabId}-new-env`} aria-label="New environment" placeholder="development" value={envDraft} disabled={busy}
                   aria-invalid={envProblem !== null} aria-describedby={[isDraftProject ? `${tabId}-env-hint` : '', envProblem !== null ? `${tabId}-env-error` : ''].filter(Boolean).join(' ') || undefined}
                   onChange={event => setEnvDraft(event.target.value)} {...plainInput} data-testid="new-env-input" />
-              </label>
-              {envProblem !== null && <div className="field-error" id={`${tabId}-env-error`}>{envProblem}</div>}
+              </Field>
+              {envProblem !== null && <FieldError id={`${tabId}-env-error`}>{envProblem}</FieldError>}
               {isDraftProject && <DraftTarget id={`${tabId}-env-hint`} name={project.name} scope={scope} what="environment" />}
-            </div>
-            <div className="modal-actions">
-              <Button type="button" variant="ghost-muted" disabled={busy} onClick={() => { setAddingEnv(false); setEnvDraft('') }}>Cancel</Button>
+            </DialogScrollArea>
+            <DialogFooter>
+              <Button type="button" variant="ghost" disabled={busy} onClick={envDialog.close}>Cancel</Button>
               <Button type="submit" disabled={busy || nameProblem !== null || envNameProblem(envDraft.trim(), allTabs) !== null}>Add</Button>
-            </div>
-          </form>
+            </DialogFooter>
+          </DialogForm>
         </Dialog>
       )}
 
@@ -231,7 +238,8 @@ export function ProjectPane(props: {
           <div className="secrets-table">
           <ul className="entries" data-testid="entries">
             {inTab.map(e => (
-              <EntryRow key={e.id} entry={e} project={project} busy={busy} actions={actions} />
+              <EntryRow key={e.id} entry={e} project={project} busy={busy} actions={actions}
+                onDialog={kind => setEntryDialog({ kind, entry: e })} />
             ))}
           </ul>
           </div>
@@ -257,20 +265,35 @@ export function ProjectPane(props: {
           </div>
         )}
         {adding && (
-          <Dialog title="Add a secret" showClose={false} onClose={() => { if (!busy) setAdding(false) }}>
+          <Dialog title="Add a secret" showClose={false} dialog={secretDialog} busy={busy}>
           <AddSecret
             initialEnv={current} environments={envNames} entries={project.entries} busy={busy} blocked={nameProblem}
             draft={isDraftProject ? { name: project.name, scope } : null}
-            onCancel={() => setAdding(false)}
+            onCancel={secretDialog.close}
             onSave={async (env, name, value) => {
               const ok = await actions.saveValue({ projectId: project.id, env, name, value })
-              if (ok) setAdding(false)
+              if (ok) secretDialog.close()
             }}
           />
           </Dialog>
         )}
       </div>
 
+      {entry && entryDialog?.kind === 'edit' && (
+        <EditEntry entry={entry} project={project} busy={busy} actions={actions} available={!!selectedEntry}
+          onClose={() => setEntryDialog(null)} />
+      )}
+      {entry && entryDialog?.kind === 'delete' && (
+        <Confirm available={!!selectedEntry} title={`Delete ${entry.name}?`} action="Delete" danger
+          body={<p>This removes {entry.name} from {project.name} [{entry.env}]. Other environments keep their own {entry.name}.</p>}
+          onClose={() => setEntryDialog(null)}
+          onConfirm={async () => {
+            const id = project.id
+            if (id === null) return false
+            const response = await actions.request({ type: 'remove', project: { id }, env: entry.env, name: entry.name })
+            return response !== null
+          }} />
+      )}
       {settings && project.id !== null && (
         <ProjectSettings project={project as PaneProject & { id: string }} projects={props.projects} busy={busy} actions={actions}
           onClose={() => setSettings(false)} />
@@ -310,56 +333,58 @@ export function AddSecret(props: {
     if (!props.busy && hasEnvironment && problem === null && props.blocked === null && valueProblem === null) void props.onSave(env, name, value)
   }
   return (
-    <form className="form add-form" data-testid="add-form" onSubmit={e => { e.preventDefault(); save() }}>
-      {props.draft !== null && <DraftTarget id={targetId} name={props.draft.name} scope={props.draft.scope} what="secret" />}
-      <div className="field">
-        <label className="muted" htmlFor={envId}>Environment</label>
-        <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={props.busy}>
-          <SelectTrigger id={envId} aria-label="Environment" data-testid="add-environment" aria-invalid={!hasEnvironment}
-            aria-describedby={!hasEnvironment ? envErrorId : undefined}>
-            <SelectValue placeholder="Environment" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectLabel>Environment</SelectLabel>
-              {props.environments.map(environment => <SelectItem key={environment} value={environment}>{environment}</SelectItem>)}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        {!hasEnvironment && <div className="field-error" id={envErrorId}>Choose an environment</div>}
-      </div>
-      <fieldset className="field add-fields-row">
-        <legend className="muted">Secret</legend>
-        <div className="field">
-          <Input autoFocus data-autofocus aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={props.busy} onChange={e => setName(e.target.value)} {...plainInput}
-            aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? errorId : undefined} data-testid="add-name" />
-          {name.length > 0 && problem !== null && <div className="field-error" id={errorId}>{problem}</div>}
-        </div>
-        <div className="field">
-          <PasswordInput id={valueId} aria-label="Value" value={value} disabled={props.busy} placeholder="Secret value"
-            onChange={event => setValue(event.target.value)} data-testid="add-value"
-            aria-invalid={value.length > 0 && valueProblem !== null}
-            aria-describedby={value.length > 0 && valueProblem !== null ? `${valueId}-error` : undefined} />
-          {value.length > 0 && valueProblem !== null && <div className="field-error" id={`${valueId}-error`}>{valueProblem}</div>}
-        </div>
-      </fieldset>
-      <div className="row-actions end">
-        <Button type="button" variant="ghost-muted" disabled={props.busy} onClick={props.onCancel} data-testid="add-cancel">Cancel</Button>
+    <DialogForm data-testid="add-form" onSubmit={e => { e.preventDefault(); save() }}>
+      <DialogScrollArea>
+        {props.draft !== null && <DraftTarget id={targetId} name={props.draft.name} scope={props.draft.scope} what="secret" />}
+        <Field>
+          <FieldLabel htmlFor={envId}>Environment</FieldLabel>
+          <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={props.busy}>
+            <SelectTrigger id={envId} aria-label="Environment" data-testid="add-environment" aria-invalid={!hasEnvironment}
+              aria-describedby={!hasEnvironment ? envErrorId : undefined}>
+              <SelectValue placeholder="Environment" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Environment</SelectLabel>
+                {props.environments.map(environment => <SelectItem key={environment} value={environment}>{environment}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {!hasEnvironment && <FieldError id={envErrorId}>Choose an environment</FieldError>}
+        </Field>
+        <FieldSet className="ui-grid ui-grid-cols-2 ui-gap-2">
+          <FieldLegend>Secret</FieldLegend>
+          <Field>
+            <Input autoFocus data-autofocus aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={props.busy} onChange={e => setName(e.target.value)} {...plainInput}
+              aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? errorId : undefined} data-testid="add-name" />
+            {name.length > 0 && problem !== null && <FieldError id={errorId}>{problem}</FieldError>}
+          </Field>
+          <Field>
+            <PasswordInput id={valueId} aria-label="Value" value={value} disabled={props.busy} placeholder="Secret value"
+              onChange={event => setValue(event.target.value)} data-testid="add-value"
+              aria-invalid={value.length > 0 && valueProblem !== null}
+              aria-describedby={value.length > 0 && valueProblem !== null ? `${valueId}-error` : undefined} />
+            {value.length > 0 && valueProblem !== null && <FieldError id={`${valueId}-error`}>{valueProblem}</FieldError>}
+          </Field>
+        </FieldSet>
+      </DialogScrollArea>
+      <DialogFooter>
+        <Button type="button" variant="ghost" disabled={props.busy} onClick={props.onCancel} data-testid="add-cancel">Cancel</Button>
         <Button type="submit" disabled={props.busy || !hasEnvironment || problem !== null || props.blocked !== null || valueProblem !== null}
           aria-describedby={props.draft !== null ? targetId : undefined} data-testid="add-enter-value">Save secret</Button>
-      </div>
-    </form>
+      </DialogFooter>
+    </DialogForm>
   )
 }
 
-function EntryRow({ entry, project, busy, actions }: {
+function EntryRow({ entry, project, busy, actions, onDialog }: {
+  onDialog: (kind: 'edit' | 'delete') => void
   entry: EntrySummary
   project: PaneProject
   busy: boolean
   actions: Actions
 }): React.JSX.Element {
   const [menu, setMenu] = useState(false)
-  const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null)
   const id = project.id as string
   // The initial value can be timestamped just before the entry is created.
   const updated = Date.parse(entry.updated_at) > Date.parse(entry.created_at)
@@ -387,20 +412,10 @@ function EntryRow({ entry, project, busy, actions }: {
           trigger={<Button type="button" variant="ghost" size="icon" aria-label={`More for ${entry.name}`} disabled={busy}
             data-more={entry.name}><MoreHorizontal aria-hidden="true" /></Button>}
           items={[
-              { label: 'Edit', onSelect: () => setDialog('edit') },
-              { label: 'Delete', danger: true, onSelect: () => setDialog('delete') },
+              { label: 'Edit', onSelect: () => onDialog('edit') },
+              { label: 'Delete', danger: true, onSelect: () => onDialog('delete') },
             ]} />
       </div>
-      {dialog === 'edit' && <EditEntry entry={entry} project={project} busy={busy} actions={actions} onClose={() => setDialog(null)} />}
-      {dialog === 'delete' && (
-        <Confirm title={`Delete ${entry.name}?`} action="Delete" danger
-          body={<p>This removes {entry.name} from {project.name} [{entry.env}]. Other environments keep their own {entry.name}.</p>}
-          onCancel={() => setDialog(null)}
-          onConfirm={async () => {
-            const response = await actions.request({ type: 'remove', project: { id }, env: entry.env, name: entry.name })
-            if (response !== null) setDialog(null)
-          }} />
-      )}
     </li>
   )
 }

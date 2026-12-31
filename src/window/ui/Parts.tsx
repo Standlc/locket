@@ -1,5 +1,5 @@
 /** Shared feedback and shadcn dialogs, menus, and toasts. */
-import { Fragment, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type KeyboardEvent } from 'react'
+import { Fragment, memo, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type KeyboardEvent } from 'react'
 import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -58,7 +58,7 @@ function handleDisclosureTab(event: KeyboardEvent<HTMLDivElement>): void {
   if (!first || active === root || (!event.shiftKey && active === last) || (event.shiftKey && active === first)) {
     event.preventDefault()
     event.stopPropagation()
-    ;(event.shiftKey ? last : first)?.focus({ preventScroll: true })
+    ;(event.shiftKey ? last : first)?.focus()
   }
 }
 
@@ -149,12 +149,17 @@ export function AppNotice({ updateVersion, onInstall, onDismissUpdate }: Omit<Up
 function DialogFeedback(): React.JSX.Element | null {
   const id = useId()
   const { notice, onDismiss, activeDialog, registerDialog } = useContext(FeedbackContext)
+  const alertRef = useRef<HTMLDivElement>(null)
   // Opening a dialog shouldn't repeat a stale error from another action.
   const initialNotice = useRef(notice)
   useEffect(() => registerDialog(id), [id, registerDialog])
+  useEffect(() => {
+    // A long form can be submitted with the error area far above the visible fields.
+    if (alertRef.current?.parentElement?.scrollTop) alertRef.current.scrollIntoView({ block: 'start' })
+  }, [notice])
   if (activeDialog !== id || notice === initialNotice.current || notice === null) return null
   const [message, ...details] = notice.text.split('\n')
-  return <Alert variant="destructive" className="ui-pr-10 ui-break-words" data-testid="notice">
+  return <Alert ref={alertRef} variant="destructive" className="ui-pr-10 ui-break-words" data-testid="notice">
     <CircleAlert className="ui-size-4" aria-hidden="true" />
     <AlertTitle>{message}</AlertTitle>
     {(details.length > 0 || notice.hints.length > 0) && <AlertDescription>
@@ -190,18 +195,56 @@ export function ApprovalOverlay(): React.JSX.Element {
   )
 }
 
-export function Dialog({ title, description, headerAside, children, onClose, wide, onCloseFocusTarget, showClose = true }: { title: string; description?: ReactNode; headerAside?: ReactNode; children: ReactNode; onClose: () => void; wide?: boolean; onCloseFocusTarget?: () => HTMLElement | null; showClose?: boolean }): React.JSX.Element {
+/** Keep the form mounted until Radix has finished the exit animation and released its focus scope. */
+export function useDialogExit(onClosed: () => void, available = true) {
+  const [closing, setClosing] = useState(false)
+  const open = available && !closing
+  return {
+    open,
+    close: () => setClosing(true),
+    finish: () => {
+      if (open) return
+      setClosing(false)
+      onClosed()
+    },
+  }
+}
+
+// A successful save can make the draft appear to be a duplicate during the fade.
+const DialogContents = memo(function DialogContents({ children }: { open: boolean; children: ReactNode }) {
+  return <>{children}</>
+}, (_, next) => !next.open)
+
+/** Keep the space above the footer inside the scroller so it appears after the last item. */
+export function DialogScrollArea({ children }: { children: ReactNode }): React.JSX.Element {
+  return <div data-slot="dialog-body" className="-ui-mx-5 ui-grid ui-min-h-0 ui-grid-cols-1 ui-content-start ui-gap-5 ui-overflow-y-auto ui-overscroll-contain ui-scroll-pt-1 ui-scroll-pb-5 ui-px-5 ui-pt-1 ui-pb-5">
+    <DialogFeedback />
+    {children}
+  </div>
+}
+
+export function Dialog({ title, description, headerAside, children, dialog, busy, onCloseFocusTarget, showClose = true }: {
+  title: string
+  description?: ReactNode
+  headerAside?: ReactNode
+  children: ReactNode
+  dialog: ReturnType<typeof useDialogExit>
+  busy?: boolean
+  onCloseFocusTarget?: () => HTMLElement | null
+  showClose?: boolean
+}): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const returnFocus = useReturnFocus()
   return (
-    <DialogRoot open onOpenChange={open => { if (!open) onClose() }}>
-      <DialogContent ref={ref} showClose={showClose} className={wide ? 'ui-max-w-[540px]' : undefined} {...(description === undefined ? { 'aria-describedby': undefined } : {})}
+    <DialogRoot open={dialog.open} onOpenChange={open => { if (!open && !busy) dialog.close() }}>
+      <DialogContent ref={ref} inert={!dialog.open} showClose={showClose}
         onCloseAutoFocus={event => {
           const target = onCloseFocusTarget?.()
           if (target?.isConnected && !target.matches(':disabled')) {
             event.preventDefault()
             target.focus({ preventScroll: true })
           } else returnFocus(event)
+          dialog.finish()
         }} onKeyDownCapture={handleDisclosureTab}
         onOpenAutoFocus={event => {
           event.preventDefault()
@@ -211,38 +254,49 @@ export function Dialog({ title, description, headerAside, children, onClose, wid
             ?? all.find(el => !el.hasAttribute('data-dialog-close')) ?? ref.current
           first?.focus({ preventScroll: true })
         }}>
-        <DialogHeader className={showClose ? undefined : 'ui-pr-0'}>
-          {headerAside ? <div className="dialog-title-row"><DialogTitle>{title}</DialogTitle>{headerAside}</div> : <DialogTitle>{title}</DialogTitle>}
-          {description !== undefined && <DialogDescription>{description}</DialogDescription>}
-        </DialogHeader>
-        <DialogFeedback />
-        {children}
+        <DialogContents open={dialog.open}>
+          <DialogHeader className={showClose ? 'ui-pr-8 [&_h2]:ui-leading-6' : undefined}>
+            {headerAside ? <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2"><DialogTitle>{title}</DialogTitle>{headerAside}</div> : <DialogTitle>{title}</DialogTitle>}
+            {description !== undefined && <DialogDescription>{description}</DialogDescription>}
+          </DialogHeader>
+          {children}
+        </DialogContents>
       </DialogContent>
     </DialogRoot>
   )
 }
 
-export function Confirm({ title, body, action, danger, onCancel, onConfirm }: {
+export function Confirm({ title, body, action, danger, available, onClose, onConfirm }: {
   title: string
   body?: ReactNode
   action: string
   danger?: boolean
-  onCancel: () => void
-  onConfirm: () => void
+  available?: boolean
+  onClose: () => void
+  onConfirm: () => Promise<boolean>
 }): React.JSX.Element {
   const returnFocus = useReturnFocus()
+  const dialog = useDialogExit(onClose, available)
   return (
-    <AlertDialog open onOpenChange={open => { if (!open) onCancel() }}>
-      <AlertDialogContent onCloseAutoFocus={returnFocus}>
+    <AlertDialog open={dialog.open} onOpenChange={open => { if (!open) dialog.close() }}>
+      <AlertDialogContent inert={!dialog.open} onCloseAutoFocus={event => {
+        returnFocus(event)
+        dialog.finish()
+      }}>
         <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription asChild><div className="ui-text-xs ui-leading-relaxed">{body}</div></AlertDialogDescription>
+          {/* Long secret names are repeated in full in the scrollable description. */}
+          <AlertDialogTitle className="ui-line-clamp-3">{title}</AlertDialogTitle>
         </AlertDialogHeader>
-        <DialogFeedback />
+        <DialogScrollArea>
+          <AlertDialogDescription asChild><div className="ui-text-xs ui-leading-relaxed">{body}</div></AlertDialogDescription>
+        </DialogScrollArea>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction variant={danger ? 'destructive' : 'default'}
-            onClick={event => { event.preventDefault(); onConfirm() }}>{action}</AlertDialogAction>
+            onClick={async event => {
+              event.preventDefault()
+              if (await onConfirm()) dialog.close()
+            }}>{action}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

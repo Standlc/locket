@@ -1,17 +1,18 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { ImportEntry } from '../../protocol.js'
 import { MAX_VALUE_BYTES, NAME_RE, RESERVED_NAME_PREFIX } from '../../types.js'
 import { MAX_IMPORT_ENTRIES, MAX_IMPORT_NAME_CHARS, MAX_IMPORT_VALUE_BYTES } from '../../import-file.js'
 import type { Actions } from './App.js'
 import type { PaneProject } from './ProjectPane.js'
-import { Dialog, Tip, plainInput } from './Parts.js'
-import { PasswordInput } from './PasswordInput.js'
+import { Dialog, DialogScrollArea, Tip, plainInput, useDialogExit } from './Parts.js'
+import { PasswordControl, PasswordInput, PasswordTextarea } from './PasswordInput.js'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { DialogFooter, DialogForm } from '@/components/ui/dialog'
+import { Field, FieldError, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Eye, EyeOff, Trash2 } from 'lucide-react'
+import { Trash2 } from 'lucide-react'
 
 interface DraftEntry extends ImportEntry { id: number }
 
@@ -21,6 +22,28 @@ function nameProblem(name: string, duplicate: boolean): string | null {
   if (!NAME_RE.test(name)) return 'Letters, digits and _, not starting with a digit'
   if (name.startsWith(RESERVED_NAME_PREFIX)) return `Names starting with ${RESERVED_NAME_PREFIX} are reserved`
   return duplicate ? 'This name appears more than once in the import' : null
+}
+
+/** Share the warning line across columns so the inputs and remove button stay aligned. */
+function ImportField({ id, warning, error, children }: {
+  id: string
+  warning: string | null
+  error: string | null
+  children: (describedBy: string | undefined) => ReactNode
+}): React.JSX.Element {
+  const warningId = warning ? `${id}-warning` : undefined
+  const errorId = error ? `${id}-error` : undefined
+  return <Field className="ui-contents">
+    <div className="ui-row-start-1 ui-self-end">
+      {warning && <p id={warningId} className="-ui-mx-0.5 ui-rounded-t-[calc(var(--ui-radius)+2px)] ui-bg-[var(--warn-bg)] ui-px-2.5 ui-py-0.5 ui-text-[11px] ui-leading-4 ui-text-[var(--warn)]">{warning}</p>}
+    </div>
+    <div className="ui-row-start-2">
+      <div className={warning ? '-ui-mx-0.5 ui-rounded-b-[calc(var(--ui-radius)+2px)] ui-bg-[var(--warn-bg)] ui-px-0.5 ui-pb-0.5' : undefined}>
+        {children([errorId, warningId].filter(Boolean).join(' ') || undefined)}
+      </div>
+      {error && <FieldError id={errorId} className="ui-mt-1.5">{error}</FieldError>}
+    </div>
+  </Field>
 }
 
 /** Multiline .env drafts must keep their line breaks when revealed or edited. */
@@ -56,17 +79,9 @@ function ImportValue(props: { id: string; value: string; disabled: boolean; inva
       setMultiline(true)
       props.onChange(props.value.slice(0, start) + pasted + props.value.slice(end))
     }} />
-  const label = shown ? 'Hide value' : 'Show value'
-  return <div className="password-input import-multiline">
-    <Textarea ref={textarea} {...plainInput} {...common} autoComplete="off" rows={2}
-      className={shown ? 'import-value-textarea' : 'import-value-textarea import-value-masked'}
-      onChange={event => props.onChange(event.target.value)} />
-    <Tip content={label}><Button type="button" variant="ghost" size="icon" className="password-toggle hover:ui-bg-transparent"
-      disabled={props.disabled} aria-label={label} aria-pressed={shown}
-      onMouseDown={event => event.preventDefault()} onClick={() => setShown(current => !current)}>
-      {shown ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-    </Button></Tip>
-  </div>
+  return <PasswordControl shown={shown} disabled={props.disabled} onToggle={() => setShown(current => !current)}>
+    <PasswordTextarea ref={textarea} {...common} shown={shown} onChange={event => props.onChange(event.target.value)} />
+  </PasswordControl>
 }
 
 export function ImportSecrets({ project, file, initialEnv, busy, actions, onClose }: {
@@ -74,9 +89,10 @@ export function ImportSecrets({ project, file, initialEnv, busy, actions, onClos
   file: { name: string; entries: ImportEntry[] }
   initialEnv: string
   busy: boolean
-  actions: Actions
+  actions: Pick<Actions, 'importValues'>
   onClose: () => void
 }): React.JSX.Element {
+  const dialog = useDialogExit(onClose)
   const [env, setEnv] = useState(initialEnv)
   const [rows, setRows] = useState<DraftEntry[]>(() => file.entries.map((entry, id) => ({ ...entry, id })))
   const prefix = useId()
@@ -112,66 +128,57 @@ export function ImportSecrets({ project, file, initialEnv, busy, actions, onClos
   }
   const save = async (): Promise<void> => {
     if (busy || !canImport) return
-    if (await actions.importValues(project.id, env, rows.map(({ name, value }) => ({ name, value })))) onClose()
+    if (await actions.importValues(project.id, env, rows.map(({ name, value }) => ({ name, value })))) dialog.close()
   }
-  return <Dialog title="Import secrets" description={file.name} wide showClose={false} onClose={() => { if (!busy) onClose() }}
+  return <Dialog title="Import secrets" description={file.name} showClose={false} dialog={dialog} busy={busy}
     headerAside={warningSummary ? <Badge variant="warning" className="ui-rounded-full" role="status">
       {warningSummary}
     </Badge> : undefined}>
-    <form className="form import-form" data-testid="import-form" aria-busy={busy} onSubmit={event => { event.preventDefault(); void save() }}>
-      <div className="field">
-        <label className="muted" htmlFor={`${prefix}-env`}>Environment</label>
-        <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={busy}>
-          <SelectTrigger id={`${prefix}-env`} aria-label="Environment" aria-invalid={!hasEnvironment} aria-describedby={!hasEnvironment ? `${prefix}-env-error` : undefined} data-testid="import-environment">
-            <SelectValue placeholder="Environment" />
-          </SelectTrigger>
-          <SelectContent><SelectGroup><SelectLabel>Environment</SelectLabel>
-            {project.environments.map(environment => <SelectItem key={environment.name} value={environment.name}>{environment.name}</SelectItem>)}
-          </SelectGroup></SelectContent>
-        </Select>
-        {!hasEnvironment && <div className="field-error" id={`${prefix}-env-error`}>Choose an environment</div>}
-      </div>
-      <fieldset className="field">
-        <legend className="muted">Secrets</legend>
-        <div className="import-scroll">
-          <div className="import-rows" role="list" aria-label="Secrets to import">
-            {rows.length === 0 && <p className="muted import-empty">No secrets selected</p>}
+    <DialogForm data-testid="import-form" aria-busy={busy} onSubmit={event => { event.preventDefault(); void save() }}>
+      <DialogScrollArea>
+        <Field>
+          <FieldLabel htmlFor={`${prefix}-env`}>Environment</FieldLabel>
+          <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={busy}>
+            <SelectTrigger id={`${prefix}-env`} aria-label="Environment" aria-invalid={!hasEnvironment} aria-describedby={!hasEnvironment ? `${prefix}-env-error` : undefined} data-testid="import-environment">
+              <SelectValue placeholder="Environment" />
+            </SelectTrigger>
+            <SelectContent><SelectGroup><SelectLabel>Environment</SelectLabel>
+              {project.environments.map(environment => <SelectItem key={environment.name} value={environment.name}>{environment.name}</SelectItem>)}
+            </SelectGroup></SelectContent>
+          </Select>
+          {!hasEnvironment && <FieldError id={`${prefix}-env-error`}>Choose an environment</FieldError>}
+        </Field>
+        <FieldSet>
+          <FieldLegend>Secrets</FieldLegend>
+          <div className="ui-flex ui-flex-col ui-gap-2" role="list" aria-label="Secrets to import">
+            {rows.length === 0 && <p className="ui-px-2 ui-py-3 ui-text-center ui-text-muted-foreground">No secrets selected</p>}
             {rows.map((row, index) => {
               const problem = problems[index]!
-              const overwrite = existingNames.has(row.name)
-              const warning = overwrite
-                ? 'Conflict. The secret will be overwritten'
-                : row.value === '' ? 'Empty secret' : null
               const rowId = `${prefix}-${row.id}`
-              return <div key={row.id} className="import-item" role="listitem" data-import-row={row.id}>
-                <div className={`import-row-fields${warning !== null ? ' import-item-warning' : ''}`}>
-                  {warning !== null && <p className="import-row-warning" id={`${rowId}-warning`}>{warning}</p>}
-                  <div className="field">
-                    <Input aria-label="Name" placeholder="YOUR_VARIABLE" value={row.name} disabled={busy} {...plainInput}
-                      onChange={event => update(row.id, { name: event.target.value })} aria-invalid={problem.name !== null}
-                      aria-describedby={problem.name !== null ? `${rowId}-name-error` : warning !== null ? `${rowId}-warning` : undefined} />
-                    {problem.name !== null && <div className="field-error" id={`${rowId}-name-error`}>{problem.name}</div>}
-                  </div>
-                  <div className="field">
-                    <ImportValue id={`${rowId}-value`} value={row.value} disabled={busy} invalid={problem.value !== null}
-                      describedBy={problem.value !== null ? `${rowId}-value-error` : warning !== null ? `${rowId}-warning` : undefined}
-                      onChange={value => update(row.id, { value })} />
-                    {problem.value !== null && <div className="field-error" id={`${rowId}-value-error`}>{problem.value}</div>}
-                  </div>
-                </div>
-                <Tip content="Remove from import"><Button type="button" variant="ghost-muted" size="icon" disabled={busy}
+              return <div key={row.id} className="ui-grid ui-grid-cols-[repeat(2,minmax(0,1fr))_24px] ui-items-start ui-gap-x-2" role="listitem" data-import-row={row.id}>
+                <ImportField id={`${rowId}-name`} error={problem.name}
+                  warning={existingNames.has(row.name) ? 'Conflict. The secret will be overwritten' : null}>
+                  {describedBy => <Input aria-label="Name" placeholder="YOUR_VARIABLE" value={row.name} disabled={busy} {...plainInput}
+                    onChange={event => update(row.id, { name: event.target.value })} aria-invalid={problem.name !== null}
+                    aria-describedby={describedBy} />}
+                </ImportField>
+                <ImportField id={`${rowId}-value`} error={problem.value} warning={row.value === '' ? 'Empty secret' : null}>
+                  {describedBy => <ImportValue id={`${rowId}-value`} value={row.value} disabled={busy} invalid={problem.value !== null}
+                    describedBy={describedBy} onChange={value => update(row.id, { value })} />}
+                </ImportField>
+                <Tip content="Remove from import"><Button type="button" variant="ghost-muted" size="icon" disabled={busy} className="ui-row-start-2"
                   ref={element => { if (element) removeButtons.current.set(row.id, element); else removeButtons.current.delete(row.id) }}
                   aria-label={`Remove ${row.name || `secret ${index + 1}`} from import`} onClick={() => remove(row.id)}><Trash2 aria-hidden="true" /></Button></Tip>
               </div>
             })}
           </div>
-        </div>
-      </fieldset>
-      {formProblem !== null && <div className="field-error" role="alert">{formProblem}</div>}
-      <div className="modal-actions">
-        <Button ref={cancel} type="button" variant="ghost-muted" disabled={busy} onClick={onClose}>Cancel</Button>
+        </FieldSet>
+        {formProblem !== null && <FieldError role="alert">{formProblem}</FieldError>}
+      </DialogScrollArea>
+      <DialogFooter>
+        <Button ref={cancel} type="button" variant="ghost" disabled={busy} onClick={dialog.close}>Cancel</Button>
         <Button type="submit" disabled={busy || !canImport}>Import {rows.length} {rows.length === 1 ? 'secret' : 'secrets'}</Button>
-      </div>
-    </form>
+      </DialogFooter>
+    </DialogForm>
   </Dialog>
 }

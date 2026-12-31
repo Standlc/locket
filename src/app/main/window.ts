@@ -15,8 +15,7 @@
  *   every keyboard event reaching the page (before-input-event; the page's own overlay, driven by the bridge's
  *   `approval` event, takes the clicks) and makes the window unfocusable, so a click on it cannot make it key or main
  *   while the helper's panel or the Touch ID sheet waits. setEnabled(false) is not used: on macOS it attaches an
- *   invisible sheet, which would queue the passphrase sheet behind it. While a passphrase or setup sheet is open the
- *   window is focusable again (the sheet needs its parent). end() undoes all of it and, when the window is not
+ *   invisible sheet. While a passphrase dialog is open, the window accepts input in the isolated dialog view. end() undoes all of it and, when the window is not
  *   focused, activates the app (live builds only).
  */
 import path from 'node:path'
@@ -89,7 +88,7 @@ export class MainWindow {
     const wc = win.webContents
     hardenContents(wc, { allowed: [this.startUrl], log: o.log, label: 'main', onSubframe: () => { this.subframeEnds++ } })
     wc.on('before-input-event', event => {
-      if (this.blocking) event.preventDefault()
+      if (this.blocking || this.sheetOpen) event.preventDefault()
     })
     win.on('page-title-updated', event => event.preventDefault())
     wc.on('dom-ready', () => {
@@ -172,14 +171,22 @@ export class MainWindow {
     this.o.log.event('activate', { called: activate, reason })
   }
 
-  /** A passphrase or setup sheet is about to attach: the window must be able to become key for it. */
+  /** Keep the underlying document out of the tab order and accessibility tree while the dialog has focus. */
   sheetWillOpen(): void {
     this.sheetOpen = true
-    if (this.live && !this.win.isDestroyed()) this.win.setFocusable(true)
+    if (this.win.isDestroyed()) return
+    void this.win.webContents.executeJavaScriptInIsolatedWorld(1001, [{ code: 'document.documentElement.inert = true' }]).catch(() => {})
+    if (this.live) {
+      this.win.setFocusable(true)
+      if (!this.win.isFocused()) this.bringForward('passphrase', true)
+    }
   }
 
   sheetDidClose(): void {
     this.sheetOpen = false
-    if (this.live && this.blocking && !this.win.isDestroyed()) this.win.setFocusable(false)
+    if (this.win.isDestroyed()) return
+    void this.win.webContents.executeJavaScriptInIsolatedWorld(1001, [{ code: 'document.documentElement.inert = false' }]).catch(() => {})
+    if (this.live && this.blocking) this.win.setFocusable(false)
+    else if (this.live && this.win.isFocused()) this.win.webContents.focus()
   }
 }

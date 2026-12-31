@@ -3,6 +3,7 @@ import * as React from "react"
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
 import { cn } from "@/lib/utils"
+import { DialogHeader as AlertDialogHeader, DialogFooter as AlertDialogFooter, dialogContentBase, dialogOverlayBase } from "@/components/ui/dialog"
 import { buttonVariants, type ButtonProps } from "@/components/ui/button"
 
 const AlertDialog = AlertDialogPrimitive.Root
@@ -12,10 +13,7 @@ const AlertDialogOverlay = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Overlay>
 >(({ className, ...props }, ref) => (
   <AlertDialogPrimitive.Overlay
-    className={cn(
-      "ui-fixed ui-inset-0 ui-z-50 ui-bg-black/40 data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0",
-      className
-    )}
+    className={cn(dialogOverlayBase, className)}
     {...props}
     ref={ref}
   />
@@ -31,43 +29,12 @@ const AlertDialogContent = React.forwardRef<
     <AlertDialogPrimitive.Content
       data-slot="alert-dialog-content"
       ref={ref}
-      className={cn(
-        "ui-fixed ui-left-[50%] ui-top-[50%] ui-z-50 ui-grid ui-w-[calc(100%-32px)] ui-max-w-[400px] ui-max-h-[calc(100vh-48px)] ui-overflow-y-auto ui-translate-x-[-50%] ui-translate-y-[-50%] ui-gap-4 ui-border ui-border-solid ui-border-border/50 ui-bg-popover ui-p-5 ui-shadow-lg ui-duration-200 data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0 data-[state=closed]:ui-zoom-out-95 data-[state=open]:ui-zoom-in-95 data-[state=closed]:ui-slide-out-to-left-1/2 data-[state=closed]:ui-slide-out-to-top-[48%] data-[state=open]:ui-slide-in-from-left-1/2 data-[state=open]:ui-slide-in-from-top-[48%] ui-rounded-xl",
-        className
-      )}
+      className={cn(dialogContentBase, className)}
       {...props}
     />
   </AlertDialogPrimitive.Portal>
 ))
 AlertDialogContent.displayName = AlertDialogPrimitive.Content.displayName
-
-const AlertDialogHeader = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn(
-      "ui-flex ui-flex-col ui-space-y-2 ui-text-left",
-      className
-    )}
-    {...props}
-  />
-)
-AlertDialogHeader.displayName = "AlertDialogHeader"
-
-const AlertDialogFooter = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn(
-      "ui-flex ui-flex-row ui-justify-end ui-gap-2",
-      className
-    )}
-    {...props}
-  />
-)
-AlertDialogFooter.displayName = "AlertDialogFooter"
 
 const AlertDialogTitle = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Title>,
@@ -115,7 +82,7 @@ const AlertDialogCancel = React.forwardRef<
     data-slot="button"
     ref={ref}
     className={cn(
-      buttonVariants({ variant: "ghost-muted", size }),
+      buttonVariants({ variant: "ghost", size }),
       className
     )}
     {...props}

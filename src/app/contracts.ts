@@ -74,7 +74,7 @@ export function parseDevUrl(raw: string): { url: string; origin: string } | null
 
 // ---------------------------------------------------------------------------
 // The vault on screen. A vault other than the account's default one (home.ts shownVault) is named wherever the
-// window is: its title, a badge in the page (the `ready` reply's `vault`), and the unlock and setup screens and sheets.
+// window is: its title, the sidebar (the `ready` reply's `vault`), and the unlock and setup screens and sheets.
 
 /**
  * A path or other text from outside the app, as the window shows it (home.ts shownVault, the page's format.ts

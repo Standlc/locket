@@ -438,8 +438,9 @@ folder and repositories it lists as `↵`. The `locket run` banner prints the co
 unknown option or command quotes it as you typed it.
 
 Opened from Finder or the Dock, the app always uses this folder in your account's home folder, even when `HOME`
-points elsewhere. A window on any other vault, opened with `--home` or `LOCKET_HOME`, says so. Its title, a badge at
-the top of the window, and the unlock, setup and passphrase prompts show the vault's folder.
+points elsewhere. A window on any other vault, opened with `--home` or `LOCKET_HOME`, says so. Its title and the
+unlock, setup and passphrase prompts show the vault's folder. The sidebar says **Separate vault**, with the folder
+shown when you point at it.
 
 ## From a checkout
 

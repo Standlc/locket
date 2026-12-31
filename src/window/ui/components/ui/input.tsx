@@ -7,6 +7,7 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
     return (
       <input
         data-slot="input"
+        size={36}
         type={type}
         className={cn(
           fieldControl,
