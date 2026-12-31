@@ -26,7 +26,7 @@ const Toaster = React.forwardRef<HTMLElement, ToasterProps>(({ className, toastO
         title: '!ui-text-xs !ui-font-medium !ui-leading-4',
         description: '!ui-text-xs !ui-leading-4 !ui-text-muted-foreground',
         icon: '!ui-m-0 !ui-mt-px !ui-size-4 !ui-text-destructive [&_svg]:!ui-m-0 [&_svg]:!ui-size-4',
-        closeButton: '!ui-left-auto !ui-right-2 !ui-top-2 !ui-size-6 !ui-transform-none !ui-rounded !ui-border-0 !ui-bg-transparent !ui-text-muted-foreground hover:!ui-bg-accent hover:!ui-text-foreground focus-visible:!ui-shadow-none focus-visible:!ui-outline focus-visible:!ui-outline-1 focus-visible:!ui-outline-ring/50',
+        closeButton: '!ui-left-auto !ui-right-2 !ui-top-2 !ui-size-6 !ui-transform-none !ui-rounded !ui-border-0 !ui-bg-transparent !ui-text-muted-foreground ![transition-property:opacity,background,color] hover:!ui-bg-accent hover:!ui-text-foreground focus-visible:!ui-shadow-none focus-visible:!ui-outline focus-visible:!ui-outline-1 focus-visible:!ui-outline-ring/50',
         actionButton: 'group-[.toast]:ui-bg-primary group-[.toast]:ui-text-primary-foreground',
         cancelButton: 'group-[.toast]:ui-bg-muted group-[.toast]:ui-text-muted-foreground',
         ...toastOptions?.classNames,

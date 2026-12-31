@@ -61,7 +61,9 @@ export function hardenedWebPreferences(o: PreferencesOptions): WebPreferences {
     preload: o.preload,
     safeDialogs: true,
     disableDialogs: true,
-    disableBlinkFeatures: 'FileSystemAccessLocal',
+    // CompositeBGColorAnimation is not about security. Before Chrome 159 (crbug.com/575916161), a control whose background
+    // and text fade together can flash its first background for a frame as the fade ends. Drop it once Electron has 159.
+    disableBlinkFeatures: 'FileSystemAccessLocal,CompositeBGColorAnimation',
   }
 }
 

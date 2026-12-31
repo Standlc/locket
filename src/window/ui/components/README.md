@@ -84,6 +84,9 @@ Name, environment and value changes save atomically; name collisions block savin
 native approval on each show, then loads it into the editable field. Cancellation leaves it masked. Unedited values
 are omitted on Save; multiline values retain their line breaks. Moving follows the destination tab after success.
 The value eye toggle and Cancel/Save actions remain keyboard accessible. Use `YOUR_VARIABLE` for the name placeholder.
+Everything that hover, press or disabled changes in a control fades together over 150ms (`controlBase`), so nothing
+jumps while the rest fades. The focus ring shows at once, and so do menu and select highlights, to stay with the pointer.
+Don't use `ui-duration-*` alone: without a transition property it animates all of them.
 Tooltips supplement accessible names, open on hover or when a key moves the focus to the control, and close on
 Escape/activation. Focus returned by code, as when a dialog closes, never opens one. An arrow points at the control.
 A tooltip closes when the pointer leaves its control and never blocks what it covers; pass `hoverable` to `Tip` only when people need to reach its content.
