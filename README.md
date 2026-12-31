@@ -163,6 +163,12 @@ changes one. `--project NAME` picks any project from any directory, `run` includ
 
 ### Let an agent run programs: tokens
 
+To give Codex and Claude Code the instructions for this project, open the project’s **Settings** in Locket,
+click **Add agent skill…**, and select the checkout to use. From a terminal in the repo you can also run
+`locket skill install`. Commit `.agents/skills/locket/SKILL.md` and `.claude/skills/locket/SKILL.md`
+to share the skill. Both point agents to `locket skill show`, which prints the guide for their installed CLI
+and works offline with the vault locked. Installing the skill grants no access to secrets.
+
 An agent asks for exactly what a command needs:
 
     $ locket request --env staging --only PSQL_URL,STRIPE_KEY --for 1h --as "claude: fix the payment tests"
@@ -259,6 +265,7 @@ on revoke, and when their project or environment is removed.
 | `locket import FILE [--env E] [--dry-run]` · `export [--env E] --i-know` | dotenv in and out |
 | `locket run [--env E] [--project P] [--only A,B] [--strict] [-q] [--no-mask] -- CMD…` | run a program |
 | `locket request --env E --only A,B [--project P] [--for D] [--as LABEL]` | request an agent token |
+| `locket skill install` · `locket skill show` | add the repo skill for Codex and Claude Code, or print the local agent guide |
 | `locket project ls \| add NAME \| rename OLD NEW \| rm NAME [--yes]` | projects |
 | `locket env ls \| add E [--inject-as VAR] \| rename A B \| rm E [--yes] \| default [E]` | environments |
 | `locket grants ls \| revoke (ID \| --all)` · `lock` · `log` | grants, tokens, audit |

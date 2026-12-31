@@ -219,6 +219,7 @@ export const requestSchema: z.ZodType<Request> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('list'), ...base }),
   z.object({ type: z.literal('describe_dir'), ...base, dir: z.string() }),
   z.object({ type: z.literal('project_directory'), ...base, project: z.object({ id: z.string().min(1) }) }),
+  z.object({ type: z.literal('install_agent_skill'), v, caller: callerContextSchema, project: z.object({ id: z.string().min(1) }), dir: z.string().startsWith('/').max(4096) }),
   z.object({ type: z.literal('run'), ...base, project, env: z.string().optional(), only: z.array(z.string()).optional(), strict: z.boolean().optional(), token: z.string().optional() }),
   z.object({ type: z.literal('get'), ...base, project, env: z.string().optional(), name: z.string(), purpose: z.enum(['reveal', 'copy']), deliver: z.enum(['client', 'clipboard']).optional() }),
   z.object({ type: z.literal('export'), ...base, project, env: z.string().optional() }),

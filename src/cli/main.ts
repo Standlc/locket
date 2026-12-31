@@ -55,6 +55,7 @@ import { register as registerEnv } from './commands/env.js'
 import { register as registerGrants } from './commands/grants.js'
 import { register as registerLog } from './commands/log.js'
 import { register as registerAgent } from './commands/agent.js'
+import { register as registerSkill } from './commands/skill.js'
 
 /** Everything a command needs from outside: injectable so tests never spawn an agent, open /dev/tty or a window. */
 export interface CliDeps {
@@ -205,6 +206,7 @@ export function createProgram(deps: CliDeps): Command {
   registerGrants(program, deps)
   registerLog(program, deps)
   registerAgent(program, deps)
+  registerSkill(program, deps)
   return program
 }
 
@@ -220,7 +222,7 @@ export async function run(argv: string[], overrides: Partial<CliDeps> = {}): Pro
   const quiet = head[0] === 'run' && (head.includes('-q') || head.includes('--quiet'))
   const interactive = deps.stdinIsTty() && deps.stdoutIsTty() && deps.stderrIsTty()
   // Start the bounded check alongside the command. Print only once its output and prompts have finished.
-  const update = interactive && !quiet && deps.nestedEnv() === null
+  const update = interactive && head[0] !== 'skill' && !quiet && deps.nestedEnv() === null
     ? deps.checkForUpdate(deps.home()).catch(() => null)
     : null
   let code: number = EXIT.ok

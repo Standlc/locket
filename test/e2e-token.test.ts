@@ -76,9 +76,13 @@ interface Result { code: number | null; stdout: string; stderr: string }
 
 /** The real CLI, stdout and stderr pipes (not a terminal), a plain environment plus `env`. */
 function secrets(s: Setup, args: string[], env: Record<string, string> = {}): Promise<Result> {
+  return runProgram(s, '/', process.execPath, [TSX_CLI, CLI_MAIN, ...args], env)
+}
+
+function runProgram(s: Setup, cwd: string, program: string, args: string[], env: Record<string, string>): Promise<Result> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [TSX_CLI, CLI_MAIN, ...args], {
-      cwd: '/', stdio: ['ignore', 'pipe', 'pipe'],
+    const child = spawn(program, args, {
+      cwd, stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: os.homedir(), TMPDIR: os.tmpdir(), LANG: 'en_US.UTF-8',
         LOCKET_HOME: s.home, LOCKET_HELPER: 'none', NO_COLOR: '1', ...env,
@@ -129,6 +133,43 @@ it('a UI-approved run starts the child and masks piped output, and a timeout sto
 }, 60_000)
 
 describe('e2e: an agent token from request to expiry (fake helper, fake peer)', () => {
+  it('runs the shipped skill examples without exposing values or tokens, including a partial approval', async () => {
+    const s = await setup(CLAUDE_NATIVE)
+    const guide = await secrets(s, ['skill', 'show'])
+    expect(guide.code).toBe(0)
+    const examples = Array.from(guide.stdout.matchAll(/^```sh\n([\s\S]*?)^```$/gm), match => match[1]!)
+    expect(examples).toHaveLength(2)
+    const checkout = await fs.mkdtemp(path.join(worldDir, 'skill-guide-'))
+    await fs.mkdir(path.join(checkout, '.git'))
+    await fs.writeFile(path.join(checkout, '.git/config'), '[remote "origin"]\n url = https://github.com/acme/api.git\n')
+    const bin = path.join(checkout, 'bin')
+    await fs.mkdir(bin)
+    await fs.writeFile(path.join(bin, 'locket'), '#!/bin/sh\nexec "$TEST_NODE" "$TEST_TSX" "$TEST_CLI" "$@"\n', { mode: 0o755 })
+    // A stand-in for the project's tests. Only the script name reaches the tool transcript.
+    await fs.writeFile(path.join(bin, 'npm'), [
+      '#!/bin/sh', 'set -eu', '[ "$1" = run ]', '[ -z "${LOCKET_TOKEN+x}" ]',
+      `[ "$DB_URL" = '${VALUES.api.staging.DB_URL}' ]`,
+      'case "$2" in',
+      `  test:integration) [ "$API_KEY" = '${VALUES.api.staging.API_KEY}' ] ;;`,
+      '  test:db) [ -z "${API_KEY+x}" ] ;;',
+      '  *) exit 2 ;;', 'esac', 'echo "$2"', '',
+    ].join('\n'), { mode: 0o755 })
+    const env = { PATH: `${bin}:${process.env['PATH']}`, TEST_NODE: process.execPath, TEST_TSX: TSX_CLI, TEST_CLI: CLI_MAIN }
+    const runExample = (i: number) => runProgram(s, checkout, '/bin/sh', ['-c', examples[i]!], env)
+    const one = await runExample(0)
+    expect(one).toMatchObject({ code: 0, stdout: 'test:db\n' })
+    const repeated = await runExample(1)
+    expect(repeated).toMatchObject({ code: 0, stdout: 'test:integration\ntest:db\n' })
+    await fs.writeFile(s.modeFile, 'token:DB_URL:15')
+    const partial = await runExample(1)
+    expect(partial).toMatchObject({ code: EXIT.token_mismatch, stdout: '' })
+    for (const { stdout, stderr } of [one, repeated, partial]) {
+      expect(stdout + stderr).not.toMatch(/locket_[A-Za-z0-9_-]{43}/)
+      expect(stdout + stderr).not.toContain(VALUES.api.staging.DB_URL)
+      expect(stdout + stderr).not.toContain(VALUES.api.staging.API_KEY)
+    }
+  }, 60_000)
+
   it('request → panel decision → run with LOCKET_TOKEN, masked into a pipe → another session 7 → mismatch 8 → expiry 7', async () => {
     const s = await setup(CLAUDE_NATIVE)
     const req = await secrets(s, ['request', '--project', 'api', '--env', 'staging', '--only', 'DB_URL,API_KEY', '--for', '1h', '--as', 'claude: e2e'])

@@ -48,6 +48,23 @@ async function waitFor(test: () => boolean | Promise<boolean>): Promise<void> {
 }
 
 describe('native app edit session authorization', () => {
+  it('installs the skill only in the selected project’s checkout from an unlocked app', async () => {
+    const h = await harness(world)
+    const checkout = await fs.mkdtemp(path.join(worldDir, 'checkout-'))
+    const req = rq('install_agent_skill', { project: { id: world.ids.api }, dir: checkout }, caller)
+    await fs.mkdir(path.join(checkout, '.git'))
+    await fs.writeFile(path.join(checkout, '.git/config'), '[remote "origin"]\n url = git@github.com:acme/api.git\n')
+    trust(h)
+    expectError(await h.core.handle(req), 'denied')
+    await unlock(h)
+    expectError(await h.core.handle({ ...req, caller: human() }), 'denied')
+    expectError(await h.core.handle({ ...req, project: { id: world.ids.other } }), 'invalid_scope')
+    expect(await fs.readdir(checkout)).toEqual(['.git'])
+    expect(await h.core.handle(req)).toMatchObject({ type: 'skill_installed', directory: await fs.realpath(checkout), created: 2 })
+    expect(await fs.readFile(path.join(checkout, '.agents/skills/locket/SKILL.md'), 'utf8')).toContain('locket skill show')
+    expect(await h.core.handle(req)).toMatchObject({ type: 'skill_installed', created: 0 })
+  })
+
   it('one authentication covers every app edit, across projects and environments, without granting reads', async () => {
     const h = await harness(world, { helper: true })
     trust(h)

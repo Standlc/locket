@@ -45,7 +45,7 @@ export const AGENT_PREFACE = 0x20
  * passphrase/protector ops.
  */
 export const IDENTIFIED_REQUESTS = [
-  'window_session', 'window_session_status', 'window_session_end',
+  'window_session', 'window_session_status', 'window_session_end', 'install_agent_skill',
   'setup', 'protector_enroll',
   'run', 'get', 'export', 'set', 'update_entry', 'remove', 'rename', 'copy_value', 'import',
   'project_add', 'project_rename', 'project_remove',
@@ -124,6 +124,8 @@ export type Request =
   | ({ type: 'describe_dir'; dir: string } & Base)
   /** Local checkout hint for the native import picker; metadata only, never a scope change. */
   | ({ type: 'project_directory'; project: { id: string } } & Base)
+  /** The native folder picker chose this project's checkout for the shared agent skill. */
+  | ({ type: 'install_agent_skill'; project: { id: string }; dir: string } & Pick<Base, 'v' | 'caller'>)
   /**
    * Inject entries of (project, env). `token` = the client's LOCKET_TOKEN, sent only by `run`: then the token is the
    * only authorization path (covered, or `error token_invalid` / `token_mismatch`; never needs_unlock), and absent
@@ -378,6 +380,7 @@ export type Response =
   | { type: 'list'; projects: ProjectSummary[]; resolved: Resolved }
   | { type: 'dir'; dir: string; repo: RepoIdentity | null; suggestion: CreateSuggestion | null; resolved: Resolved }
   | { type: 'project_directory'; directory: string | null }
+  | { type: 'skill_installed'; directory: string; created: number }
   | {
       type: 'run'
       project: ProjectLabel
@@ -436,7 +439,7 @@ export type WindowRequestBody = DistributiveOmit<Extract<Request, { type: Window
  * response, and any response carrying a `value`, `values`, `entries`, `token` or `passphrase` key, answering the page
  * `{ok: false, error: {code: 'internal', …}}` instead.
  */
-export type WindowResponse = Extract<Response, { type: 'ok' | 'project' | 'list' | 'dir' | 'status' | 'grants' | 'revoked' | 'setup' | 'copied' }>
+export type WindowResponse = Extract<Response, { type: 'ok' | 'project' | 'list' | 'dir' | 'status' | 'grants' | 'revoked' | 'setup' | 'copied' | 'skill_installed' }>
 
 /** Drafts from one file explicitly selected in the native picker; never read from the saved vault. */
 export interface ImportFile { name: string; text: string }
@@ -481,6 +484,8 @@ export type BridgeCall =
   | { call: 'choose_folder' }
   /** Native file picker starting in the project's local repository; cancelled or importFile draft reply. */
   | { call: 'choose_import_file'; projectId: string }
+  /** Choose a local checkout, then install the bundled repo skill there. */
+  | { call: 'install_agent_skill'; projectId: string }
   /** Atomic .env import using the app edit session; values cross only on Import, reply is project metadata. */
   | { call: 'import_values'; projectId: string; env: string; entries: ImportEntry[] }
   /** Native passphrase sheet (twice), then `setup`; reply: response (`setup`). */

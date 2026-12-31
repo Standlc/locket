@@ -421,6 +421,7 @@ export async function verifyApp(app, { runAsNode = false, noAddon = false, archi
     'Contents/MacOS/Locket', 'Contents/Frameworks/Electron Framework.framework', 'Contents/Helpers/locket-helper',
     'Contents/Helpers/node', 'Contents/Resources/app.asar', 'Contents/Resources/cli/dist/agent/main.js',
     'Contents/Resources/cli/dist/cli/main.js', 'Contents/Resources/cli/dist/native/signing.js', 'Contents/Resources/cli/package.json',
+    'Contents/Resources/cli/skills/locket/SKILL.md', 'Contents/Resources/cli/skills/locket/guide.md',
     'Contents/Resources/bin/locket', 'Contents/Resources/AppIcon.icns',
     ...HELPER_APPS.map(s => `Contents/Frameworks/Locket Helper${s}.app`),
   ]) c.check(fs.existsSync(path.join(app, rel)), `layout: ${rel}`)

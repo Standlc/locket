@@ -6,7 +6,7 @@ import AppKit
 protocol Presenter: AnyObject {
     func askPassphrase(_ ask: PassphraseAsk) async -> PassphraseAnswer?
     func askNewPassphrase() async -> String?
-    func chooseFolder() async -> String?
+    func chooseFolder(directory: String?, forSkill: Bool) async -> String?
     func chooseImportFile(directory: String?) async -> String?
 }
 
@@ -80,14 +80,15 @@ final class LivePresenter: NSObject, Presenter {
         }
     }
 
-    func chooseFolder() async -> String? {
+    func chooseFolder(directory: String?, forSkill: Bool) async -> String? {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = true
-        panel.message = "Choose the repository or folder of the project"
-        panel.prompt = "Choose"
+        panel.canCreateDirectories = !forSkill
+        panel.message = forSkill ? "Choose the project folder for the Codex and Claude Code skill" : "Choose the repository or folder of the project"
+        panel.prompt = forSkill ? "Add agent skill" : "Choose"
+        if let directory { panel.directoryURL = URL(fileURLWithPath: directory) }
         let resp = await panel.beginSheetModal(for: window)
         return resp == .OK ? panel.url?.path : nil
     }
@@ -167,7 +168,7 @@ final class CannedPresenter: Presenter {
         return a
     }
 
-    func chooseFolder() async -> String? {
+    func chooseFolder(directory: String?, forSkill: Bool) async -> String? {
         calls.append("folder")
         return folder
     }

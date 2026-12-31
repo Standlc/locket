@@ -131,8 +131,8 @@ export interface Presenter {
   askPassphrase(ask: PassphraseAsk): Promise<PassphraseAnswer | null>
   /** The setup sheet (new passphrase twice); null when cancelled. */
   askNewPassphrase(): Promise<string | null>
-  /** A directory (dialog.showOpenDialog); null when cancelled. */
-  chooseFolder(): Promise<string | null>
+  /** A project folder, or the checkout for an agent skill when a starting directory hint is supplied. */
+  chooseFolder(skill?: { directory: string | null }): Promise<string | null>
   /** One file, hidden files shown, starting in `directory` when given; null when cancelled. */
   chooseImportFile(directory: string | null): Promise<string | null>
 }

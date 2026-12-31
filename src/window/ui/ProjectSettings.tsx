@@ -1,6 +1,6 @@
 /** Project settings: project name, environments, default environment, and deletion. */
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ProjectSummary } from '../../protocol.js'
+import type { ProjectSummary, WindowResponse } from '../../protocol.js'
 import { NAME_RE } from '../../types.js'
 import type { Actions } from './App.js'
 import { plural } from './format.js'
@@ -30,6 +30,7 @@ export function ProjectSettings({ project, projects, busy, actions, onClose }: {
   const [renaming, setRenaming] = useState<{ from: string; to: string } | null>(null)
   const [injecting, setInjecting] = useState<string | null>(null)
   const [pending, setPending] = useState<Pending>(null)
+  const [skill, setSkill] = useState<Extract<WindowResponse, { type: 'skill_installed' }> | null>(null)
   const [restoreFocus, setRestoreFocus] = useState<string | null>(null)
   const triggers = useRef(new Map<string, HTMLButtonElement>())
   const others = projects.filter(p => p.id !== id)
@@ -132,6 +133,21 @@ export function ProjectSettings({ project, projects, busy, actions, onClose }: {
               )
             })}
           </ul>
+        </section>
+
+        <section className="settings-section">
+          <h3 className="section-heading">Agent skill</h3>
+          <p className="section-description">Give Codex and Claude Code instructions for running commands with this project’s secrets.</p>
+          <div className="row-actions">
+            <Button type="button" variant="outline" disabled={busy} aria-haspopup="dialog" onClick={async () => {
+              setSkill(null)
+              setSkill(await actions.installAgentSkill(id))
+            }}>Add agent skill…</Button>
+          </div>
+          {skill && <p className="field-hint break-words" role="status">
+            {skill.created === 0 ? 'Already installed in ' : 'Agent skill added to '}<code>{skill.directory}</code>.
+            {skill.created > 0 && ' Commit the skill files to share them with your team.'}
+          </p>}
         </section>
 
         <section className="danger-zone danger-row settings-section">

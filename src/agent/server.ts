@@ -88,6 +88,7 @@ import {
   projectSummary, repoRule, resolveProject, resolvedView, ruleOwner, sameProjectName, selectProject,
 } from '../projects.js'
 import { detectRepo } from '../repo.js'
+import { installAgentSkill } from '../skill.js'
 import { copyToClipboard } from '../clipboard.js'
 import { GrantStore, grantEligible, grantView, validateGrantChoice } from './grants.js'
 import {
@@ -238,7 +239,7 @@ const CLI_WORDS: Readonly<Record<string, string>> = {
 }
 
 type Req<T extends RequestType> = Extract<Request, { type: T }>
-type AuthedRequest = Exclude<Request, { type: 'status' | 'shutdown' | 'setup' | 'window_session_status' | 'window_session_end' }>
+type AuthedRequest = Exclude<Request, { type: 'status' | 'shutdown' | 'setup' | 'window_session_status' | 'window_session_end' | 'install_agent_skill' }>
 type SetupResponse = Extract<Response, { type: 'setup' }>
 type VerifiedIdentity = Extract<PeerIdentity, { verified: true }>
 
@@ -1840,7 +1841,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
     return { type: 'list', projects, resolved: resolvedView(file.projects, sctx) }
   }
 
-  async function opDescribeDir(req: Req<'describe_dir'>, st: ReqState): Promise<Response> {
+  async function opDescribeDir(req: Req<'describe_dir'>, st: ReqState): Promise<Extract<Response, { type: 'dir' }>> {
     const file = requireVault().file
     void st
     if (typeof req.dir !== 'string' || !req.dir.startsWith('/')) {
@@ -1866,6 +1867,26 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
   async function opProjectDirectory(req: Req<'project_directory'>, st: ReqState): Promise<Response> {
     const project = selectProject(requireVault().file.projects, sctxOf(st), req.project)
     return { type: 'project_directory', directory: await projectDirectories.directory(project.scopes, st.caller?.repo ?? null) }
+  }
+
+  async function opInstallAgentSkill(req: Req<'install_agent_skill'>, st: ReqState): Promise<Response> {
+    const requireSession = (): void => {
+      checkClient(st)
+      if (activeWindowSession(st) === null) throw new SecretsError('denied', 'Unlock Locket to install the agent skill.')
+    }
+    requireSession()
+    const project = selectProject(requireVault().file.projects, sctxOf(st), req.project)
+    st.project = project.name
+    const selected = await opDescribeDir({ ...req, type: 'describe_dir' }, st)
+    const ctx = { cwd: selected.dir, repo: selected.repo }
+    if (!project.scopes.some(s => matchesScope(s, ctx) || s.identity === selected.suggestion?.scope.identity)) {
+      throw new SecretsError('invalid_scope', `Choose the folder for ${project.name} or one of its worktrees.`)
+    }
+    requireSession()
+    const result = await installAgentSkill(selected.repo?.root ?? selected.dir)
+    st.windowEditSession = true
+    await record(st, req.type, 'grant')
+    return { type: 'skill_installed', ...result }
   }
 
   function runResponse(project: Project, env: string, environment: Environment, values: { name: string; kind: 'value'; value: string }[], missing: MissingEntry[], outcome: 'prompt' | 'grant' | 'token' | 'none', st: ReqState): Extract<Response, { type: 'run' }> {
@@ -2634,6 +2655,7 @@ export async function createAgentCore(opts: AgentOptions): Promise<AgentCore> {
       case 'list': return opList(st)
       case 'describe_dir': return opDescribeDir(req, st)
       case 'project_directory': return opProjectDirectory(req, st)
+      case 'install_agent_skill': return opInstallAgentSkill(req, st)
       case 'run': return opRun(req, st)
       case 'get': return opGet(req, st)
       case 'export': return opExport(req, st)

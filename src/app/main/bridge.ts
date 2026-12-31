@@ -77,12 +77,12 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
 const KNOWN_CALLS: ReadonlySet<string> = new Set([
   'hello', 'ready', 'window_session', 'request', 'reveal', 'copy', 'copy_name', 'reveal_edit_value', 'edit_entry', 'set_value',
-  'choose_folder', 'choose_import_file', 'import_values', 'setup', 'remember_selection', 'install_update',
+  'choose_folder', 'choose_import_file', 'install_agent_skill', 'import_values', 'setup', 'remember_selection', 'install_update',
 ])
 
 /** These operations need the current document to have said `ready`. */
 const NEED_READY: ReadonlySet<string> = new Set([
-  'copy_name', 'reveal', 'reveal_edit_value', 'edit_entry', 'set_value', 'choose_import_file', 'import_values', 'install_update',
+  'copy_name', 'reveal', 'reveal_edit_value', 'edit_entry', 'set_value', 'choose_import_file', 'install_agent_skill', 'import_values', 'install_update',
 ])
 
 type Reply = Json
@@ -130,7 +130,7 @@ export class Bridge implements BridgeApi {
   private selection: WindowSelection = { kind: 'last' }
   private sessionAvailable = false
   private savingValue = false
-  private choosingImportFile = false
+  private choosingProjectPath = false
   private sessionLockEpoch = 0
   private editSession: 'unknown' | 'unlocked' | SessionLock = 'unknown'
   private endingSession: Promise<void> = Promise.resolve()
@@ -315,10 +315,11 @@ export class Bridge implements BridgeApi {
         return this.editEntry(editEntry(b))
       case 'set_value':
         return this.setValue(setValue(b))
-      case 'choose_import_file': {
+      case 'choose_import_file':
+      case 'install_agent_skill': {
         const projectId = validId(own(b, 'projectId'))
-        if (projectId === null) return this.refuse('invalid', 'choose_import_file needs a projectId', call)
-        return this.chooseImportFile(projectId, document, epoch)
+        if (projectId === null) return this.refuse('invalid', `${call} needs a projectId`, call)
+        return this.chooseProjectPath(call, projectId, document, epoch)
       }
       case 'import_values':
         return this.importValues(importValues(b))
@@ -431,7 +432,7 @@ export class Bridge implements BridgeApi {
   }
 
   private busy(): boolean {
-    return this.savingValue || this.choosingImportFile || this.approval.busy
+    return this.savingValue || this.choosingProjectPath || this.approval.busy
   }
 
   // ---------------------------------------------------------------------------------------------- calls
@@ -537,14 +538,14 @@ export class Bridge implements BridgeApi {
     return this.pageReply(await this.deps.agent.send({ type: 'describe_dir', dir }, POLL_TIMEOUT_MS))
   }
 
-  private async chooseImportFile(projectId: string, document: string | null, epoch: number): Promise<Reply> {
+  private async chooseProjectPath(call: 'choose_import_file' | 'install_agent_skill', projectId: string, document: string | null, epoch: number): Promise<Reply> {
     const current = (): boolean => !this.closed && this.pageReady && this.documentId === document && this.sessionLockEpoch === epoch && !this.sessionLatched
     if (!current()) return cancelledReply()
-    if (this.busy()) return errorReply('invalid_request', 'Finish the current request before importing a file.')
-    this.choosingImportFile = true
+    if (this.busy()) return errorReply('invalid_request', 'Finish the current request before choosing another file or folder.')
+    this.choosingProjectPath = true
     try {
       const session = await this.windowSession('status')
-      if (!current() || !unlockedIn(session)) return errorReply('denied', LOCKED_IMPORT)
+      if (!current() || !unlockedIn(session)) return errorReply('denied', call === 'install_agent_skill' ? 'Unlock Locket to install the agent skill.' : LOCKED_IMPORT)
       const result = await this.deps.agent.send({ type: 'project_directory', project: { id: projectId } }, POLL_TIMEOUT_MS)
       if (!current()) return cancelledReply()
       if (!result.ok) return failureReply(result.failure)
@@ -554,12 +555,15 @@ export class Bridge implements BridgeApi {
         this.deps.log.event('response_dropped', { responseType: 'project_directory' })
         return errorReply('internal', 'The repository folder could not be determined.')
       }
-      const picked = await this.deps.presenter.chooseImportFile(hint.directory)
+      const picked = call === 'install_agent_skill'
+        ? await this.deps.presenter.chooseFolder(hint)
+        : await this.deps.presenter.chooseImportFile(hint.directory)
       if (picked === null || !current()) return cancelledReply()
       const finalSession = await this.windowSession('status')
       if (!current() || !unlockedIn(finalSession)) return cancelledReply()
       const file = dialogPath(picked)
-      if (file === null) return errorReply('invalid_request', 'The selected file could not be read.')
+      if (file === null) return errorReply('invalid_request', 'The selected path could not be used.')
+      if (call === 'install_agent_skill') return await this.write({ type: call, project: { id: projectId }, dir: file })
       let draft: ImportFile
       try {
         draft = await readImportFile(file, [this.deps.paths.home, ...defaultHomes()])
@@ -569,7 +573,7 @@ export class Bridge implements BridgeApi {
       if (!current()) return cancelledReply()
       return okReply({ importFile: draft })
     } finally {
-      this.choosingImportFile = false
+      this.choosingProjectPath = false
     }
   }
 

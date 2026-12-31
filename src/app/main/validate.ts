@@ -428,7 +428,7 @@ export function dialogPath(v: unknown): string | null {
 // ---------------------------------------------------------------------------
 // agent responses
 
-export const ALLOWED_TYPES: ReadonlySet<string> = new Set(['ok', 'project', 'list', 'dir', 'status', 'grants', 'revoked', 'setup', 'copied'])
+export const ALLOWED_TYPES: ReadonlySet<string> = new Set(['ok', 'project', 'list', 'dir', 'status', 'grants', 'revoked', 'setup', 'copied', 'skill_installed'])
 export const FORBIDDEN_TOP_KEYS: ReadonlySet<string> = new Set(['value', 'values', 'entries', 'token', 'passphrase'])
 /** `entries` legitimately appears inside a project. */
 export const FORBIDDEN_DEEP_KEYS: ReadonlySet<string> = new Set(['value', 'values', 'token', 'passphrase'])
