@@ -93,7 +93,6 @@ describe('smoke', () => {
       'settings --agent-markers --agents --clipboard-seconds --idle-minutes --lock-on-sleep',
       'doctor',
       'skill',
-      'skill show',
       'skill install',
     ])
   })

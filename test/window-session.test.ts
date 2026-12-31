@@ -60,8 +60,8 @@ describe('native app edit session authorization', () => {
     expectError(await h.core.handle({ ...req, caller: human() }), 'denied')
     expectError(await h.core.handle({ ...req, project: { id: world.ids.other } }), 'invalid_scope')
     expect(await fs.readdir(checkout)).toEqual(['.git'])
-    expect(await h.core.handle(req)).toMatchObject({ type: 'skill_installed', directory: await fs.realpath(checkout), created: 2 })
-    expect(await fs.readFile(path.join(checkout, '.agents/skills/locket/SKILL.md'), 'utf8')).toContain('locket skill show')
+    expect(await h.core.handle(req)).toMatchObject({ type: 'skill_installed', directory: await fs.realpath(checkout), created: 6 })
+    expect(await fs.readFile(path.join(checkout, '.agents/skills/locket/SKILL.md'), 'utf8')).toContain('locket run')
     expect(await h.core.handle(req)).toMatchObject({ type: 'skill_installed', created: 0 })
   })
 

@@ -4,41 +4,41 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { SecretsError } from './types.js'
 
-const template = new URL('../skills/locket/SKILL.md', import.meta.url)
-const guide = new URL('../skills/locket/guide.md', import.meta.url)
+const bundled = new URL('../skills/locket/', import.meta.url)
+/** SKILL.md comes last, so a checkout that has it also has the files it links to. */
+export const SKILL_FILES = ['references/repeated-runs.md', 'references/troubleshooting.md', 'SKILL.md']
 const destinations = ['.agents/skills/locket', '.claude/skills/locket']
-
-export function readSkillGuide(): Promise<string> {
-  return fs.readFile(guide, 'utf8')
-}
 
 function hasCode(error: unknown, code: string): boolean {
   return (error as NodeJS.ErrnoException)?.code === code
 }
 
-/** Walk each component so that a checkout's skill directories cannot be links to another location. */
+/**
+ * The real path of a folder in the checkout, or null when it is missing and `create` is false. Links may lead only to
+ * folders inside the checkout: teams link .claude/skills to .agents/skills to keep one copy.
+ */
 async function skillDirectory(root: string, relative: string, create: boolean): Promise<string | null> {
   let directory = root
   for (const name of relative.split('/')) {
-    directory = path.join(directory, name)
+    const next = path.join(directory, name)
+    const refused = new SecretsError('exists', `${path.relative(root, next)} must be a folder inside this checkout to install the Locket skill.`)
     if (create) {
-      try { await fs.mkdir(directory) } catch (error) { if (!hasCode(error, 'EEXIST')) throw error }
+      try { await fs.mkdir(next) } catch (error) { if (!hasCode(error, 'EEXIST')) throw error }
     }
     try {
-      if (!(await fs.lstat(directory)).isDirectory()) {
-        throw new SecretsError('exists', `Use a regular directory for ${path.relative(root, directory)} to install the Locket skill.`)
-      }
+      directory = await fs.realpath(next)
     } catch (error) {
-      if (!create && hasCode(error, 'ENOENT')) return null
-      throw error
+      if (!hasCode(error, 'ENOENT')) throw error
+      if (create) throw refused
+      return null
     }
+    if (path.relative(root, directory).split(path.sep)[0] === '..' || !(await fs.stat(directory)).isDirectory()) throw refused
   }
   return directory
 }
 
 /** Existing skills are user-owned. Only an identical regular file counts as already installed. */
-async function alreadyInstalled(file: string, content: Buffer): Promise<boolean> {
-  const conflict = new SecretsError('exists', `A different skill already exists at ${file}. Review it before installing the Locket skill.`)
+async function alreadyInstalled(file: string, content: Buffer, conflict: SecretsError): Promise<boolean> {
   try {
     const stat = await fs.lstat(file)
     if (!stat.isFile() || stat.size !== content.length) throw conflict
@@ -56,31 +56,45 @@ async function alreadyInstalled(file: string, content: Buffer): Promise<boolean>
   }
 }
 
-/** Install the release's fixed, reviewable skill in the selected checkout. A retry can finish either destination. */
+/** Give the complete file its name only if that name is still free, including during concurrent installs. */
+async function publish(temp: string, file: string): Promise<void> {
+  try {
+    await fs.link(temp, file)
+  } catch (error) {
+    if (!hasCode(error, 'ENOTSUP') && !hasCode(error, 'EPERM')) throw error
+    // Some drives, such as exFAT ones, have no hard links.
+    await fs.copyFile(temp, file, constants.COPYFILE_EXCL)
+  }
+}
+
+/** Install the release's fixed, reviewable skill in the selected checkout. A retry finishes a partial install. */
 export async function installAgentSkill(root: string): Promise<{ directory: string; created: number }> {
   const directory = await fs.realpath(root)
-  const content = await fs.readFile(template)
   let created = 0
   try {
-    const missing: string[] = []
-    for (const relative of destinations) {
-      const dir = await skillDirectory(directory, relative, false)
-      if (dir === null || !(await alreadyInstalled(path.join(dir, 'SKILL.md'), content))) missing.push(relative)
+    const files = await Promise.all(destinations.flatMap(destination => SKILL_FILES.map(async name => ({
+      folder: path.posix.dirname(`${destination}/${name}`),
+      name: path.posix.basename(name),
+      content: await fs.readFile(new URL(name, bundled)),
+      conflict: new SecretsError('exists', `${path.join(directory, destination)} already has a different skill, or one from another version of Locket. If you have no changes to keep there, delete that folder and install again.`),
+    }))))
+    const missing: typeof files = []
+    for (const file of files) {
+      const dir = await skillDirectory(directory, file.folder, false)
+      if (dir === null || !(await alreadyInstalled(path.join(dir, file.name), file.content, file.conflict))) missing.push(file)
     }
-    for (const relative of missing) {
-      await skillDirectory(directory, relative, true)
-      const dir = path.join(directory, relative)
-      const file = path.join(dir, 'SKILL.md')
+    for (const { folder, name, content, conflict } of missing) {
+      const dir = (await skillDirectory(directory, folder, true))!
+      const file = path.join(dir, name)
       const temp = path.join(dir, `.locket-${randomUUID()}.tmp`)
       const handle = await fs.open(temp, 'wx', 0o644)
       try {
         await handle.writeFile(content)
-        // Publish the complete file only if the name is still free, including during concurrent installs.
         try {
-          await fs.link(temp, file)
+          await publish(temp, file)
           created++
         } catch (error) {
-          if (!hasCode(error, 'EEXIST') || !(await alreadyInstalled(file, content))) throw error
+          if (!hasCode(error, 'EEXIST') || !(await alreadyInstalled(file, content, conflict))) throw error
         }
       } finally {
         try { await handle.close() } finally { await fs.unlink(temp) }

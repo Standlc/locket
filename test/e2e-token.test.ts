@@ -135,35 +135,56 @@ it('a UI-approved run starts the child and masks piped output, and a timeout sto
 describe('e2e: an agent token from request to expiry (fake helper, fake peer)', () => {
   it('runs the shipped skill examples without exposing values or tokens, including a partial approval', async () => {
     const s = await setup(CLAUDE_NATIVE)
-    const guide = await secrets(s, ['skill', 'show'])
-    expect(guide.code).toBe(0)
-    const examples = Array.from(guide.stdout.matchAll(/^```sh\n([\s\S]*?)^```$/gm), match => match[1]!)
-    expect(examples).toHaveLength(2)
+    const examples = async (name: string): Promise<string[]> => Array.from(
+      (await fs.readFile(new URL(`../skills/locket/${name}`, import.meta.url), 'utf8')).matchAll(/^```sh\n([\s\S]*?)^```$/gm), match => match[1]!)
+    const [single, ...others] = await examples('SKILL.md')
+    const [ask, use, clean, ...rest] = await examples('references/repeated-runs.md')
+    expect([...others, ...rest]).toEqual([])
     const checkout = await fs.mkdtemp(path.join(worldDir, 'skill-guide-'))
     await fs.mkdir(path.join(checkout, '.git'))
     await fs.writeFile(path.join(checkout, '.git/config'), '[remote "origin"]\n url = https://github.com/acme/api.git\n')
     const bin = path.join(checkout, 'bin')
     await fs.mkdir(bin)
-    await fs.writeFile(path.join(bin, 'locket'), '#!/bin/sh\nexec "$TEST_NODE" "$TEST_TSX" "$TEST_CLI" "$@"\n', { mode: 0o755 })
-    // A stand-in for the project's tests. Only the script name reaches the tool transcript.
+    // Only the examples use this folder; tsx's own socket path would be too long in it.
+    const tmp = path.join(checkout, 'tmp')
+    await fs.mkdir(tmp)
+    await fs.writeFile(path.join(bin, 'locket'), '#!/bin/sh\nTMPDIR=$TEST_TMPDIR exec "$TEST_NODE" "$TEST_TSX" "$TEST_CLI" "$@"\n', { mode: 0o755 })
+    // A stand-in for the project's tests: it gets the one value the run names, and never the token.
     await fs.writeFile(path.join(bin, 'npm'), [
-      '#!/bin/sh', 'set -eu', '[ "$1" = run ]', '[ -z "${LOCKET_TOKEN+x}" ]',
-      `[ "$DB_URL" = '${VALUES.api.staging.DB_URL}' ]`,
-      'case "$2" in',
-      `  test:integration) [ "$API_KEY" = '${VALUES.api.staging.API_KEY}' ] ;;`,
-      '  test:db) [ -z "${API_KEY+x}" ] ;;',
-      '  *) exit 2 ;;', 'esac', 'echo "$2"', '',
+      '#!/bin/sh', 'set -eu', '[ "$*" = "run test:db" ]', '[ -z "${LOCKET_TOKEN+x}" ]', '[ -z "${API_KEY+x}" ]',
+      `[ "$DB_URL" = '${VALUES.api.staging.DB_URL}' ]`, 'echo passed', '',
     ].join('\n'), { mode: 0o755 })
-    const env = { PATH: `${bin}:${process.env['PATH']}`, TEST_NODE: process.execPath, TEST_TSX: TSX_CLI, TEST_CLI: CLI_MAIN }
-    const runExample = (i: number) => runProgram(s, checkout, '/bin/sh', ['-c', examples[i]!], env)
-    const one = await runExample(0)
-    expect(one).toMatchObject({ code: 0, stdout: 'test:db\n' })
-    const repeated = await runExample(1)
-    expect(repeated).toMatchObject({ code: 0, stdout: 'test:integration\ntest:db\n' })
-    await fs.writeFile(s.modeFile, 'token:DB_URL:15')
-    const partial = await runExample(1)
-    expect(partial).toMatchObject({ code: EXIT.token_mismatch, stdout: '' })
-    for (const { stdout, stderr } of [one, repeated, partial]) {
+    const env = { PATH: `${bin}:${process.env['PATH']}`, TMPDIR: tmp, TEST_TMPDIR: os.tmpdir(), TEST_NODE: process.execPath, TEST_TSX: TSX_CLI, TEST_CLI: CLI_MAIN }
+    const seen: Result[] = []
+    // Each example runs in a shell of its own, as agent tools run them.
+    const shell = async (script: string): Promise<Result> => {
+      const result = await runProgram(s, checkout, '/bin/sh', ['-c', script], env)
+      seen.push(result)
+      return result
+    }
+    const approvals = async (): Promise<number> => (await fs.readFile(path.join(s.home, 'fake-helper.jsonl'), 'utf8')).split('\n').filter(line => line.includes('se-agree')).length
+    expect(await shell(single!)).toMatchObject({ code: 0, stdout: 'passed\n' })
+
+    const before = await approvals()
+    const asked = await shell(ask!)
+    expect(asked.code).toBe(0)
+    const file = asked.stdout.trim()
+    expect(path.dirname(file)).toBe(tmp)
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
+    const withFile = (script: string): string => script.replaceAll('/tmp/locket.EXAMPLE', file)
+    for (let i = 0; i < 2; i++) expect(await shell(withFile(use!))).toMatchObject({ code: 0, stdout: 'passed\n' })
+    expect(await approvals()).toBe(before + 1)
+    expect((await shell(withFile(clean!))).code).toBe(0)
+    expect(await fs.readdir(tmp)).toEqual([])
+
+    await fs.writeFile(s.modeFile, 'token:API_KEY:15')
+    const partial = (await shell(ask!)).stdout.trim()
+    expect(await shell(use!.replaceAll('/tmp/locket.EXAMPLE', partial))).toMatchObject({ code: EXIT.token_mismatch, stdout: '' })
+    await fs.rm(partial)
+    await fs.writeFile(s.modeFile, 'deny:user')
+    expect(await shell(ask!)).toMatchObject({ code: EXIT.denied, stdout: '' })
+    expect(await fs.readdir(tmp)).toEqual([])
+    for (const { stdout, stderr } of seen) {
       expect(stdout + stderr).not.toMatch(/locket_[A-Za-z0-9_-]{43}/)
       expect(stdout + stderr).not.toContain(VALUES.api.staging.DB_URL)
       expect(stdout + stderr).not.toContain(VALUES.api.staging.API_KEY)

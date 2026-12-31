@@ -181,9 +181,12 @@ changes one. `--project NAME` picks any project from any directory, `run` includ
 
 To give Codex and Claude Code the instructions for this project, open the project’s **Settings** in Locket,
 click **Add agent skill…**, and select the checkout to use. From a terminal in the repo you can also run
-`locket skill install`. Commit `.agents/skills/locket/SKILL.md` and `.claude/skills/locket/SKILL.md`
-to share the skill. Both point agents to `locket skill show`, which prints the guide for their installed CLI
-and works offline with the vault locked. Installing the skill grants no access to secrets.
+`locket skill install`. Commit `.agents/skills/locket` and `.claude/skills/locket` to share the skill. Agents read
+its short `SKILL.md` first, and open the files in `references` only when they need more. Installing the skill grants no
+access to secrets.
+
+If a later version of Locket changes the skill, delete both folders and install it again. Locket never overwrites a
+skill file that is already there.
 
 An agent asks for exactly what a command needs:
 
@@ -296,7 +299,7 @@ environment is removed. A grant also ends when the process it is bound to exits.
 | `locket import FILE [--env E] [--dry-run]` · `export [--env E] --i-know` | dotenv in and out |
 | `locket run [--env E] [--project P] [--only A,B] [--strict] [-q] [--no-mask] -- CMD…` | run a program |
 | `locket request --env E --only A,B [--project P] [--for D] [--as LABEL]` | request an agent token |
-| `locket skill install` · `locket skill show` | add the repo skill for Codex and Claude Code, or print the local agent guide |
+| `locket skill install` | add the repo skill for Codex and Claude Code |
 | `locket project ls \| add NAME \| rename OLD NEW \| rm NAME [--yes]` | projects |
 | `locket env ls \| add E [--inject-as VAR] \| rename A B \| rm E [--yes] \| default [E]` | environments |
 | `locket grants ls \| revoke (ID \| --all)` · `lock` · `log` | grants, tokens, audit |
