@@ -13,7 +13,7 @@ describe('hardenedWebPreferences', () => {
     const base = {
       sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
       webviewTag: false, spellcheck: false, navigateOnDragDrop: false, partition: 'locket', preload: '/app/preload/bridge.cjs',
-      safeDialogs: true, disableDialogs: true, disableBlinkFeatures: 'FileSystemAccessLocal',
+      safeDialogs: true, disableDialogs: true, disableBlinkFeatures: 'FileSystemAccessLocal,CompositeBGColorAnimation',
     }
     expect(hardenedWebPreferences({ build: 'release', partition: 'locket', preload: '/app/preload/bridge.cjs' })).toEqual({ ...base, devTools: false })
     expect(hardenedWebPreferences({ build: 'test', partition: 'locket', preload: '/app/preload/bridge.cjs' })).toEqual({ ...base, devTools: false })

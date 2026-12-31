@@ -13,7 +13,7 @@ const dialogContentBase = cn(
   "ui-w-max ui-min-w-[min(400px,calc(100%-32px))] ui-max-w-[min(640px,calc(100%-32px))]",
   "ui-rounded-[24px] ui-border ui-border-solid ui-border-border ui-bg-popover ui-p-5 ui-shadow-lg",
   "[&>*]:ui-min-w-0 [overflow-wrap:anywhere]",
-  "ui-duration-200 data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0",
+  "data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0",
   "data-[state=closed]:ui-zoom-out-95 data-[state=open]:ui-zoom-in-95 data-[state=closed]:ui-slide-out-to-left-1/2 data-[state=closed]:ui-slide-out-to-top-[48%]",
   "data-[state=open]:ui-slide-in-from-left-1/2 data-[state=open]:ui-slide-in-from-top-[48%]",
 )
