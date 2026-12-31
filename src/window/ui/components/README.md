@@ -84,8 +84,10 @@ Name, environment and value changes save atomically; name collisions block savin
 native approval on each show, then loads it into the editable field. Cancellation leaves it masked. Unedited values
 are omitted on Save; multiline values retain their line breaks. Moving follows the destination tab after success.
 The value eye toggle and Cancel/Save actions remain keyboard accessible. Use `YOUR_VARIABLE` for the name placeholder.
-Tooltips supplement accessible names, open on focus/hover and close on Escape/activation. Dialogs and app sheets use
-the same `ui-bg-popover` background as dropdown menus in both themes.
+Tooltips supplement accessible names, open on hover or when a key moves the focus to the control, and close on
+Escape/activation. Focus returned by code, as when a dialog closes, never opens one. An arrow points at the control.
+A tooltip closes when the pointer leaves its control and never blocks what it covers; pass `hoverable` to `Tip` only when people need to reach its content.
+Dialogs and app sheets use the same `ui-bg-popover` background as dropdown menus in both themes.
 Dialogs and confirmations share the Tailwind styles in `ui/dialog.tsx`. They size to their content between 400px and 640px wide,
 leaving at least 16px on each side of the window. The default `Input` size of 36 gives side-by-side name and value fields
 room to grow without measuring the secret. Dialogs use 24px corners and the border token at full opacity in both appearances.

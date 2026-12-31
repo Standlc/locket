@@ -7,6 +7,9 @@
 [data-radix-select-viewport] { scrollbar-width: none; -ms-overflow-style: none; -webkit-overflow-scrolling: touch; }
 [data-radix-select-viewport]::-webkit-scrollbar { display: none; }
 body[data-scroll-locked] { overflow: hidden !important; overscroll-behavior: contain; --removed-body-scroll-bar-size: 0px; }
+/* Unless it is hoverable, a tooltip lets the pointer through to what it covers. Radix's wrapper is as big as the bubble, and in a modal Radix turns the bubble's pointer events on inline. */
+[data-slot="tooltip-content"]:not([data-hoverable]) { pointer-events: none !important; }
+[data-radix-popper-content-wrapper]:has(> [data-slot="tooltip-content"]:not([data-hoverable])) { pointer-events: none; }
 
 /* shadcn zinc theme, following system appearance. */
 :root {
