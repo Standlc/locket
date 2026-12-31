@@ -3,7 +3,7 @@ import * as React from "react"
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
 import { cn } from "@/lib/utils"
-import { DialogFooter as AlertDialogFooter, dialogContentBase, dialogOverlayBase } from "@/components/ui/dialog"
+import { DialogHeader as AlertDialogHeader, DialogFooter as AlertDialogFooter, dialogContentBase, dialogOverlayBase } from "@/components/ui/dialog"
 import { buttonVariants, type ButtonProps } from "@/components/ui/button"
 
 const AlertDialog = AlertDialogPrimitive.Root
@@ -35,20 +35,6 @@ const AlertDialogContent = React.forwardRef<
   </AlertDialogPrimitive.Portal>
 ))
 AlertDialogContent.displayName = AlertDialogPrimitive.Content.displayName
-
-const AlertDialogHeader = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
-  <div
-    className={cn(
-      "ui-flex ui-flex-col ui-space-y-2 ui-text-left",
-      className
-    )}
-    {...props}
-  />
-)
-AlertDialogHeader.displayName = "AlertDialogHeader"
 
 const AlertDialogTitle = React.forwardRef<
   React.ElementRef<typeof AlertDialogPrimitive.Title>,

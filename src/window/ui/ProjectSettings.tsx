@@ -5,7 +5,7 @@ import type { ProjectSummary } from '../../protocol.js'
 import { NAME_RE } from '../../types.js'
 import type { Actions } from './App.js'
 import { plural } from './format.js'
-import { Confirm, Dialog, plainInput, useDialogExit } from './Parts.js'
+import { Confirm, Dialog, DialogScrollArea, plainInput, useDialogExit } from './Parts.js'
 import type { PaneProject } from './ProjectPane.js'
 import { envNameProblem, projectNameProblem } from './ProjectPane.js'
 import { cn } from '@/lib/utils'
@@ -67,7 +67,7 @@ export function ProjectSettings({ project, projects, busy, actions, onClose }: {
 
   return (
     <Dialog title={`${project.name} settings`} dialog={dialog}>
-      <div className="ui-flex ui-flex-col ui-gap-5 [overflow-wrap:anywhere]">
+      <DialogScrollArea>
         <SettingsSection>
           <h3 className="ui-text-xs ui-font-semibold ui-leading-[18px]"><FieldLabel className="ui-font-semibold" htmlFor="settings-project-name">Project name</FieldLabel></h3>
           <InlineForm onSubmit={e => {
@@ -161,7 +161,7 @@ export function ProjectSettings({ project, projects, busy, actions, onClose }: {
             Remove project…
           </Button>
         </SettingsSection>
-      </div>
+      </DialogScrollArea>
       <DialogFooter>
         <Button ref={rememberTrigger('done')} type="button" onClick={dialog.close}>Done</Button>
       </DialogFooter>

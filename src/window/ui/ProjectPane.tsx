@@ -12,7 +12,7 @@ import type { EntrySummary, ImportEntry, ProjectSummary } from '../../protocol.j
 import type { Environment, ScopeRule } from '../../types.js'
 import { ENV_NAME_RE, NAME_RE, PROJECT_NAME_RE, RESERVED_ENV_NAMES, RESERVED_NAME_PREFIX } from '../../types.js'
 import type { Actions } from './App.js'
-import { Confirm, Dialog, Menu, Tip, plainInput, useDialogExit } from './Parts.js'
+import { Confirm, Dialog, DialogScrollArea, Menu, Tip, plainInput, useDialogExit } from './Parts.js'
 import { EditEntry } from './EntryDialogs.js'
 import { ProjectSettings } from './ProjectSettings.js'
 import { PasswordInput, secretValueProblem } from './PasswordInput.js'
@@ -215,14 +215,16 @@ export function ProjectPane(props: {
               .find(tab => tab.dataset.env === name)) ?? addEnvButton.current
           }}>
           <DialogForm aria-busy={busy} onSubmit={event => { event.preventDefault(); void addEnv() }}>
-            <Field>
-              <FieldLabel htmlFor={`${tabId}-new-env`}>New environment</FieldLabel>
-              <Input id={`${tabId}-new-env`} aria-label="New environment" placeholder="development" value={envDraft} disabled={busy}
-                aria-invalid={envProblem !== null} aria-describedby={[isDraftProject ? `${tabId}-env-hint` : '', envProblem !== null ? `${tabId}-env-error` : ''].filter(Boolean).join(' ') || undefined}
-                onChange={event => setEnvDraft(event.target.value)} {...plainInput} data-testid="new-env-input" />
-            </Field>
-            {envProblem !== null && <FieldError id={`${tabId}-env-error`}>{envProblem}</FieldError>}
-            {isDraftProject && <DraftTarget id={`${tabId}-env-hint`} name={project.name} scope={scope} what="environment" />}
+            <DialogScrollArea>
+              <Field>
+                <FieldLabel htmlFor={`${tabId}-new-env`}>New environment</FieldLabel>
+                <Input id={`${tabId}-new-env`} aria-label="New environment" placeholder="development" value={envDraft} disabled={busy}
+                  aria-invalid={envProblem !== null} aria-describedby={[isDraftProject ? `${tabId}-env-hint` : '', envProblem !== null ? `${tabId}-env-error` : ''].filter(Boolean).join(' ') || undefined}
+                  onChange={event => setEnvDraft(event.target.value)} {...plainInput} data-testid="new-env-input" />
+              </Field>
+              {envProblem !== null && <FieldError id={`${tabId}-env-error`}>{envProblem}</FieldError>}
+              {isDraftProject && <DraftTarget id={`${tabId}-env-hint`} name={project.name} scope={scope} what="environment" />}
+            </DialogScrollArea>
             <DialogFooter>
               <Button type="button" variant="ghost" disabled={busy} onClick={envDialog.close}>Cancel</Button>
               <Button type="submit" disabled={busy || nameProblem !== null || envNameProblem(envDraft.trim(), allTabs) !== null}>Add</Button>
@@ -332,38 +334,40 @@ export function AddSecret(props: {
   }
   return (
     <DialogForm data-testid="add-form" onSubmit={e => { e.preventDefault(); save() }}>
-      {props.draft !== null && <DraftTarget id={targetId} name={props.draft.name} scope={props.draft.scope} what="secret" />}
-      <Field>
-        <FieldLabel htmlFor={envId}>Environment</FieldLabel>
-        <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={props.busy}>
-          <SelectTrigger id={envId} aria-label="Environment" data-testid="add-environment" aria-invalid={!hasEnvironment}
-            aria-describedby={!hasEnvironment ? envErrorId : undefined}>
-            <SelectValue placeholder="Environment" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectLabel>Environment</SelectLabel>
-              {props.environments.map(environment => <SelectItem key={environment} value={environment}>{environment}</SelectItem>)}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-        {!hasEnvironment && <FieldError id={envErrorId}>Choose an environment</FieldError>}
-      </Field>
-      <FieldSet className="ui-grid ui-grid-cols-2 ui-gap-2">
-        <FieldLegend>Secret</FieldLegend>
+      <DialogScrollArea>
+        {props.draft !== null && <DraftTarget id={targetId} name={props.draft.name} scope={props.draft.scope} what="secret" />}
         <Field>
-          <Input autoFocus data-autofocus aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={props.busy} onChange={e => setName(e.target.value)} {...plainInput}
-            aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? errorId : undefined} data-testid="add-name" />
-          {name.length > 0 && problem !== null && <FieldError id={errorId}>{problem}</FieldError>}
+          <FieldLabel htmlFor={envId}>Environment</FieldLabel>
+          <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={props.busy}>
+            <SelectTrigger id={envId} aria-label="Environment" data-testid="add-environment" aria-invalid={!hasEnvironment}
+              aria-describedby={!hasEnvironment ? envErrorId : undefined}>
+              <SelectValue placeholder="Environment" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel>Environment</SelectLabel>
+                {props.environments.map(environment => <SelectItem key={environment} value={environment}>{environment}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          {!hasEnvironment && <FieldError id={envErrorId}>Choose an environment</FieldError>}
         </Field>
-        <Field>
-          <PasswordInput id={valueId} aria-label="Value" value={value} disabled={props.busy} placeholder="Secret value"
-            onChange={event => setValue(event.target.value)} data-testid="add-value"
-            aria-invalid={value.length > 0 && valueProblem !== null}
-            aria-describedby={value.length > 0 && valueProblem !== null ? `${valueId}-error` : undefined} />
-          {value.length > 0 && valueProblem !== null && <FieldError id={`${valueId}-error`}>{valueProblem}</FieldError>}
-        </Field>
-      </FieldSet>
+        <FieldSet className="ui-grid ui-grid-cols-2 ui-gap-2">
+          <FieldLegend>Secret</FieldLegend>
+          <Field>
+            <Input autoFocus data-autofocus aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={props.busy} onChange={e => setName(e.target.value)} {...plainInput}
+              aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? errorId : undefined} data-testid="add-name" />
+            {name.length > 0 && problem !== null && <FieldError id={errorId}>{problem}</FieldError>}
+          </Field>
+          <Field>
+            <PasswordInput id={valueId} aria-label="Value" value={value} disabled={props.busy} placeholder="Secret value"
+              onChange={event => setValue(event.target.value)} data-testid="add-value"
+              aria-invalid={value.length > 0 && valueProblem !== null}
+              aria-describedby={value.length > 0 && valueProblem !== null ? `${valueId}-error` : undefined} />
+            {value.length > 0 && valueProblem !== null && <FieldError id={`${valueId}-error`}>{valueProblem}</FieldError>}
+          </Field>
+        </FieldSet>
+      </DialogScrollArea>
       <DialogFooter>
         <Button type="button" variant="ghost" disabled={props.busy} onClick={props.onCancel} data-testid="add-cancel">Cancel</Button>
         <Button type="submit" disabled={props.busy || !hasEnvironment || problem !== null || props.blocked !== null || valueProblem !== null}

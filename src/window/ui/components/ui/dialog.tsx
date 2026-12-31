@@ -9,9 +9,10 @@ const dialogOverlayBase = "ui-fixed ui-inset-0 ui-z-50 ui-bg-black/40 data-[stat
 
 // Standard and confirmation dialogs share the same frame and shadcn animations.
 const dialogContentBase = cn(
-  "ui-group/dialog ui-fixed ui-left-[50%] ui-top-[50%] ui-z-50 ui-grid ui-w-[calc(100%-32px)] ui-max-w-[400px] ui-max-h-[80vh] ui-overflow-y-auto ui-translate-x-[-50%] ui-translate-y-[-50%]",
-  "ui-gap-5 ui-rounded-[24px] ui-border ui-border-solid ui-border-border ui-bg-popover ui-p-5 ui-shadow-lg",
-  "[&>*]:ui-min-w-0 [&_h2]:[overflow-wrap:anywhere]",
+  "ui-group/dialog ui-fixed ui-left-[50%] ui-top-[50%] ui-z-50 ui-flex ui-flex-col ui-max-h-[80vh] ui-overflow-hidden ui-translate-x-[-50%] ui-translate-y-[-50%]",
+  "ui-w-max ui-min-w-[min(400px,calc(100%-32px))] ui-max-w-[min(640px,calc(100%-32px))]",
+  "ui-rounded-[24px] ui-border ui-border-solid ui-border-border ui-bg-popover ui-p-5 ui-shadow-lg",
+  "[&>*]:ui-min-w-0 [overflow-wrap:anywhere]",
   "ui-duration-200 data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0",
   "data-[state=closed]:ui-zoom-out-95 data-[state=open]:ui-zoom-in-95 data-[state=closed]:ui-slide-out-to-left-1/2 data-[state=closed]:ui-slide-out-to-top-[48%]",
   "data-[state=open]:ui-slide-in-from-left-1/2 data-[state=open]:ui-slide-in-from-top-[48%]",
@@ -47,7 +48,7 @@ const DialogContent = React.forwardRef<
       {...props}
     >
       {children}
-      {showClose && <DialogPrimitive.Close aria-label="Close dialog" data-dialog-close data-slot="dialog-close" className={cn(controlBase, controlFocus, "ui-absolute ui-right-3 ui-top-4 ui-inline-flex ui-w-6 ui-items-center ui-justify-center ui-px-0 ui-text-muted-foreground hover:ui-bg-accent hover:ui-text-foreground disabled:ui-pointer-events-none")}>
+      {showClose && <DialogPrimitive.Close aria-label="Close dialog" data-dialog-close data-slot="dialog-close" className={cn(controlBase, controlFocus, "ui-absolute ui-right-5 ui-top-5 ui-inline-flex ui-w-6 ui-items-center ui-justify-center ui-px-0 ui-text-muted-foreground hover:ui-bg-accent hover:ui-text-foreground disabled:ui-pointer-events-none")}>
         <X className="ui-h-3.5 ui-w-3.5" aria-hidden="true" />
       </DialogPrimitive.Close>}
     </DialogPrimitive.Content>
@@ -61,7 +62,7 @@ const DialogHeader = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "ui-flex ui-flex-col ui-space-y-1.5 ui-pr-5 ui-text-left",
+      "ui-mb-4 ui-flex ui-shrink-0 ui-flex-col ui-space-y-1.5 ui-text-left",
       className
     )}
     {...props}
@@ -73,7 +74,7 @@ function DialogForm({ className, ...props }: React.ComponentProps<"form">) {
   return (
     <form
       data-slot="dialog-form"
-      className={cn("ui-flex ui-min-w-0 ui-flex-col ui-gap-5 [overflow-wrap:anywhere]", className)}
+      className={cn("ui-flex ui-min-h-0 ui-min-w-0 ui-flex-col", className)}
       {...props}
     />
   )
@@ -84,7 +85,7 @@ function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="dialog-footer"
       className={cn(
-        "ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-2 ui-border-t ui-border-solid ui-border-border ui-pt-5",
+        "ui-flex ui-shrink-0 ui-flex-wrap ui-items-center ui-justify-end ui-gap-2 ui-border-t ui-border-solid ui-border-border ui-pt-5",
         className
       )}
       {...props}

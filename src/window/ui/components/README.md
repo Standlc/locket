@@ -86,21 +86,28 @@ are omitted on Save; multiline values retain their line breaks. Moving follows t
 The value eye toggle and Cancel/Save actions remain keyboard accessible. Use `YOUR_VARIABLE` for the name placeholder.
 Tooltips supplement accessible names, open on focus/hover and close on Escape/activation. Dialogs and app sheets use
 the same `ui-bg-popover` background as dropdown menus in both themes.
-Dialogs and confirmations share the Tailwind styles in `ui/dialog.tsx`. They use a 400px maximum width,
-24px corners and the border token at full opacity in both appearances. `DialogForm` spaces fields 20px apart
-to match the padding. `DialogFooter` draws the inset divider and groups the actions. Cancel uses `ghost`.
+Dialogs and confirmations share the Tailwind styles in `ui/dialog.tsx`. They size to their content between 400px and 640px wide,
+leaving at least 16px on each side of the window. The default `Input` size of 36 gives side-by-side name and value fields
+room to grow without measuring the secret. Dialogs use 24px corners and the border token at full opacity in both appearances.
+The header and `DialogFooter` stay visible. Put fields and other body content in one `DialogScrollArea`, which
+shows fresh errors and scrolls when the dialog reaches 80% of the window height. Inside `DialogForm`, place `DialogFooter`
+after `DialogScrollArea`. The 20px spacing matches the padding.
+`DialogFooter` draws the inset divider and groups the actions. Cancel uses `ghost`.
 Radix restores focus after the built-in shadcn exit animation finishes.
 Import sits immediately before Add secret in the project toolbar and in saved projects' empty environment cards.
 These cards use the heading "Empty environment", an outlined Import button and a secondary Add secret button. The native picker starts in the known repository
-directory and shows hidden files such as `.env`. The menu's Environment selector applies to all imported rows;
-names and values can be edited, and the `ghost-muted` trash buttons discard individual drafts. Rows and columns use the same 8px gap.
-Existing names in the selected environment get an overwrite warning. An amber wrapper encloses the warning and
-both inputs with 2px of padding on all sides. The trash button sits 8px to its right. A round amber header badge summarizes overwrites
+directory and shows hidden files such as `.env`. The environment selector and secret rows scroll together between
+the fixed file summary and the Cancel and Import buttons.
+The Environment selector applies to all imported rows. Names and values can be edited, and the `ghost-muted` trash buttons
+discard individual drafts. Rows and columns use the same 8px gap.
+An existing name gets an overwrite warning above the name input. An empty value gets a warning above the value input.
+Each amber wrapper fits its own input with 2px of padding and a matching corner radius. Both inputs and the trash
+button stay aligned even when only one field has a warning. A round amber header badge summarizes overwrites
 and empty rows, omits zero counts, updates as the preview changes, and disappears when no warnings remain. Switching environments
 recomputes those warnings. Imported values stay masked; multiline values use a
 masked textarea to preserve line breaks. Saving sends one atomic import; failures retain the preview, while cancel,
 lock, navigation and success discard it. Empty values count toward the import total and are saved as empty strings.
-New empty secrets show “Empty secret”. All overwrites show “Conflict. The secret will be overwritten”.
+Empty values show “Empty secret”. All overwrites show “Conflict. The secret will be overwritten”.
 Whitespace-only values are preserved. Duplicate names in a file use the last value, and duplicate
 edited names block saving. Parsing uses the CLI's browser-safe `.env` parser with stricter file errors.
 No imported drafts are stored in logs, URLs or local storage. Old projects without a known local checkout fall back

@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { ProjectSummary, WindowResponse } from '../../protocol.js'
 import type { ScopeRule } from '../../types.js'
 import type { Actions } from './App.js'
-import { Dialog, plainInput, useDialogExit } from './Parts.js'
+import { Dialog, DialogScrollArea, plainInput, useDialogExit } from './Parts.js'
 import { projectNameProblem } from './ProjectPane.js'
 import { Button } from '@/components/ui/button'
 import { DialogFooter, DialogForm } from '@/components/ui/dialog'
@@ -60,25 +60,27 @@ export function NewProject({ projects, busy, actions, onClose, onCreated }: {
           dialog.close()
         }
       }}>
-        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3 ui-rounded ui-border ui-border-solid ui-border-border ui-bg-card ui-p-3">
-          <span className="ui-min-w-40 ui-flex-1 ui-font-semibold">Project folder</span>
-          <Button type="button" variant="outline" disabled={busy} data-autofocus data-testid="choose-folder" onClick={async () => {
-            const selected = await actions.chooseFolder()
-            if (selected === null) return
-            setDir(selected)
-            if (name.length === 0 && selected.suggestion !== null) setName(selected.suggestion.name)
-          }}>Choose folder…</Button>
-          <span className="ui-basis-full ui-font-mono ui-text-[11px] ui-leading-4 ui-text-muted-foreground" data-testid="chosen-dir">{dir?.dir ?? 'No folder chosen'}</span>
-        </div>
-        {owner !== undefined && <FieldError>This {dir?.repo ? 'repository' : 'folder'} already belongs to {owner.name}.</FieldError>}
-        {dir !== null && repository === null && <FieldError>Choose a project folder.</FieldError>}
-        <Field>
-          <FieldLabel htmlFor="new-project-name">Project name</FieldLabel>
-          <Input id="new-project-name" value={name} placeholder="my-app" disabled={busy} onChange={e => setName(e.target.value.trim())} {...plainInput}
-            aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? 'new-project-name-error' : undefined}
-            data-testid="new-name" />
-        </Field>
-        {name.length > 0 && problem !== null && <FieldError id="new-project-name-error">{problem}</FieldError>}
+        <DialogScrollArea>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3 ui-rounded ui-border ui-border-solid ui-border-border ui-bg-card ui-p-3">
+            <span className="ui-min-w-40 ui-flex-1 ui-font-semibold">Project folder</span>
+            <Button type="button" variant="outline" disabled={busy} data-autofocus data-testid="choose-folder" onClick={async () => {
+              const selected = await actions.chooseFolder()
+              if (selected === null) return
+              setDir(selected)
+              if (name.length === 0 && selected.suggestion !== null) setName(selected.suggestion.name)
+            }}>Choose folder…</Button>
+            <span className="ui-basis-full ui-font-mono ui-text-[11px] ui-leading-4 ui-text-muted-foreground" data-testid="chosen-dir">{dir?.dir ?? 'No folder chosen'}</span>
+          </div>
+          {owner !== undefined && <FieldError>This {dir?.repo ? 'repository' : 'folder'} already belongs to {owner.name}.</FieldError>}
+          {dir !== null && repository === null && <FieldError>Choose a project folder.</FieldError>}
+          <Field>
+            <FieldLabel htmlFor="new-project-name">Project name</FieldLabel>
+            <Input id="new-project-name" value={name} placeholder="my-app" disabled={busy} onChange={e => setName(e.target.value.trim())} {...plainInput}
+              aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? 'new-project-name-error' : undefined}
+              data-testid="new-name" />
+          </Field>
+          {name.length > 0 && problem !== null && <FieldError id="new-project-name-error">{problem}</FieldError>}
+        </DialogScrollArea>
         <DialogFooter>
           <Button type="button" variant="ghost" disabled={busy} onClick={dialog.close}>Cancel</Button>
           <Button type="submit" disabled={!canCreate} data-testid="new-continue">Create project</Button>

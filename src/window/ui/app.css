@@ -157,7 +157,7 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { opacity: 0.5; }
 .project-toolbar button { font-size: 12px; }
 .draft-status { color: var(--muted); font-size: 11px; flex-shrink: 0; }
 .draft-head { display: flex; flex-direction: column; gap: 6px; }
-.draft-head .title-input { font-size: 16px; font-weight: 600; height: 24px; max-width: 360px; }
+.draft-head .title-input { flex: none; max-width: min(400px, 70%); font-size: 16px; font-weight: 600; height: 24px; }
 .row-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .note { background: var(--info-bg); border: 1px solid hsl(var(--ui-primary) / 0.12); border-radius: 8px; padding: 10px 12px; font-size: 12px; overflow-wrap: anywhere; }
 .note.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }

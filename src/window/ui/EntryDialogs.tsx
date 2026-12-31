@@ -2,7 +2,7 @@
 import { useId, useState } from 'react'
 import type { EntrySummary } from '../../protocol.js'
 import type { Actions } from './App.js'
-import { Dialog, plainInput, useDialogExit } from './Parts.js'
+import { Dialog, DialogScrollArea, plainInput, useDialogExit } from './Parts.js'
 import { entryNameProblem, type PaneProject } from './ProjectPane.js'
 import { PasswordInput, secretValueProblem } from './PasswordInput.js'
 import { Button } from '@/components/ui/button'
@@ -52,36 +52,38 @@ export function EditEntry({ entry, project, busy, actions, available, onClose }:
   return (
     <Dialog title="Edit secret" showClose={false} dialog={dialog} busy={busy}>
       <DialogForm data-testid="edit-form" onSubmit={event => { event.preventDefault(); void save() }}>
-        <Field>
-          <FieldLabel htmlFor={`${id}-env`}>Environment</FieldLabel>
-          <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={busy}>
-            <SelectTrigger id={`${id}-env`} aria-label="Environment" aria-invalid={!hasEnvironment} aria-describedby={!hasEnvironment ? `${id}-env-error` : undefined}>
-              <SelectValue placeholder="Environment" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectLabel>Environment</SelectLabel>
-                {project.environments.map(e => <SelectItem key={e.name} value={e.name}>{e.name}</SelectItem>)}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          {!hasEnvironment && <FieldError id={`${id}-env-error`}>Choose an environment</FieldError>}
-        </Field>
-        <FieldSet className="ui-grid ui-grid-cols-2 ui-gap-2">
-          <FieldLegend>Secret</FieldLegend>
+        <DialogScrollArea>
           <Field>
-            <Input autoFocus data-autofocus aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={busy} {...plainInput}
-              onChange={event => setName(event.target.value)} data-testid="edit-name"
-              aria-invalid={nameProblem !== null} aria-describedby={nameProblem !== null ? `${id}-name-error` : undefined} />
-            {nameProblem !== null && <FieldError id={`${id}-name-error`}>{nameProblem}</FieldError>}
+            <FieldLabel htmlFor={`${id}-env`}>Environment</FieldLabel>
+            <Select value={hasEnvironment ? env : ''} onValueChange={setEnv} disabled={busy}>
+              <SelectTrigger id={`${id}-env`} aria-label="Environment" aria-invalid={!hasEnvironment} aria-describedby={!hasEnvironment ? `${id}-env-error` : undefined}>
+                <SelectValue placeholder="Environment" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectLabel>Environment</SelectLabel>
+                  {project.environments.map(e => <SelectItem key={e.name} value={e.name}>{e.name}</SelectItem>)}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {!hasEnvironment && <FieldError id={`${id}-env-error`}>Choose an environment</FieldError>}
           </Field>
-          <Field>
-            <PasswordInput aria-label="Value" value={value ?? ''} disabled={busy} placeholder={originalValue === null && !value ? '••••••••' : 'Secret value'}
-              onValueChange={setValue} onReveal={reveal} data-testid="edit-value"
-              aria-invalid={valueProblem !== null} aria-describedby={valueProblem !== null ? `${id}-value-error` : undefined} />
-            {valueProblem !== null && <FieldError id={`${id}-value-error`}>{valueProblem}</FieldError>}
-          </Field>
-        </FieldSet>
+          <FieldSet className="ui-grid ui-grid-cols-2 ui-gap-2">
+            <FieldLegend>Secret</FieldLegend>
+            <Field>
+              <Input autoFocus data-autofocus aria-label="Name" placeholder="YOUR_VARIABLE" value={name} disabled={busy} {...plainInput}
+                onChange={event => setName(event.target.value)} data-testid="edit-name"
+                aria-invalid={nameProblem !== null} aria-describedby={nameProblem !== null ? `${id}-name-error` : undefined} />
+              {nameProblem !== null && <FieldError id={`${id}-name-error`}>{nameProblem}</FieldError>}
+            </Field>
+            <Field>
+              <PasswordInput aria-label="Value" value={value ?? ''} disabled={busy} placeholder={originalValue === null && !value ? '••••••••' : 'Secret value'}
+                onValueChange={setValue} onReveal={reveal} data-testid="edit-value"
+                aria-invalid={valueProblem !== null} aria-describedby={valueProblem !== null ? `${id}-value-error` : undefined} />
+              {valueProblem !== null && <FieldError id={`${id}-value-error`}>{valueProblem}</FieldError>}
+            </Field>
+          </FieldSet>
+        </DialogScrollArea>
         <DialogFooter>
           <Button type="button" variant="ghost" disabled={busy} onClick={dialog.close}>Cancel</Button>
           <Button type="submit" disabled={!canSave} data-testid="edit-save">Save</Button>
