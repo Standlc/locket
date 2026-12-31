@@ -13,9 +13,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { FeedbackContext, type Notice } from './feedback.js'
 export type { Notice } from './feedback.js'
 
-/** Supplement existing accessible names with pointer and keyboard hints. */
-export function Tip({ content, children }: { content: ReactNode; children: ReactElement }): React.JSX.Element {
-  return <Tooltip>
+/** Supplement existing accessible names with pointer and keyboard hints. `hoverable`: see Tooltip. */
+export function Tip({ content, children, hoverable }: { content: ReactNode; children: ReactElement; hoverable?: boolean }): React.JSX.Element {
+  return <Tooltip hoverable={hoverable}>
     <TooltipTrigger asChild>{children}</TooltipTrigger>
     <TooltipContent>{content}</TooltipContent>
   </Tooltip>
