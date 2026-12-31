@@ -515,11 +515,10 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
           projects={list}
           busy={busy}
           actions={actions}
-          onCancel={() => setNewProjectOpen(false)}
+          onClose={() => setNewProjectOpen(false)}
           onCreated={(id) => {
             setTabs(cur => ({ ...cur, [id]: 'prod' }))
             select({ kind: 'project', id })
-            setNewProjectOpen(false)
           }}
         />
       )}

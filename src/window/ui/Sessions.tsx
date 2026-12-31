@@ -88,8 +88,8 @@ export function Sessions({ grants, tokens, now, busy, onRevoke, onLock }: {
       {confirmLock && (
         <Confirm title="Lock now?" action="Lock" danger
           body={<p>Lock the vault and end active access?{total > 0 ? ` This also ends ${plural(total, 'approval or token', 'approvals and tokens')}.` : ''}</p>}
-          onCancel={() => setConfirmLock(false)}
-          onConfirm={async () => { if (await onLock()) setConfirmLock(false) }} />
+          onClose={() => setConfirmLock(false)}
+          onConfirm={onLock} />
       )}
     </section>
   )

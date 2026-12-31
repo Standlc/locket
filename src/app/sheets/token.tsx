@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Checkbox } from '@/components/ui/checkbox'
+import { FieldLegend, FieldSet } from '@/components/ui/field'
 import { ConsentDuration, ConsentFooter, ConsentHeading, useInitialFocus, useReview } from './consent-form.js'
 import { allShown, initialFocus, windowCue } from './review.js'
 import { durations, validAnswer } from './token-model.js'
@@ -23,19 +24,19 @@ export function TokenForm({ model, host }: { model: TokenPresentation; host: Tok
   const answer = { selected: checked.flatMap((on, i) => on ? [i] : []), ...duration }
   const valid = validAnswer(answer, model.names.length) && allShown(review)
   useInitialFocus(initialFocus({ approvable: valid, review, command: null }), allow)
-  return <form ref={form} className="sheet form ui-px-5 ui-pt-5 ui-break-words" onSubmit={e => {
+  return <form ref={form} className="sheet ui-flex ui-flex-col ui-gap-4 ui-px-5 ui-pt-5 ui-break-words" onSubmit={e => {
     e.preventDefault()
     if (valid) host.submit(answer)
   }}>
     <ConsentHeading title={model.title} project={model.project} env={model.env}>
       {model.noAgent && <p className="muted">{model.noAgent}</p>}
     </ConsentHeading>
-    <fieldset className="field">
-      <legend className="ui-w-full" data-review="count of secrets">
+    <FieldSet>
+      <FieldLegend className="ui-w-full" data-review="count of secrets">
         <span className="ui-flex ui-items-baseline ui-justify-between ui-gap-2">
           Secrets <span className="muted ui-text-[11px] ui-font-normal">{answer.selected.length} of {model.names.length} selected</span>
         </span>
-      </legend>
+      </FieldLegend>
       <ul className="plain-list ui-max-h-40 ui-overflow-y-auto ui-rounded-lg ui-bg-[hsl(var(--ui-control-tint))] ui-p-1">
         {model.names.map((name, i) => <li key={i} className="ui-relative ui-flex ui-items-center ui-rounded hover:ui-bg-foreground/5">
           <Checkbox id={`token-secret-${i}`} className="ui-absolute ui-left-2" checked={checked[i]}
@@ -43,7 +44,7 @@ export function TokenForm({ model, host }: { model: TokenPresentation; host: Tok
           <label htmlFor={`token-secret-${i}`} className="mono ui-min-w-0 ui-flex-1 ui-py-1.5 ui-pl-8 ui-pr-2">{name}</label>
         </li>)}
       </ul>
-    </fieldset>
+    </FieldSet>
     <ConsentDuration value={duration} onChange={setDuration} options={durations} units={['minutes', 'hours', 'days']} limit="Up to 30 days" />
     <ConsentFooter approve="Allow" valid={valid} cue={windowCue(review)} approveRef={allow} className="ui-pb-5"
       onDeny={() => host.cancel()}>

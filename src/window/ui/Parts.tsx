@@ -1,5 +1,5 @@
 /** Shared feedback and shadcn dialogs, menus, and toasts. */
-import { Fragment, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type KeyboardEvent } from 'react'
+import { Fragment, memo, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type KeyboardEvent } from 'react'
 import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -190,18 +190,48 @@ export function ApprovalOverlay(): React.JSX.Element {
   )
 }
 
-export function Dialog({ title, description, headerAside, children, onClose, wide, onCloseFocusTarget, showClose = true }: { title: string; description?: ReactNode; headerAside?: ReactNode; children: ReactNode; onClose: () => void; wide?: boolean; onCloseFocusTarget?: () => HTMLElement | null; showClose?: boolean }): React.JSX.Element {
+/** Keep the form mounted until Radix has finished the exit animation and released its focus scope. */
+export function useDialogExit(onClosed: () => void, available = true) {
+  const [closing, setClosing] = useState(false)
+  const open = available && !closing
+  return {
+    open,
+    close: () => setClosing(true),
+    finish: () => {
+      if (open) return
+      setClosing(false)
+      onClosed()
+    },
+  }
+}
+
+// A successful save can make the draft appear to be a duplicate during the fade.
+const DialogBody = memo(function DialogBody({ children }: { open: boolean; children: ReactNode }) {
+  return <>{children}</>
+}, (_, next) => !next.open)
+
+export function Dialog({ title, description, headerAside, children, dialog, busy, onCloseFocusTarget, showClose = true }: {
+  title: string
+  description?: ReactNode
+  headerAside?: ReactNode
+  children: ReactNode
+  dialog: ReturnType<typeof useDialogExit>
+  busy?: boolean
+  onCloseFocusTarget?: () => HTMLElement | null
+  showClose?: boolean
+}): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const returnFocus = useReturnFocus()
   return (
-    <DialogRoot open onOpenChange={open => { if (!open) onClose() }}>
-      <DialogContent ref={ref} showClose={showClose} className={wide ? 'ui-max-w-[540px]' : undefined} {...(description === undefined ? { 'aria-describedby': undefined } : {})}
+    <DialogRoot open={dialog.open} onOpenChange={open => { if (!open && !busy) dialog.close() }}>
+      <DialogContent ref={ref} inert={!dialog.open} showClose={showClose} {...(description === undefined ? { 'aria-describedby': undefined } : {})}
         onCloseAutoFocus={event => {
           const target = onCloseFocusTarget?.()
           if (target?.isConnected && !target.matches(':disabled')) {
             event.preventDefault()
             target.focus({ preventScroll: true })
           } else returnFocus(event)
+          dialog.finish()
         }} onKeyDownCapture={handleDisclosureTab}
         onOpenAutoFocus={event => {
           event.preventDefault()
@@ -211,29 +241,36 @@ export function Dialog({ title, description, headerAside, children, onClose, wid
             ?? all.find(el => !el.hasAttribute('data-dialog-close')) ?? ref.current
           first?.focus({ preventScroll: true })
         }}>
-        <DialogHeader className={showClose ? undefined : 'ui-pr-0'}>
-          {headerAside ? <div className="dialog-title-row"><DialogTitle>{title}</DialogTitle>{headerAside}</div> : <DialogTitle>{title}</DialogTitle>}
-          {description !== undefined && <DialogDescription>{description}</DialogDescription>}
-        </DialogHeader>
-        <DialogFeedback />
-        {children}
+        <DialogBody open={dialog.open}>
+          <DialogHeader className={showClose ? undefined : 'ui-pr-0'}>
+            {headerAside ? <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2"><DialogTitle>{title}</DialogTitle>{headerAside}</div> : <DialogTitle>{title}</DialogTitle>}
+            {description !== undefined && <DialogDescription>{description}</DialogDescription>}
+          </DialogHeader>
+          <DialogFeedback />
+          {children}
+        </DialogBody>
       </DialogContent>
     </DialogRoot>
   )
 }
 
-export function Confirm({ title, body, action, danger, onCancel, onConfirm }: {
+export function Confirm({ title, body, action, danger, available, onClose, onConfirm }: {
   title: string
   body?: ReactNode
   action: string
   danger?: boolean
-  onCancel: () => void
-  onConfirm: () => void
+  available?: boolean
+  onClose: () => void
+  onConfirm: () => Promise<boolean>
 }): React.JSX.Element {
   const returnFocus = useReturnFocus()
+  const dialog = useDialogExit(onClose, available)
   return (
-    <AlertDialog open onOpenChange={open => { if (!open) onCancel() }}>
-      <AlertDialogContent onCloseAutoFocus={returnFocus}>
+    <AlertDialog open={dialog.open} onOpenChange={open => { if (!open) dialog.close() }}>
+      <AlertDialogContent inert={!dialog.open} onCloseAutoFocus={event => {
+        returnFocus(event)
+        dialog.finish()
+      }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription asChild><div className="ui-text-xs ui-leading-relaxed">{body}</div></AlertDialogDescription>
@@ -242,7 +279,10 @@ export function Confirm({ title, body, action, danger, onCancel, onConfirm }: {
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction variant={danger ? 'destructive' : 'default'}
-            onClick={event => { event.preventDefault(); onConfirm() }}>{action}</AlertDialogAction>
+            onClick={async event => {
+              event.preventDefault()
+              if (await onConfirm()) dialog.close()
+            }}>{action}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

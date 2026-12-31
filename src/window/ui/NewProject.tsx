@@ -3,9 +3,11 @@ import { useState } from 'react'
 import type { ProjectSummary, WindowResponse } from '../../protocol.js'
 import type { ScopeRule } from '../../types.js'
 import type { Actions } from './App.js'
-import { Dialog, plainInput } from './Parts.js'
+import { Dialog, plainInput, useDialogExit } from './Parts.js'
 import { projectNameProblem } from './ProjectPane.js'
 import { Button } from '@/components/ui/button'
+import { DialogFooter, DialogForm } from '@/components/ui/dialog'
+import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 
 type DirResponse = Extract<WindowResponse, { type: 'dir' }>
@@ -32,13 +34,14 @@ function ownerOf(dir: DirResponse | null, repository: RepositoryRule | null, pro
   return projects.find(project => project.scopes.some(scope => scope.kind === 'repo' && identities.has(scope.identity)))
 }
 
-export function NewProject({ projects, busy, actions, onCancel, onCreated }: {
+export function NewProject({ projects, busy, actions, onClose, onCreated }: {
   projects: ProjectSummary[]
   busy: boolean
   actions: Actions
-  onCancel: () => void
+  onClose: () => void
   onCreated: (id: string) => void
 }): React.JSX.Element {
+  const dialog = useDialogExit(onClose)
   const [name, setName] = useState('')
   const [dir, setDir] = useState<DirResponse | null>(null)
   const repository = repositoryFor(dir)
@@ -47,39 +50,40 @@ export function NewProject({ projects, busy, actions, onCancel, onCreated }: {
   const canCreate = !busy && problem === null && repository !== null && owner === undefined
 
   return (
-    <Dialog title="New project" onClose={() => { if (!busy) onCancel() }} wide>
-      <form className="form" data-testid="new-project-form" aria-busy={busy} onSubmit={async e => {
+    <Dialog title="New project" dialog={dialog} busy={busy}>
+      <DialogForm data-testid="new-project-form" aria-busy={busy} onSubmit={async e => {
         e.preventDefault()
         if (!canCreate || repository === null) return
         const response = await actions.request({ type: 'project_add', name, scopes: [repository] })
-        if (response?.type === 'project') onCreated(response.project.id)
+        if (response?.type === 'project') {
+          onCreated(response.project.id)
+          dialog.close()
+        }
       }}>
-        <div className="modal-body">
-          <div className="folder-picker">
-            <div className="folder-picker-copy"><div className="section-heading">Project folder</div></div>
-            <Button type="button" variant="outline" disabled={busy} data-autofocus data-testid="choose-folder" onClick={async () => {
-              const selected = await actions.chooseFolder()
-              if (selected === null) return
-              setDir(selected)
-              if (name.length === 0 && selected.suggestion !== null) setName(selected.suggestion.name)
-            }}>Choose folder…</Button>
-            <span className="folder-path mono" data-testid="chosen-dir">{dir?.dir ?? 'No folder chosen'}</span>
-          </div>
-          {owner !== undefined && <p className="field-error">This {dir?.repo ? 'repository' : 'folder'} already belongs to {owner.name}.</p>}
-          {dir !== null && repository === null && <p className="field-error">Choose a project folder.</p>}
-          <label className="field">
-            <span>Project name</span>
-            <Input value={name} placeholder="my-app" disabled={busy} onChange={e => setName(e.target.value.trim())} {...plainInput}
-              aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? 'new-project-name-error' : undefined}
-              data-testid="new-name" />
-          </label>
-          {name.length > 0 && problem !== null && <div className="field-error" id="new-project-name-error">{problem}</div>}
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3 ui-rounded ui-border ui-border-solid ui-border-border ui-bg-card ui-p-3">
+          <span className="ui-min-w-40 ui-flex-1 ui-font-semibold">Project folder</span>
+          <Button type="button" variant="outline" disabled={busy} data-autofocus data-testid="choose-folder" onClick={async () => {
+            const selected = await actions.chooseFolder()
+            if (selected === null) return
+            setDir(selected)
+            if (name.length === 0 && selected.suggestion !== null) setName(selected.suggestion.name)
+          }}>Choose folder…</Button>
+          <span className="ui-basis-full ui-font-mono ui-text-[11px] ui-leading-4 ui-text-muted-foreground" data-testid="chosen-dir">{dir?.dir ?? 'No folder chosen'}</span>
         </div>
-        <div className="modal-actions">
-          <Button type="button" variant="ghost-muted" disabled={busy} onClick={onCancel}>Cancel</Button>
+        {owner !== undefined && <FieldError>This {dir?.repo ? 'repository' : 'folder'} already belongs to {owner.name}.</FieldError>}
+        {dir !== null && repository === null && <FieldError>Choose a project folder.</FieldError>}
+        <Field>
+          <FieldLabel htmlFor="new-project-name">Project name</FieldLabel>
+          <Input id="new-project-name" value={name} placeholder="my-app" disabled={busy} onChange={e => setName(e.target.value.trim())} {...plainInput}
+            aria-invalid={name.length > 0 && problem !== null} aria-describedby={name.length > 0 && problem !== null ? 'new-project-name-error' : undefined}
+            data-testid="new-name" />
+        </Field>
+        {name.length > 0 && problem !== null && <FieldError id="new-project-name-error">{problem}</FieldError>}
+        <DialogFooter>
+          <Button type="button" variant="ghost" disabled={busy} onClick={dialog.close}>Cancel</Button>
           <Button type="submit" disabled={!canCreate} data-testid="new-continue">Create project</Button>
-        </div>
-      </form>
+        </DialogFooter>
+      </DialogForm>
     </Dialog>
   )
 }

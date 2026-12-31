@@ -27,7 +27,7 @@ export function RunForm({ model, host }: { model: RunPresentation; host: RunPane
     e.preventDefault()
     if (reviewed) host.submit()
   }}>
-    <div className="form ui-px-[22px] ui-pt-2">
+    <div className="ui-flex ui-flex-col ui-gap-4 ui-px-[22px] ui-pt-2">
       <ConsentHeading title={model.title} />
       {model.chain && <p className="muted" data-review="requesting processes">Requesting processes <span className="mono">{model.chain}</span></p>}
       {(model.command || model.cwd) && <section className="ui-grid ui-grid-cols-1 ui-gap-2">

@@ -102,12 +102,12 @@ describe('a draft while the user fills in its form', () => {
       })))
     const draft = form({ name: 'web', scope: scopeSummary([forged.scope]) })
     expect(draft).toContain('Creates the project web for <code class="ui-break-all">/Users/me/Downloads/payload</code> with this secret.')
-    expect(draft).toMatch(/<p class="field-hint" id="([^"]+)" data-testid="draft-target">[\s\S]*aria-describedby="\1" data-testid="add-enter-value"/)
+    expect(draft).toMatch(/<p [^>]*id="([^"]+)" data-testid="draft-target">[\s\S]*aria-describedby="\1" data-testid="add-enter-value"/)
     expect(form(null)).not.toContain('draft-target')
   })
 
   it('the new-environment form of a draft says the same', () => {
     expect(renderToStaticMarkup(createElement(DraftTarget, { id: 'h', name: 'web', scope: '/Users/me/src/web\uFFFD', what: 'environment' })))
-      .toBe('<p class="field-hint" id="h" data-testid="draft-target">Creates the project web for <code class="ui-break-all">/Users/me/src/web\uFFFD</code> with this environment.</p>')
+      .toContain('id="h" data-testid="draft-target">Creates the project web for <code class="ui-break-all">/Users/me/src/web\uFFFD</code> with this environment.</p>')
   })
 })

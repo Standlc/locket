@@ -5,6 +5,18 @@ import { X } from "lucide-react"
 
 import { cn, controlBase, controlFocus } from "@/lib/utils"
 
+const dialogOverlayBase = "ui-fixed ui-inset-0 ui-z-50 ui-bg-black/40 data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0"
+
+// Standard and confirmation dialogs share the same frame and shadcn animations.
+const dialogContentBase = cn(
+  "ui-group/dialog ui-fixed ui-left-[50%] ui-top-[50%] ui-z-50 ui-grid ui-w-[calc(100%-32px)] ui-max-w-[400px] ui-max-h-[80vh] ui-overflow-y-auto ui-translate-x-[-50%] ui-translate-y-[-50%]",
+  "ui-gap-5 ui-rounded-[24px] ui-border ui-border-solid ui-border-border ui-bg-popover ui-p-5 ui-shadow-lg",
+  "[&>*]:ui-min-w-0 [&_h2]:[overflow-wrap:anywhere]",
+  "ui-duration-200 data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0",
+  "data-[state=closed]:ui-zoom-out-95 data-[state=open]:ui-zoom-in-95 data-[state=closed]:ui-slide-out-to-left-1/2 data-[state=closed]:ui-slide-out-to-top-[48%]",
+  "data-[state=open]:ui-slide-in-from-left-1/2 data-[state=open]:ui-slide-in-from-top-[48%]",
+)
+
 const Dialog = DialogPrimitive.Root
 
 const DialogOverlay = React.forwardRef<
@@ -13,10 +25,7 @@ const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
-    className={cn(
-      "ui-fixed ui-inset-0 ui-z-50 ui-bg-black/40 data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0",
-      className
-    )}
+    className={cn(dialogOverlayBase, className)}
     {...props}
   />
 ))
@@ -34,10 +43,7 @@ const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       data-slot="dialog-content"
       ref={ref}
-      className={cn(
-        "ui-fixed ui-left-[50%] ui-top-[50%] ui-z-50 ui-grid ui-w-[calc(100%-32px)] ui-max-w-[400px] ui-max-h-[calc(100vh-48px)] ui-overflow-y-auto ui-translate-x-[-50%] ui-translate-y-[-50%] ui-gap-4 ui-border ui-border-solid ui-border-border/50 ui-bg-popover ui-p-5 ui-shadow-lg ui-duration-200 data-[state=open]:ui-animate-in data-[state=closed]:ui-animate-out data-[state=closed]:ui-fade-out-0 data-[state=open]:ui-fade-in-0 data-[state=closed]:ui-zoom-out-95 data-[state=open]:ui-zoom-in-95 data-[state=closed]:ui-slide-out-to-left-1/2 data-[state=closed]:ui-slide-out-to-top-[48%] data-[state=open]:ui-slide-in-from-left-1/2 data-[state=open]:ui-slide-in-from-top-[48%] ui-rounded-xl",
-        className
-      )}
+      className={cn(dialogContentBase, className)}
       {...props}
     >
       {children}
@@ -62,6 +68,29 @@ const DialogHeader = ({
   />
 )
 DialogHeader.displayName = "DialogHeader"
+
+function DialogForm({ className, ...props }: React.ComponentProps<"form">) {
+  return (
+    <form
+      data-slot="dialog-form"
+      className={cn("ui-flex ui-min-w-0 ui-flex-col ui-gap-5 [overflow-wrap:anywhere]", className)}
+      {...props}
+    />
+  )
+}
+
+function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="dialog-footer"
+      className={cn(
+        "ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-2 ui-border-t ui-border-solid ui-border-border ui-pt-5",
+        className
+      )}
+      {...props}
+    />
+  )
+}
 
 const DialogTitle = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Title>,
@@ -91,9 +120,13 @@ const DialogDescription = React.forwardRef<
 DialogDescription.displayName = DialogPrimitive.Description.displayName
 
 export {
+  dialogContentBase,
+  dialogOverlayBase,
   Dialog,
   DialogContent,
   DialogHeader,
+  DialogForm,
+  DialogFooter,
   DialogTitle,
   DialogDescription,
 }

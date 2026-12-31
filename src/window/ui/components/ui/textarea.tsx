@@ -11,7 +11,7 @@ const Textarea = React.forwardRef<
       data-slot="textarea"
       className={cn(
         fieldControl,
-        "ui-flex ui-h-auto ui-min-h-[76px] ui-py-1.5",
+        "ui-flex ui-resize-y ui-h-auto ui-min-h-[76px] ui-py-1.5",
         className
       )}
       ref={ref}
