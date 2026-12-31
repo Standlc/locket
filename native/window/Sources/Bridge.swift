@@ -50,7 +50,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     var onAuthenticate: () -> Void = {}
     private var sessionAvailable = false
     private var savingValue = false
-    private var choosingProjectPath = false
+    private var choosingImportFile = false
     private var sessionLockEpoch = 0
     private var sessionLatched = false
     private var endingSession: Task<Void, Never>?
@@ -229,15 +229,15 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 }
                 self.send(await self.setValue(parsed), replyHandler)
             }
-        case "choose_import_file", "install_agent_skill":
+        case "choose_import_file":
             guard pageReady, body["documentId"] as? String == documentId else {
                 return refuse(replyHandler, "the page is no longer current")
             }
-            guard let projectId = WindowState.validId(body["projectId"]) else { return refuse(replyHandler, "\(call) needs a projectId") }
+            guard let projectId = WindowState.validId(body["projectId"]) else { return refuse(replyHandler, "choose_import_file needs a projectId") }
             let requestedDocument = documentId
             let requestedEpoch = sessionLockEpoch
             Task { @MainActor in
-                self.send(await self.chooseProjectPath(projectId, forSkill: call == "install_agent_skill", document: requestedDocument, epoch: requestedEpoch), replyHandler)
+                self.send(await self.chooseImportFile(projectId, document: requestedDocument, epoch: requestedEpoch), replyHandler)
             }
         case "import_values":
             guard pageReady, body["documentId"] as? String == documentId else {
@@ -416,7 +416,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     func editEntry(_ c: EditEntryCall) async -> [String: Any] {
         defer { c.clearValue() }
         guard !sessionLatched else { return Self.errorReply("denied", "Unlock Locket to edit your vault.") }
-        guard !savingValue, !choosingProjectPath, !approval.busy else {
+        guard !savingValue, !choosingImportFile, !approval.busy else {
             return Self.errorReply("invalid_request", "Finish the current request before editing a secret.")
         }
         savingValue = true
@@ -482,7 +482,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     func setValue(_ c: SetValueCall) async -> [String: Any] {
         defer { c.clearValue() }
         guard !sessionLatched else { return Self.errorReply("denied", "Unlock Locket to edit your vault.") }
-        guard !savingValue, !choosingProjectPath, !approval.busy else {
+        guard !savingValue, !choosingImportFile, !approval.busy else {
             return Self.errorReply("invalid_request", "Finish the current request before saving a value.")
         }
         savingValue = true
@@ -502,21 +502,21 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     func chooseFolder() async -> [String: Any] {
-        guard let dir = await presenter.chooseFolder(directory: nil, forSkill: false) else { return Self.cancelledReply }
+        guard let dir = await presenter.chooseFolder() else { return Self.cancelledReply }
         return pageReply(await link.send(["type": "describe_dir", "dir": dir], timeout: AgentLink.pollTimeoutSeconds))
     }
 
-    func chooseProjectPath(_ projectId: String, forSkill: Bool, document: String, epoch: Int) async -> [String: Any] {
+    func chooseImportFile(_ projectId: String, document: String, epoch: Int) async -> [String: Any] {
         func current() -> Bool { pageReady && documentId == document && sessionLockEpoch == epoch && !sessionLatched }
         guard current() else { return Self.cancelledReply }
-        guard !choosingProjectPath, !savingValue, !approval.busy else {
-            return Self.errorReply("invalid_request", "Finish the current request before choosing another file or folder.")
+        guard !choosingImportFile, !savingValue, !approval.busy else {
+            return Self.errorReply("invalid_request", "Finish the current request before importing a file.")
         }
-        choosingProjectPath = true
-        defer { choosingProjectPath = false }
+        choosingImportFile = true
+        defer { choosingImportFile = false }
         let session = await windowSession("status")
         guard current(), J.bool((session["session"] as? [String: Any])?["unlocked"]) == true else {
-            return Self.errorReply("denied", forSkill ? "Unlock Locket to install the agent skill." : "Unlock Locket to import secrets.")
+            return Self.errorReply("denied", "Unlock Locket to import secrets.")
         }
         let result = await link.send(["type": "project_directory", "project": ["id": projectId]], timeout: AgentLink.pollTimeoutSeconds)
         guard current() else { return Self.cancelledReply }
@@ -532,14 +532,10 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             else if let path = J.string(response["directory"], max: Validate.maxPath), path.hasPrefix("/"), !path.contains("\u{0}") { directory = path }
             else { return Self.errorReply("internal", "The repository folder could not be determined.") }
         }
-        let picked = forSkill ? await presenter.chooseFolder(directory: directory, forSkill: true) : await presenter.chooseImportFile(directory: directory)
-        guard let path = picked else { return Self.cancelledReply }
+        guard let path = await presenter.chooseImportFile(directory: directory) else { return Self.cancelledReply }
         guard current() else { return Self.cancelledReply }
         let finalSession = await windowSession("status")
         guard current(), J.bool((finalSession["session"] as? [String: Any])?["unlocked"]) == true else { return Self.cancelledReply }
-        if forSkill {
-            return await write(["type": "install_agent_skill", "project": ["id": projectId], "dir": path])
-        }
         let homes = [link.paths.home, HomePaths.defaultHome]
         let draft = await Task.detached(priority: .userInitiated) {
             do { return Result<ImportFile.Draft, ImportFile.Failure>.success(try ImportFile.read(path, protectedHomes: homes)) }
@@ -593,7 +589,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     func importValues(_ call: ImportValuesCall) async -> [String: Any] {
         defer { call.clearValues() }
         guard !sessionLatched else { return Self.errorReply("denied", "Unlock Locket to import secrets.") }
-        guard !savingValue, !choosingProjectPath, !approval.busy else {
+        guard !savingValue, !choosingImportFile, !approval.busy else {
             return Self.errorReply("invalid_request", "Finish the current request before importing secrets.")
         }
         savingValue = true

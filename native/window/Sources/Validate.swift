@@ -149,7 +149,7 @@ enum Validate {
 /// `passphrase` key at any depth (no allowed response has one; `entries` legitimately appears inside a project).
 /// `needs_unlock` never reaches the page: the approval loop consumes it.
 enum PageFilter {
-    static let allowedTypes: Set<String> = ["ok", "project", "list", "dir", "status", "grants", "revoked", "setup", "copied", "skill_installed"]
+    static let allowedTypes: Set<String> = ["ok", "project", "list", "dir", "status", "grants", "revoked", "setup", "copied"]
     static let forbiddenTopKeys: Set<String> = ["value", "values", "entries", "token", "passphrase"]
     static let forbiddenDeepKeys: Set<String> = ["value", "values", "token", "passphrase"]
     static let errorCodes: Set<String> = [
