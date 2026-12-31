@@ -169,6 +169,7 @@ describe('who may call', () => {
       { call: 'remember_selection', projectId: 'a b', documentId: id },
       { call: 'window_session', action: 'end', documentId: id },
       { call: 'choose_import_file', projectId: '', documentId: id },
+      { call: 'install_agent_skill', projectId: '', documentId: id },
     ]
     for (const b of bad) {
       const r = await invoke(t.ipc, t.page, b)
@@ -596,6 +597,25 @@ describe('folders and import files', () => {
     expect(t.agent.sent).toEqual([{ request: { type: 'describe_dir', dir: '/tmp' }, timeoutMs: 15_000 }])
     t.presenter.folder = null
     expect(await t.call({ call: 'choose_folder' })).toEqual({ ok: false, cancelled: true })
+  })
+
+  it('uses the checkout picked by the user for the agent skill and handles cancel', async () => {
+    const t = make()
+    await t.load()
+    t.presenter.folder = '/selected/worktree'
+    const skill = { type: 'skill_installed', directory: t.presenter.folder, created: 2 }
+    t.agent.handler = req => {
+      if (req['type'] === 'install_agent_skill') return ok(skill)
+      if (req['type'] === 'project_directory') return ok({ type: 'project_directory', directory: '/known/checkout' })
+      return ok(session(true))
+    }
+    const picker = vi.spyOn(t.presenter, 'chooseFolder')
+    expect(await t.call({ call: 'install_agent_skill', projectId: BILLING, dir: '/from-page' })).toEqual({ ok: true, response: skill })
+    expect(picker).toHaveBeenCalledWith({ directory: '/known/checkout' })
+    expect(t.agent.last('install_agent_skill')).toEqual({ type: 'install_agent_skill', project: { id: BILLING }, dir: '/selected/worktree' })
+    t.presenter.folder = null
+    expect(await t.call({ call: 'install_agent_skill', projectId: BILLING })).toEqual({ ok: false, cancelled: true })
+    expect(t.agent.types().filter(type => type === 'install_agent_skill')).toHaveLength(1)
   })
 
   it('choose_import_file: the repository hint, the draft in the reply only; refusals (import.picker-*)', async () => {

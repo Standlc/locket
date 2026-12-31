@@ -10,6 +10,7 @@ window, so tests replace it with fakes.
 - transfer.ts  import | export
 - run.ts       run (nested pass-through, LOCKET_TOKEN through unlock.ts, masking, the agent flag)
 - request.ts   request (`--for` parsing, the KEY=value stdout block)
+- skill.ts     skill install (the repository skill for Codex and Claude Code)
 - project.ts   project ls | add | rename | rm (and the "delete its secrets too?" question env rm shares)
 - env.ts       env ls | add | rename | rm | default
 - grants.ts    grants ls | revoke, lock (grants and tokens)

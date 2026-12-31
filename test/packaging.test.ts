@@ -75,8 +75,8 @@ describe('build-app.mjs options', () => {
     }
     // No static or dynamic import of build code or libraries, and no path into the repository's node_modules or packaging.
     expect(text).not.toMatch(/from '\.\/build-app-code\.mjs'|import\('@electron\/|ROOT, 'node_modules'|ROOT, 'packaging'|ROOT, 'native'|LAUNCHER_SOURCE/)
-    expect(SOURCE_PATHS).toEqual(['package.json', 'package-lock.json', 'tsconfig.json', 'tailwind.config.js', 'src', 'scripts', 'packaging', 'native/helper', 'native/app-addon'])
-    expect(CLEAN_PATHS).toEqual(['package.json', 'package-lock.json', 'tsconfig.json', 'tailwind.config.js', 'src', 'scripts', 'packaging', 'native'])
+    expect(SOURCE_PATHS).toEqual(['package.json', 'package-lock.json', 'tsconfig.json', 'tailwind.config.js', 'src', 'scripts', 'skills/locket', 'packaging', 'native/helper', 'native/app-addon'])
+    expect(CLEAN_PATHS).toEqual(['package.json', 'package-lock.json', 'tsconfig.json', 'tailwind.config.js', 'src', 'scripts', 'skills/locket', 'packaging', 'native'])
   })
 
   it('a dirty tree needs --allow-dirty; --allow-ad-hoc implies it, --identity - or CODESIGN_IDENTITY=- does not', () => {

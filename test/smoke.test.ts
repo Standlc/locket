@@ -189,6 +189,8 @@ describe('smoke', () => {
       'agent stop',
       'settings --agent-markers --agents --clipboard-seconds --idle-minutes --lock-on-sleep',
       'doctor',
+      'skill',
+      'skill install',
     ])
   })
 })

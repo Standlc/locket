@@ -70,6 +70,7 @@ export interface Actions {
   editEntry(entry: Omit<Extract<BridgeCall, { call: 'edit_entry' }>, 'call'>): Promise<boolean>
   revealEditValue(projectId: string, env: string, name: string): Promise<string | null>
   chooseImportFile(projectId: string): Promise<{ name: string; entries: ImportEntry[] } | null>
+  installAgentSkill(projectId: string): Promise<Extract<WindowResponse, { type: 'skill_installed' }> | null>
   importValues(projectId: string, env: string, entries: ImportEntry[]): Promise<boolean>
   request(body: WindowRequestBody): Promise<WindowResponse | null>
   chooseFolder(): Promise<Extract<WindowResponse, { type: 'dir' }> | null>
@@ -401,6 +402,10 @@ export function App({ bridge, pollMs = 2000, now = Date.now }: AppProps): React.
       } finally {
         r.importFile.text = ''
       }
+    },
+    async installAgentSkill(projectId) {
+      const reply = await act({ call: 'install_agent_skill', projectId })
+      return reply?.ok && reply.response?.type === 'skill_installed' ? reply.response : null
     },
     async importValues(projectId, env, entries) {
       const mine = epoch.current + 1

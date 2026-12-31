@@ -38,6 +38,7 @@ export const COMMAND_SUMMARY: readonly string[] = [
   'locket export [--env E] --i-know                           every value of an environment, in plaintext',
   'locket run [--env E] [--only A,B] [--no-mask] -- CMD…      run a command with the secrets in its environment',
   'locket request --env E --only A,B [--for 1h] [--as LABEL]  an agent token, approved at the Mac',
+  'locket skill install                                       add the repo skill for Codex and Claude Code',
   'locket project ls | add NAME | rename OLD NEW | rm NAME    projects',
   'locket env ls | add E | rename A B | rm E | default [E]    environments of a project',
   'locket grants ls | revoke (ID | --all)                     live grants and tokens',

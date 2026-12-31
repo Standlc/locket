@@ -102,11 +102,11 @@ const entitlements = src => ({
 })
 /** What the build reads from the repository, copied into the staged source (see "Source" in the header). */
 export const SOURCE_PATHS = Object.freeze([
-  'package.json', 'package-lock.json', 'tsconfig.json', 'tailwind.config.js', 'src', 'scripts', 'packaging', 'native/helper', 'native/app-addon',
+  'package.json', 'package-lock.json', 'tsconfig.json', 'tailwind.config.js', 'src', 'scripts', 'skills/locket', 'packaging', 'native/helper', 'native/app-addon',
 ])
 /** A change under these (SOURCE_PATHS and the rest of native/) refuses a build without --allow-dirty. */
 export const CLEAN_PATHS = Object.freeze([
-  'package.json', 'package-lock.json', 'tsconfig.json', 'tailwind.config.js', 'src', 'scripts', 'packaging', 'native',
+  'package.json', 'package-lock.json', 'tsconfig.json', 'tailwind.config.js', 'src', 'scripts', 'skills/locket', 'packaging', 'native',
 ])
 const SWIFT_ARCH = { arm64: 'arm64', x64: 'x86_64' }
 /** The one line tsc emits for src/native/signing.ts's TEAM, replaced in the staged copy only. */
@@ -450,6 +450,7 @@ function stageCli(src, cli, githubReleaseUpdates) {
   fs.mkdirSync(cli, { recursive: true })
   run(path.join(src, 'node_modules', '.bin', 'tsc'), ['-p', path.join(src, 'tsconfig.json'), '--outDir', path.join(cli, 'dist'), '--sourceMap', 'false'])
   fs.copyFileSync(path.join(src, 'package.json'), path.join(cli, 'package.json'))
+  fs.cpSync(path.join(src, 'skills', 'locket'), path.join(cli, 'skills', 'locket'), { recursive: true })
   fs.copyFileSync(path.join(src, 'package-lock.json'), path.join(cli, 'package-lock.json'))
   run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: cli })
   fs.rmSync(path.join(cli, 'package-lock.json'))

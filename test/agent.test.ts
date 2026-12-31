@@ -69,6 +69,7 @@ describe('identity capture (§8.1)', () => {
       rq('window_session', {}, c),
       rq('window_session_status', {}, c),
       rq('window_session_end', {}, c),
+      rq('install_agent_skill', { project: { id: world.ids.api }, dir: h.home }, c),
       rq({ dryRun: true }, c),
       rq({ dryRun: false, planDigest: 'x' }, c),
       rq('run', {}, c),

@@ -80,18 +80,19 @@ export class Sheets implements Presenter {
     return a?.kind === 'setup' ? a.passphrase : null
   }
 
-  async chooseFolder(): Promise<string | null> {
+  async chooseFolder(skill?: { directory: string | null }): Promise<string | null> {
     if (__LOCKET_BUILD__ === 'test') {
       const hooks = this.o.testHooks
-      hooks?.dialogs.push({ kind: 'folder', directory: null })
+      hooks?.dialogs.push({ kind: 'folder', directory: skill?.directory ?? null })
       return dialogPath(hooks?.folder ?? null)
     }
     const win = this.o.main.win
     if (win.isDestroyed()) return null
     const r = await dialog.showOpenDialog(win, {
-      properties: ['openDirectory', 'createDirectory'],
-      message: 'Choose the repository or folder of the project',
-      buttonLabel: 'Choose',
+      properties: skill ? ['openDirectory'] : ['openDirectory', 'createDirectory'],
+      message: skill ? 'Choose the project folder for the Codex and Claude Code skill' : 'Choose the repository or folder of the project',
+      buttonLabel: skill ? 'Add agent skill' : 'Choose',
+      ...(skill?.directory ? { defaultPath: skill.directory } : {}),
     })
     return r.canceled ? null : dialogPath(r.filePaths[0] ?? null)
   }
