@@ -88,6 +88,31 @@ it('names each outdated folder at once, and a shared one once', async () => {
   await expect(installAgentSkill(root)).rejects.toMatchObject({ message: expect.stringContaining(`in ${root}/${agents}. If you have no changes to keep there, delete that folder`) })
 })
 
+it('installs after the user deletes the outdated folder it named, also when that is a link', async () => {
+  const shared = path.join(root, 'ai/locket')
+  await fs.mkdir(shared, { recursive: true })
+  await fs.writeFile(path.join(shared, 'SKILL.md'), 'Earlier version')
+  await fs.mkdir(path.join(root, '.agents/skills'), { recursive: true })
+  await fs.symlink('../../ai/locket', path.join(root, agents))
+  await expect(installAgentSkill(root)).rejects.toMatchObject({ message: expect.stringContaining(`in ${root}/${agents}. If you`) })
+  await fs.rm(path.join(root, agents), { recursive: true })
+  expect(await installAgentSkill(root)).toMatchObject({ created: 6 })
+})
+
+it('judges a link to a missing folder by where it really leads', async () => {
+  const checkout = path.join(root, 'checkout')
+  await fs.mkdir(path.join(checkout, '.claude'), { recursive: true })
+  await fs.mkdir(path.join(root, 'outside'))
+  await fs.symlink('../outside', path.join(checkout, 'away'))
+  await fs.symlink('../away/skills', path.join(checkout, '.claude/skills'))
+  await expect(installAgentSkill(checkout)).rejects.toMatchObject({ code: 'exists' })
+  expect((await fs.readdir(checkout)).sort()).toEqual(['.claude', 'away'])
+  await fs.unlink(path.join(checkout, '.claude/skills'))
+  await fs.symlink(checkout, path.join(root, 'alias'))
+  await fs.symlink(path.join(root, 'alias/.agents/skills'), path.join(checkout, '.claude/skills'))
+  expect(await installAgentSkill(checkout)).toMatchObject({ created: 3 })
+})
+
 it('leaves ordinary permissions even under the agent’s private umask', async () => {
   const before = process.umask(0o077)
   try { await installAgentSkill(root) } finally { process.umask(before) }

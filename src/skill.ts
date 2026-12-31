@@ -17,6 +17,16 @@ function inside(root: string, target: string): boolean {
   return path.relative(root, target).split(path.sep)[0] !== '..'
 }
 
+/** The real path `target` has, or would have once its missing last parts exist. */
+async function realTarget(target: string): Promise<string> {
+  try {
+    return await fs.realpath(target)
+  } catch (error) {
+    if (!hasCode(error, 'ENOENT')) throw error
+    return path.join(await realTarget(path.dirname(target)), path.basename(target))
+  }
+}
+
 /**
  * The real path of a folder in the checkout, or null when it is missing and `create` is false. Links may lead only to
  * folders inside the checkout: teams link .claude/skills to .agents/skills to keep one copy.
@@ -38,7 +48,7 @@ async function skillDirectory(root: string, relative: string, create: boolean): 
       if (!hasCode(error, 'ENOENT')) throw error
       // A link may wait for the other copy to create its target, but not for one outside the checkout.
       const target = await fs.readlink(next).then(to => path.resolve(directory, to), () => next)
-      if (create || !inside(root, target)) throw refused
+      if (create || !inside(root, await realTarget(target))) throw refused
       return null
     }
     if (!inside(root, directory) || !(await fs.stat(directory)).isDirectory()) throw refused
@@ -91,14 +101,18 @@ export async function installAgentSkill(root: string): Promise<{ directory: stri
       content: await fs.readFile(new URL(name, bundled)),
     }))))
     const missing: typeof files = []
-    const different = new Set<string>()
+    // By real folder, so a shared one is named once, and as the user sees it in the checkout.
+    const different = new Map<string, string>()
     for (const file of files) {
       const dir = await skillDirectory(directory, file.folder, false)
       const state = dir === null ? 'missing' : await compare(path.join(dir, file.name), file.content)
       if (state === 'missing') missing.push(file)
-      if (state === 'different') different.add((await skillDirectory(directory, file.destination, false))!)
+      if (state === 'different') {
+        const real = (await skillDirectory(directory, file.destination, false))!
+        if (!different.has(real)) different.set(real, path.join(directory, file.destination))
+      }
     }
-    if (different.size > 0) throw conflict([...different])
+    if (different.size > 0) throw conflict([...different.values()])
     for (const { destination, folder, name, content } of missing) {
       const dir = (await skillDirectory(directory, folder, true))!
       const file = path.join(dir, name)
