@@ -68,10 +68,31 @@ it.each(['SKILL.md', 'references/repeated-runs.md'])('keeps a different %s and i
   const target = path.join(root, claude, name)
   await fs.mkdir(path.dirname(target), { recursive: true })
   await fs.writeFile(target, 'Local instructions')
-  await expect(installAgentSkill(root)).rejects.toMatchObject({ code: 'exists', message: expect.stringContaining(`delete that folder and install again`) })
+  await expect(installAgentSkill(root)).rejects.toMatchObject({ code: 'exists', message: expect.stringContaining('delete that folder and install again') })
   expect(await filesIn(root)).toEqual({ [`${claude}/${name}`]: 'Local instructions' })
   await fs.rm(path.join(root, claude), { recursive: true })
   expect(await installAgentSkill(root)).toMatchObject({ created: 6 })
+})
+
+it('names each outdated folder at once, and a shared one once', async () => {
+  const outdate = async (folder: string): Promise<void> => {
+    await fs.mkdir(path.join(root, folder), { recursive: true })
+    for (const name of ['SKILL.md', 'references']) await fs.rm(path.join(root, folder, name), { recursive: true, force: true })
+    await fs.writeFile(path.join(root, folder, 'SKILL.md'), 'Earlier version')
+  }
+  await outdate(agents)
+  await outdate(claude)
+  await expect(installAgentSkill(root)).rejects.toMatchObject({ message: expect.stringContaining(`in ${root}/${agents} and ${root}/${claude}. If you have no changes to keep there, delete those folders`) })
+  await fs.rm(path.join(root, '.claude'), { recursive: true })
+  await fs.symlink('.agents', path.join(root, '.claude'))
+  await expect(installAgentSkill(root)).rejects.toMatchObject({ message: expect.stringContaining(`in ${root}/${agents}. If you have no changes to keep there, delete that folder`) })
+})
+
+it('leaves ordinary permissions even under the agent’s private umask', async () => {
+  const before = process.umask(0o077)
+  try { await installAgentSkill(root) } finally { process.umask(before) }
+  for (const name of ['.agents', '.claude/skills', `${claude}/references`]) expect((await fs.stat(path.join(root, name))).mode & 0o777).toBe(0o755)
+  expect((await fs.stat(path.join(root, claude, 'SKILL.md'))).mode & 0o777).toBe(0o644)
 })
 
 it.each([
@@ -101,6 +122,10 @@ it('refuses a link that leaves the checkout, and a linked skill file, before ins
   await expect(installAgentSkill(checkout)).rejects.toMatchObject({ code: 'exists', message: expect.stringContaining('.claude/skills must be a folder inside this checkout') })
   expect(await fs.readdir(outside)).toEqual([])
   expect(await fs.readdir(checkout)).toEqual(['.claude'])
+  await fs.rename(outside, path.join(root, 'moved'))
+  await expect(installAgentSkill(checkout)).rejects.toMatchObject({ code: 'exists' })
+  expect(await fs.readdir(checkout)).toEqual(['.claude'])
+  await fs.rename(path.join(root, 'moved'), outside)
   await fs.unlink(path.join(checkout, '.claude/skills'))
   await fs.mkdir(path.join(checkout, claude), { recursive: true })
   await fs.copyFile(new URL('SKILL.md', bundled), path.join(outside, 'SKILL.md'))
@@ -109,10 +134,14 @@ it('refuses a link that leaves the checkout, and a linked skill file, before ins
   expect(await fs.readdir(checkout)).toEqual(['.claude'])
 })
 
-it('installs on a drive without hard links, and still overwrites nothing there', async () => {
-  vi.spyOn(fs, 'link').mockRejectedValue(Object.assign(new Error('no hard links'), { code: 'ENOTSUP' }))
-  const results = await Promise.all([installAgentSkill(root), installAgentSkill(root)].map(p => p.catch(() => null)))
-  expect(results.some(r => r !== null)).toBe(true)
-  await installAgentSkill(root)
+it.each(['ENOTSUP', 'EPERM'])('installs on a drive without hard links (%s), and still overwrites nothing there', async code => {
+  const noLinks = Object.assign(new Error('no hard links'), { code })
+  const link = vi.spyOn(fs, 'link').mockRejectedValue(noLinks)
+  // Another program writes the file after the check and before the copy.
+  link.mockImplementationOnce(async (_temp, file) => { await fs.writeFile(file, 'Local instructions'); throw noLinks })
+  await expect(installAgentSkill(root)).rejects.toMatchObject({ code: 'exists' })
+  expect(await filesIn(root)).toEqual({ [`${agents}/${SKILL_FILES[0]}`]: 'Local instructions' })
+  await fs.rm(path.join(root, agents), { recursive: true })
+  expect(await installAgentSkill(root)).toMatchObject({ created: 6 })
   for (const folder of [agents, claude]) expect(await filesIn(path.join(root, folder))).toEqual(await filesIn(bundled))
 })

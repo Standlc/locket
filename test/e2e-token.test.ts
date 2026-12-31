@@ -178,7 +178,7 @@ describe('e2e: an agent token from request to expiry (fake helper, fake peer)', 
     expect(await fs.readdir(tmp)).toEqual([])
 
     await fs.writeFile(s.modeFile, 'token:API_KEY:15')
-    const partial = (await shell(ask!)).stdout.trim()
+    const partial = (await shell(ask!.replace('--only DB_URL ', '--only DB_URL,API_KEY '))).stdout.trim()
     expect(await shell(use!.replaceAll('/tmp/locket.EXAMPLE', partial))).toMatchObject({ code: EXIT.token_mismatch, stdout: '' })
     await fs.rm(partial)
     await fs.writeFile(s.modeFile, 'deny:user')
